@@ -1,0 +1,737 @@
+// docs/acceptance.md scenarios 1-19 through the real UI. Names carry random suffixes because the five
+// browser configurations share one loopback server and its library.
+import {strict as assert} from 'node:assert';
+import type {Browser, Page} from 'playwright';
+import {applyMoves, compileComposerText, SOLVED_3X3, statesEqual} from '../../src/domain/index.ts';
+import {App, isMobile, press, uniqueName, until} from './kit.mts';
+
+const finalState = (turns: string) => {
+  const result = compileComposerText(turns);
+  assert.ok(result.ok, `compiles: ${turns}`);
+  return applyMoves(SOLVED_3X3, result.moves);
+};
+/** Seeds entries as another device would, through the sync endpoint; the UI then pulls them. */
+const seed = (page: Page, entries: object[]) => page.evaluate(async (list) => {
+  for (const entry of list)
+    if (!(await (await fetch('/sync/mutations', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({version: 1, id: crypto.randomUUID(), deviceId: crypto.randomUUID(), kind: 'put', entry})})).json()).status.startsWith('accepted')) throw Error('seed rejected');
+}, entries);
+const entryOf = (name: string, expression: string, bindings: object[] = []) => ({version: 1, id: crypto.randomUUID(), puzzle: '3x3x3', notation: 1, name, expression, bindings});
+
+const section = async (label: string, run: () => Promise<void>) => {
+  try { await run(); } catch (e) { (e as Error).message = `[${label}] ${(e as Error).message}`; throw e; }
+};
+const reset = async (app: App) => { // a clean untitled tab with no leftovers from the previous scenario
+  await app.openLibrary();
+  await app.button('new sequence').click();
+  await app.editor.waitFor({state: 'visible'});
+};
+
+export default async function acceptance(page: Page, url: string, errors: string[]) {
+  const app = await new App(page, url).open();
+
+  await section('1 opens solved, composer available', async () => {
+    assert.equal(await app.editor.isVisible(), true);
+    assert.equal(await app.editor.inputValue(), '');
+    assert.equal(await app.step(), '00/00');
+    assert.equal(await app.stale(), false);
+    assert.equal(await app.expanded.getByRole('button').count(), 0);
+    assert.equal(await app.cube.locator('canvas').count(), 1);
+    assert.equal(await page.getByText('add to library', {exact: false}).count(), 0);
+    assert.equal(await page.getByRole('button', {name: /^save|^discard/i}).count(), 0);
+  });
+
+  const baseline = await app.rowCount();
+
+  await section('2 type, inspect, play, pause, speed, step, scrub, reset', async () => {
+    await app.type("R U R' U'");
+    await app.waitExpansion("R U R' U'");
+    assert.equal(await app.step(), '00/04');
+    const speed = page.getByLabel('Playback speed', {exact: true});
+    assert.deepEqual(await speed.locator('option').allTextContents(), ['0.5×', '1×', '2×', '4×']);
+    await speed.selectOption('0.5×');
+    await app.button('Play').click();
+    await app.button('Pause').waitFor();
+    await app.button('Pause').click();
+    await app.button('Play').waitFor();
+    const paused = await app.step();
+    await page.waitForTimeout(700);
+    assert.equal(await app.step(), paused, 'pause holds the step');
+    await app.button('Reset').or(app.button('reset')).click();
+    assert.equal(await app.step(), '00/04');
+    await speed.selectOption('4×');
+    await app.button('Play').click();
+    await until('playback finishes', () => app.step(), s => s === '04/04');
+    await until('play button returns', () => app.button('Play').count(), n => n === 1);
+    await app.button('reset').click();
+    await app.button('Next turn').click();
+    await app.button('Next turn').click();
+    assert.equal(await app.step(), '02/04');
+    await app.button('Previous turn').click();
+    assert.equal(await app.step(), '01/04');
+    await app.expanded.getByRole('button', {name: "Turn 3: R'", exact: true}).click();
+    assert.equal(await app.step(), '03/04');
+    assert.equal(await app.expanded.locator('button.active').textContent(), "R'");
+    await app.button('reset').click();
+    assert.equal(await app.step(), '00/04');
+    assert.equal(await app.rowCount(), baseline, 'the composer alone creates no library entry');
+  });
+
+  await section('3 repetition, zero, postfix order, invalid counts, commutator, conjugate', async () => {
+    await app.type('(R U)3');
+    await app.waitExpansion('R U R U R U');
+    await app.type('(R U)0');
+    await app.waitExpansion('');
+    assert.equal(await app.step(), '00/00');
+    assert.equal(await app.stale(), false);
+    assert.equal(await app.diagnostic.textContent(), '');
+    await app.type("(R U)3'");
+    await app.waitExpansion("U' R' U' R' U' R'");
+    await app.type('(R U)-1');
+    await until('negative count invalid', () => app.diagnostic.textContent(), t => t!.startsWith('■'));
+    assert.equal(await app.stale(), true);
+    await app.type('(R U)1.5');
+    await until('fractional count invalid', () => app.diagnostic.textContent(), t => t!.startsWith('■'));
+    assert.equal(await app.stale(), true);
+    await app.type('[R, U]');
+    await app.waitExpansion("R U R' U'");
+    await app.type('[R: U]');
+    await app.waitExpansion("R U R'");
+    await app.type('[R, U]2');
+    await app.waitExpansion("R U R' U' R U R' U'");
+  });
+
+  const saved = uniqueName('sa');
+  await section('3 saved reference through $ completion, invert and simplify act on the expansion', async () => {
+    await app.name(saved, 'R R U');
+    await app.newSequence();
+    await app.typeAtEnd('$');
+    await page.locator('.completion').waitFor({state: 'visible'});
+    await app.editor.press('Escape');
+    assert.equal(await page.locator('.completion').isHidden(), true);
+    await app.type('');
+    await app.link(saved);
+    assert.equal(await app.editor.inputValue(), `$${saved}`);
+    await app.waitExpansion('R R U');
+    await app.button('invert').click();
+    await app.waitExpansion("U' R' R'");
+    assert.equal(await app.button('invert').getAttribute('aria-pressed'), 'true');
+    assert.equal(await app.editor.inputValue(), `$${saved}`, 'invert does not rewrite the text');
+    await app.button('invert').click();
+    await app.waitExpansion('R R U');
+    await app.button('simplify').click();
+    await app.waitExpansion('R2 U', app.simplified);
+    assert.equal(await app.editor.inputValue(), `$${saved}`);
+    await app.button('simplify').click();
+  });
+
+  await section('4 edit during playback pauses and resets; invalid input keeps the last cube stale', async () => {
+    await reset(app);
+    await app.type('R U R U R U R U');
+    await app.waitExpansion('R U R U R U R U');
+    await page.getByLabel('Playback speed', {exact: true}).selectOption('0.5×');
+    await app.button('Play').click();
+    await app.button('Pause').waitFor();
+    await app.type('R U F');
+    await app.waitExpansion('R U F');
+    assert.equal(await app.step(), '00/03');
+    await app.button('Play').waitFor();
+    await page.waitForTimeout(700);
+    assert.equal(await app.step(), '00/03', 'nothing plays automatically');
+    await app.button('Next turn').click();
+    const before = {seq: await app.box('sequences'), cube: await app.box('cube view')};
+    await app.type('R U (');
+    await until('diagnostic', () => app.diagnostic.textContent(), t => t!.startsWith('■'));
+    assert.equal(await app.stale(), true);
+    assert.equal(await app.editor.getAttribute('aria-invalid'), 'true');
+    assert.equal(await app.editor.getAttribute('aria-describedby'), 'sequence-diagnostic');
+    for (const name of ['Play', 'Next turn', 'Previous turn', 'reset', 'invert', 'simplify'])
+      assert.equal(await app.button(name).isDisabled(), true, `${name} disabled`);
+    assert.equal(await app.expanded.locator('button:not([disabled])').count(), 0);
+    const after = {seq: await app.box('sequences'), cube: await app.box('cube view')};
+    assert.equal(after.seq.height, before.seq.height, 'no vertical shift in sequences');
+    assert.equal(after.cube.height, before.cube.height, 'no vertical shift in cube view');
+    await reload(app, 'R U (');
+    await app.type('R U F');
+    await until('valid again', () => app.stale(), v => !v);
+    assert.equal(await app.diagnostic.textContent(), '');
+    assert.equal(await app.step(), '00/03');
+  });
+
+  await section('5 inverse from solved, composed inverse without saving', async () => {
+    await reset(app);
+    const entries = await app.rowCount();
+    await app.type("R U F'");
+    await app.button('invert').click();
+    await app.waitExpansion("F U' R'");
+    assert.equal(await app.step(), '00/03', 'the forward sequence is not applied first');
+    await app.type("F (R U)' D");
+    await app.waitExpansion("F U' R' D");
+    assert.equal(await app.rowCount(), entries);
+  });
+
+  await section('6 local definitions, editing updates direct and inverted uses', async () => {
+    await reset(app);
+    const entries = await app.rowCount();
+    await app.type("$Y = R U\n$X = F\n$Y $X $Y'");
+    await app.waitExpansion("R U F U' R'");
+    await app.type("$Y = L\n$X = F\n$Y $X $Y'");
+    await app.waitExpansion("L F L'");
+    await app.type('$a = $b\n$b = $a\n$a');
+    await until('cycle rejected', () => app.diagnostic.textContent(), t => t!.startsWith('■'));
+    assert.equal(await app.stale(), true);
+    await app.type('$Y = R\n$Y2 = ($Y)3\n$Y2');
+    await app.waitExpansion('R R R');
+    assert.equal(await app.rowCount(), entries, 'locals create no library entry');
+  });
+
+  await section('6 local-definition completion action; the saved composition keeps its definitions', async () => {
+    await reset(app);
+    const token = uniqueName('zq');
+    await app.editor.focus();
+    await app.editor.pressSequentially(`$${token}`);
+    const action = page.getByRole('option', {name: `local $${token} = `, exact: true});
+    await action.waitFor();
+    await until('no library entry matches, only the local-definition action', () => page.locator('.completion').getByRole('option').count(), n => n === 1);
+    await page.keyboard.press('Enter');
+    await until('definition line inserted', () => app.editor.inputValue(), t => t === `$${token} = \n$${token}`);
+    await page.keyboard.type('R U');
+    await app.waitExpansion('R U');
+    const composed = `$${token} = R U\n$${token}`;
+    assert.equal(await app.editor.inputValue(), composed);
+    const kept = uniqueName('kd');
+    await app.nameField.fill(kept);
+    await app.settle(kept);
+    await app.tab(kept).evaluate(press);
+    await page.getByRole('button', {name: `Close ${kept}`, exact: true}).evaluate(press);
+    await app.openLibrary();
+    await app.row(kept).click();
+    assert.equal(await app.editor.inputValue(), composed, 'reopened composition retains its definitions');
+    await app.waitExpansion('R U');
+    await app.reload();
+    await app.openLibrary();
+    await app.row(kept).click();
+    assert.equal(await app.editor.inputValue(), composed);
+    // the saved entry stores the definition as a local binding, not as a library entry
+    const stored = await page.evaluate(async (n: string) => (await (await fetch('/sync/snapshot')).json()).records.find((r: any) => r.entry?.name === n)?.entry, kept);
+    assert.deepEqual(stored.bindings.map((b: any) => [b.kind, b.name]), [['local', token]]);
+  });
+
+  const lookalike = uniqueName('xl');
+  const caller = uniqueName('cl');
+  await section('6 undefined names stay unresolved; local plus selected link resolve consistently', async () => {
+    await reset(app);
+    await app.name(lookalike, 'B');
+    await app.newSequence();
+    await app.type(`$${lookalike}`);
+    await until('undefined diagnostic', () => app.diagnostic.textContent(), t => t!.startsWith('■'));
+    assert.equal(await app.stale(), true);
+    assert.equal(await app.button('Play').isDisabled(), true);
+    await app.editor.press('Escape');
+    await app.type('$Y = R U\n$Y ');
+    await app.typeAtEnd('$X');
+    await page.getByRole('option', {name: lookalike, exact: true}).click();
+    await app.typeAtEnd(" $Y'");
+    await app.waitExpansion("R U B U' R'");
+    await app.tab(lookalike).evaluate(press);
+    const renamed = lookalike + 'z';
+    await app.nameField.fill(renamed);
+    await app.tab(renamed).waitFor();
+    await app.settle(renamed);
+    await app.tab('untitled').last().evaluate(press);
+    assert.equal(await app.editor.inputValue(), "$Y = R U\n$Y $X $Y'");
+    await app.waitExpansion("R U B U' R'");
+  });
+
+  const inner = uniqueName('ps');
+  await section('6 private scope: the caller $setup does not override the saved $setup', async () => {
+    await reset(app);
+    await app.name(inner, '$setup = R\n$setup U');
+    await app.newSequence();
+    await app.type('$setup = F\n$setup ');
+    await app.link(inner);
+    await app.waitExpansion('F R U');
+    await app.type(`$setup = L\n$setup $${inner}`);
+    await app.waitExpansion('L R U');
+  });
+
+  await section('7 tabs pause, keep the step and the box height; analytics is final effect only', async () => {
+    await reset(app);
+    await app.type("R U R' U'");
+    await app.waitExpansion("R U R' U'");
+    await page.getByLabel('Playback speed', {exact: true}).selectOption('0.5×');
+    await app.button('Next turn').click();
+    await app.button('Next turn').click();
+    await app.button('Play').click();
+    await app.button('Pause').waitFor();
+    const heightPlayback = (await app.box('cube view')).height;
+    await app.tab('analytics').evaluate(press);
+    assert.equal((await app.box('cube view')).height, heightPlayback, 'same box height');
+    await until('overlay items', () => app.overlayKinds(), k => k.length > 0);
+    await app.tab('playback').evaluate(press);
+    await app.button('Play').waitFor(); // paused by the switch
+    const kept = await app.step();
+    await page.waitForTimeout(600);
+    assert.equal(await app.step(), kept, 'playback stayed paused');
+    assert.match(kept, /^0[2-4]\/04$/);
+    // pieces restored by the end are excluded
+    await app.type("(R U R' U')6");
+    await app.waitExpansion(Array(6).fill("R U R' U'").join(' '));
+    await app.tab('analytics').evaluate(press);
+    await page.waitForTimeout(300);
+    assert.deepEqual(await app.overlayKinds(), [], 'identity effect highlights nothing');
+    assert.equal((await app.box('cube view')).height, heightPlayback);
+    await app.tab('playback').evaluate(press);
+  });
+
+  await section('8 cycles, twists, flips and centre rotation are drawn', async () => {
+    await app.tab('playback').evaluate(press);
+    await app.type("R U R' U'");
+    await app.tab('analytics').evaluate(press);
+    await until('cycle arcs', () => app.overlayKinds(), k => k.includes('cycle'));
+    const sexy = await app.overlayKinds();
+    assert.ok(sexy.includes('twist'), `corner twists drawn: ${sexy}`);
+    assert.ok(await app.overlay.locator('g[data-kind="cycle"] polyline, g[data-kind="cycle"] path').count() > 0, 'cycle arcs');
+    assert.ok(await app.overlay.locator('g[data-kind="cycle"] circle').count() > 0, 'origin dots');
+    await app.tab('playback').evaluate(press);
+    await app.type('U');
+    await app.tab('analytics').evaluate(press);
+    await until('centre rotation', () => app.overlayKinds(), k => k.includes('rotation'));
+    assert.ok(Number(await app.overlay.locator('g[data-kind="rotation"]').first().getAttribute('data-arcs')) >= 1);
+    await app.tab('playback').evaluate(press);
+    await app.type("F U R U' R' F'");
+    await app.tab('analytics').evaluate(press);
+    await until('flips', () => app.overlayKinds(), k => k.includes('flip'));
+    await app.tab('playback').evaluate(press);
+  });
+
+  await section('9 piece identity and display labels', async () => {
+    await app.type("R U R' U'");
+    await app.tab('analytics').evaluate(press);
+    const piece = page.getByLabel('Select piece', {exact: true});
+    const label = page.getByRole('textbox', {name: 'Piece label', exact: true});
+    assert.equal(await label.isDisabled(), true);
+    await piece.selectOption('CORNERS:0');
+    assert.equal(await label.isDisabled(), false);
+    assert.ok((await page.locator('.piece-bar label').textContent())!.length > 0, 'solved location shown');
+    await label.fill('alpha');
+    assert.equal(await label.inputValue(), 'α');
+    const mark = app.overlay.locator('text[data-kind="label"][data-piece="CORNERS:0"]');
+    await until('label drawn', () => mark.allTextContents(), t => t.join('') === 'α');
+    await app.tab('playback').evaluate(press);
+    await app.button('Next turn').click();
+    await app.button('Next turn').click();
+    await app.tab('analytics').evaluate(press);
+    assert.equal(await piece.inputValue(), 'CORNERS:0', 'identity fixed through the sequence');
+    assert.equal(await label.inputValue(), 'α');
+    await label.fill('beta');
+    assert.equal(await label.inputValue(), 'β');
+    assert.equal(await piece.inputValue(), 'CORNERS:0');
+    await label.fill('');
+    await until('label removed', () => mark.count(), n => n === 0);
+    assert.equal(await piece.inputValue(), 'CORNERS:0', 'identity unchanged by removing the label');
+    await app.tab('playback').evaluate(press);
+  });
+
+  await section('10 camera orbit changes nothing; x turns the whole cube', async () => {
+    await app.type("R U R' U'");
+    await app.button('Next turn').click();
+    const well = (await app.cube.boundingBox())!;
+    const shot = () => app.cube.screenshot();
+    const still = await shot();
+    const sequence = await app.editor.inputValue();
+    const step = await app.step();
+    const cx = well.x + well.width / 2, cy = well.y + well.height / 2;
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx + 60, cy - 40, {steps: 8});
+    await page.mouse.move(cx + 110, cy - 70, {steps: 8});
+    await page.mouse.up();
+    await page.waitForTimeout(150);
+    assert.notDeepEqual(await shot(), still, 'the camera moved');
+    assert.equal(await app.editor.inputValue(), sequence);
+    assert.equal(await app.step(), step);
+    assert.equal(await app.expansion(), "R U R' U'");
+    await app.type('x');
+    await app.waitExpansion('x');
+    await app.tab('analytics').evaluate(press);
+    await until('whole-cube effect', () => app.overlayKinds(), k => k.length > 0);
+    const orbits = await app.overlay.locator('g[data-kind="cycle"]').evaluateAll(els => els.map(e => e.getAttribute('data-orbit')));
+    // the overlay only draws what the (orbited) camera can see, so the far centre cycle may be culled
+    for (const orbit of ['CORNERS', 'EDGES'])
+      assert.ok(orbits.includes(orbit), `${orbit} cycle in the whole-cube effect: ${orbits}`);
+    const cycles = await app.overlay.locator('g[data-kind="cycle"]').evaluateAll(els => els.map(e => e.getAttribute('data-cycle')!.split(',').length));
+    assert.ok(cycles.every(n => n === 4), `x is made of four-cycles: ${cycles}`);
+    await app.tab('playback').evaluate(press);
+    await app.button('Next turn').click();
+    assert.equal(await app.step(), '01/01');
+  });
+
+  const A = uniqueName('la'), B = uniqueName('lb');
+  await section('11 naming saves and shows the row; rename keeps the linked reference', async () => {
+    await reset(app);
+    const before = await app.rowCount();
+    await app.name(A, 'R U');
+    await app.openLibrary();
+    assert.equal(await app.row(A).locator('.notation').textContent(), 'R U');
+    assert.equal(await app.rowCount(), before + 1);
+    await app.newSequence();
+    await app.type('F ');
+    await app.link(A);
+    await app.name(B);
+    await app.waitExpansion('F R U');
+    await app.tab(A).evaluate(press);
+    const renamed = A + 'n';
+    await app.nameField.fill(renamed);
+    await app.settle(renamed);
+    await app.tab(B).evaluate(press);
+    assert.equal(await app.editor.inputValue(), `F $${A}`);
+    await app.waitExpansion('F R U');
+    await app.tab(renamed).evaluate(press);
+    await app.nameField.fill(A);
+    await app.settle(A);
+  });
+
+  await section('12 editing A updates B; an error in A still saves and shows on its row', async () => {
+    await app.tab(A).evaluate(press);
+    await app.type("R U'");
+    await app.tab(B).evaluate(press);
+    await until('B follows A', () => app.expansion(), t => t === "F R U'");
+    await app.tab(A).evaluate(press);
+    await app.type('R (');
+    await until('A flagged', () => app.diagnostic.textContent(), t => t!.startsWith('■'));
+    assert.equal(await app.button('Play').isDisabled(), true);
+    await app.openLibrary();
+    const row = app.row(A);
+    await until('error on the row', () => row.locator('.row-error').textContent(), t => t!.startsWith('■'));
+    assert.equal(await row.locator('.row-error').evaluate(e => getComputedStyle(e).textAlign), 'right');
+    await app.tab(A).evaluate(press);
+    await app.type('R U');
+    await until('A valid', () => app.stale(), v => !v);
+    await app.openLibrary();
+    await until('row error cleared', () => row.locator('.row-error').textContent(), t => t === '');
+  });
+
+  await section('13 deletion of a referenced sequence is blocked; cycles are ordinary errors', async () => {
+    await app.openLibrary();
+    await app.row(A).getByRole('button', {name: `Delete ${A}`, exact: true}).click();
+    await until('blocked with the dependent named', () => page.locator('.library-message').textContent(), t => !!t && t.includes(B));
+    assert.equal(await app.row(A).count(), 1);
+    await app.tab(A).evaluate(press);
+    await app.type('');
+    await app.link(B);
+    await until('direct cycle flagged', () => app.diagnostic.textContent(), t => t!.startsWith('■'));
+    await app.openLibrary();
+    await until('cycle error on both rows', async () => (await app.row(A).locator('.row-error').textContent())!.startsWith('■') && (await app.row(B).locator('.row-error').textContent())!.startsWith('■'));
+    // an unreferenced entry deletes normally
+    const loose = uniqueName('lo');
+    await reset(app);
+    await app.name(loose, 'D');
+    await app.openLibrary();
+    await app.row(loose).getByRole('button', {name: `Delete ${loose}`, exact: true}).click();
+    await until('unreferenced entry deleted', () => app.row(loose).count(), n => n === 0);
+  });
+
+  await section('14 drafts survive switching tabs and reopening', async () => {
+    await reset(app);
+    const text = `R U (${uniqueName('d')}`.replace(/[a-z0-9]+$/, '');
+    await app.type(text);
+    await app.openLibrary();
+    await app.tab('untitled').last().evaluate(press);
+    assert.equal(await app.editor.inputValue(), text);
+    await app.reload();
+    assert.equal(await app.editor.inputValue(), text);
+    const second = await page.context().newPage();
+    try {
+      const other = await new App(second, url).open();
+      assert.equal(await other.editor.inputValue(), text, 'reopened app restores the draft');
+    } finally { await second.close(); }
+  });
+
+  await section('15 offline edit, play, analyze and save; reconnect synchronizes, drafts stay local', async () => {
+    await app.reload();
+    await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+    await until('service worker controls the page', () => page.evaluate(() => !!navigator.serviceWorker.controller), Boolean, 15000).catch(async () => {
+      await app.reload();
+      await until('service worker controls the page', () => page.evaluate(() => !!navigator.serviceWorker.controller), Boolean, 15000);
+    });
+    await reset(app);
+    await page.context().setOffline(true);
+    try {
+      await app.reload();
+      const offlineName = uniqueName('of');
+      const draft = `F B ${uniqueName('draft')}(`;
+      await app.type("R U R' U'");
+      await app.waitExpansion("R U R' U'");
+      await page.getByLabel('Playback speed', {exact: true}).selectOption('4×');
+      await app.button('Play').click();
+      await until('played offline', () => app.step(), s => s === '04/04');
+      await app.tab('analytics').evaluate(press);
+      await until('analyzed offline', () => app.overlayKinds(), k => k.length > 0);
+      await app.tab('playback').evaluate(press);
+      await app.name(offlineName);
+      await app.openLibrary();
+      await until('pending while offline', () => app.row(offlineName).locator('.row-status').textContent(), t => !!t && t.includes('pending'));
+      await app.newSequence();
+      await app.type(draft);
+      await page.context().setOffline(false);
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await app.openLibrary();
+      await until('synchronized', () => app.row(offlineName).locator('.row-status').textContent(), t => !t!.includes('pending'), 15000);
+      const snapshot = await page.evaluate(async () => JSON.stringify(await (await fetch('/sync/snapshot')).json()));
+      assert.ok(snapshot.includes(offlineName), 'the saved sequence reached the server');
+      assert.ok(!snapshot.includes(draft.slice(0, -1)), 'the unfinished draft stayed on the device');
+    } finally { await page.context().setOffline(false); }
+  });
+
+  await section('16 two devices: last received wins; offline pending; rejected save is recoverable', async () => {
+    const browser = page.context().browser() as Browser;
+    const other = await browser.newContext({viewport: {width: 1280, height: 900}});
+    try {
+      const remote = await new App(await other.newPage(), url).open();
+      const shared = uniqueName('cf');
+      await reset(app);
+      await app.name(shared, 'R');
+      await app.openLibrary();
+      await until('A synced', () => app.row(shared).locator('.row-status').textContent(), t => !t!.includes('pending'));
+      // device B pulls the entry, A goes offline and edits first
+      await remote.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await remote.openLibrary();
+      await until('B sees it', () => remote.row(shared).count(), n => n === 1);
+      await app.tab(shared).evaluate(press);
+      await page.context().setOffline(true);
+      await app.type('F');
+      await app.openLibrary();
+      await until('pending', () => app.row(shared).locator('.row-status').textContent(), t => t!.includes('pending'));
+      // B saves later, online: it reaches the server first
+      await remote.row(shared).click();
+      await remote.type('B');
+      await until('B stored', () => remote.page.evaluate(async () => (await (await fetch('/sync/snapshot')).json()).records.length > 0));
+      await until('server holds B', () => page.context().browser() ? remote.page.evaluate(async (n: string) => (await (await fetch('/sync/snapshot')).json()).records.find((r: any) => r.entry?.name === n)?.entry?.expression === 'B', shared) : Promise.resolve(true));
+      await page.context().setOffline(false);
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await until('A delivered', () => app.row(shared).locator('.row-status').textContent(), t => !t!.includes('pending'), 15000);
+      await remote.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await remote.openLibrary();
+      await until('last received wins on B', () => remote.row(shared).locator('.notation').textContent(), t => t === 'F', 15000);
+      const final = await page.evaluate(async (n: string) => (await (await fetch('/sync/snapshot')).json()).records.find((r: any) => r.entry?.name === n)?.entry.expression, shared);
+      assert.equal(final, 'F');
+      // errors still save and sync, deletion of a missing target is rejected and recoverable
+      const target = uniqueName('tg'), dependent = uniqueName('dp');
+      await reset(app);
+      await app.name(target, 'R');
+      await app.newSequence();
+      await app.type('');
+      await app.link(target);
+      await page.context().setOffline(true);
+      await app.name(dependent);
+      await remote.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await remote.openLibrary();
+      await until('B sees target', () => remote.row(target).count(), n => n === 1);
+      await remote.row(target).getByRole('button', {name: `Delete ${target}`, exact: true}).click();
+      await until('B deleted target', () => remote.row(target).count(), n => n === 0);
+      await page.context().setOffline(false);
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await app.openLibrary();
+      const status = app.row(dependent).locator('.row-status');
+      await until('rejection explained', () => status.textContent(), t => !!t && /rejected/.test(t), 15000);
+      assert.equal(await app.row(dependent).count(), 1, 'the local version stays available');
+      assert.equal(await app.row(dependent).getByRole('button', {name: 'retry', exact: true}).count(), 1);
+      await app.row(dependent).click();
+      await app.type('R2');
+      assert.equal(await app.editor.inputValue(), 'R2', 'the rejected local version stays editable');
+    } finally {
+      await page.context().setOffline(false);
+      await other.close();
+    }
+  });
+
+  await section('16 error entries sync to a second device; a protected deletion is rejected with an explanation', async () => {
+    const browser = page.context().browser() as Browser;
+    const other = await browser.newContext({viewport: {width: 1280, height: 900}});
+    try {
+      const remote = await new App(await other.newPage(), url).open();
+      const syntax = uniqueName('se'), undef = uniqueName('ue'), loopA = uniqueName('ca'), loopB = uniqueName('cb');
+      await reset(app);
+      await app.name(syntax, 'R (');
+      await reset(app);
+      await app.name(undef, '$nothing');
+      await reset(app);
+      await app.name(loopA, 'R');
+      await app.newSequence();
+      await app.link(loopA);
+      await app.name(loopB);
+      await app.tab(loopA).evaluate(press);
+      await app.type('');
+      await app.link(loopB);
+      await until('cycle flagged', () => app.diagnostic.textContent(), t => t!.startsWith('■'));
+      await remote.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      for (const name of [syntax, undef, loopA, loopB]) {
+        await remote.openLibrary();
+        await until(`${name} reached device B`, () => remote.row(name).count(), n => n === 1, 15000);
+        await until(`${name} error on B's row`, () => remote.row(name).locator('.row-error').textContent(), t => t!.startsWith('■'), 15000);
+        assert.equal(await remote.row(name).locator('.row-error').evaluate(e => getComputedStyle(e).textAlign), 'right');
+        await remote.row(name).click();
+        await until(`${name} diagnostic on B`, () => remote.diagnostic.textContent(), t => t!.startsWith('■'));
+        assert.equal(await remote.stale(), true);
+        assert.equal(await remote.button('Play').isDisabled(), true, `${name}: playback disabled on B`);
+        await remote.tab('analytics').evaluate(press);
+        await remote.page.waitForTimeout(200);
+        assert.deepEqual(await remote.overlayKinds(), [], `${name}: no analysis on B`);
+        assert.equal(await remote.stale(), true);
+        await remote.tab('playback').evaluate(press);
+      }
+
+      // device A deletes X offline; device B meanwhile adds a dependent of X; the homelab rejects the deletion
+      const x = uniqueName('px'), dep = uniqueName('pd');
+      await reset(app);
+      await app.name(x, 'R');
+      await remote.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await remote.openLibrary();
+      await until('B sees X', () => remote.row(x).count(), n => n === 1, 15000);
+      await app.openLibrary();
+      await page.context().setOffline(true);
+      await app.row(x).getByRole('button', {name: `Delete ${x}`, exact: true}).click();
+      await until('X gone locally', () => app.row(x).count(), n => n === 0);
+      await remote.newSequence();
+      await remote.link(x);
+      await remote.name(dep);
+      await until('dependent on the server', () => remote.page.evaluate(async (n: string) => JSON.stringify(await (await fetch('/sync/snapshot')).json()).includes(n), dep));
+      await page.context().setOffline(false);
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await app.openLibrary();
+      await until('X restored after the rejection', () => app.row(x).count(), n => n === 1, 15000);
+      const text = await until('explanation shown', () => page.locator('.library, .storage-error').allInnerTexts().then(t => t.join(' ')), t => /reject|used by|depend|protect/i.test(t), 15000);
+      assert.ok(text.includes(dep) || /reject|used by|depend|protect/i.test(text), 'the app explains why');
+      const server = await page.evaluate(async (n: string) => (await (await fetch('/sync/snapshot')).json()).records.find((r: any) => r.entry?.name === n), x);
+      assert.equal(server?.deleted ?? false, false, 'X stays intact on the homelab');
+      await app.row(x).click();
+      assert.equal(await app.editor.inputValue(), 'R');
+    } finally {
+      await page.context().setOffline(false);
+      await other.close();
+    }
+  });
+
+  await section('17 simplify: dimmed original, reduced strip in control, text and library unchanged', async () => {
+    for (const text of ["R R'", 'R R', "R L R'", "R L R' x", "R R' x U U'", "x R L' R' x'"]) {
+      await reset(app);
+      await app.type(text);
+      await app.waitExpansion(text);
+      const total = String(text.split(' ').length).padStart(2, '0');
+      const original = await (async () => {
+        await app.tab('analytics').evaluate(press);
+        await page.waitForTimeout(250);
+        const sig = await app.overlaySignature();
+        await app.tab('playback').evaluate(press);
+        return sig;
+      })();
+      await app.button('simplify').click();
+      assert.equal(await app.button('simplify').getAttribute('aria-pressed'), 'true');
+      await app.simplified.waitFor({state: 'visible'});
+      const reduced = await app.chips(app.simplified);
+      assert.ok(reduced.length < text.split(' ').length, `${text}: something reduced`);
+      assert.equal(await app.expanded.evaluate(e => e.classList.contains('muted')), true, 'original dimmed');
+      const y = (l: typeof app.expanded) => l.boundingBox().then(b => b!.y);
+      assert.ok(await y(app.simplified) > await y(app.expanded), 'reduced strip is beneath');
+      assert.equal(await app.editor.inputValue(), text, 'editor expression unchanged');
+      assert.equal(await app.step(), `00/${String(reduced.length).padStart(2, '0')}`);
+      assert.equal(await app.expansion(), text);
+      // exact piece state (permutation, orientation, centres and whole-puzzle rotation), from the two displayed strips
+      assert.ok(statesEqual(finalState(await app.expansion()), finalState(reduced.join(' '))), `${text}: reduced strip has the same full state`);
+      assert.notEqual(reduced.join(' '), text);
+      if (reduced.length) {
+        await app.button('Next turn').click();
+        assert.match(await app.step(), /^01\//);
+      }
+      await app.tab('analytics').evaluate(press);
+      await page.waitForTimeout(250);
+      assert.equal(await app.overlaySignature(), original, `${text}: reduced effect equals the original`);
+      await app.tab('playback').evaluate(press);
+      await app.button('simplify').click(); // 18
+      assert.equal(await app.simplified.isHidden(), true, 'reduced strip disappears');
+      assert.equal(await app.expanded.evaluate(e => e.classList.contains('muted')), false);
+      assert.equal(await app.step(), `00/${total}`, 'the original resumes control');
+      await app.button('Next turn').click();
+      assert.equal(await app.step(), `01/${total}`);
+    }
+    const named = uniqueName('sm');
+    await reset(app);
+    await app.name(named, "R R'");
+    await app.button('simplify').click();
+    await app.openLibrary();
+    assert.equal(await app.row(named).locator('.notation').textContent(), "R R'");
+    await app.tab(named).evaluate(press);
+    await app.button('simplify').click();
+  });
+
+  await section('19 budgets: typed inline error, stale cube, disabled controls, draft preserved', async () => {
+    const cases: [string, string, RegExp][] = [
+      ['units', 'R '.repeat(16_385), /32768|UTF-16/],
+      ['repetition', '(R)10001', /10000/],
+      ['turns', '(R)10000 R', /10000/],
+      ['nesting', '('.repeat(129) + 'R' + ')'.repeat(129), /128/],
+      ['locals', Array.from({length: 101}, (_, i) => `$v${i} = R`).join('\n') + '\n$v0', /100/],
+    ];
+    for (const [label, text, message] of cases) {
+      await reset(app);
+      await app.type('R U');
+      await app.waitExpansion('R U');
+      await app.type(text);
+      const shown = await until(`${label} diagnostic`, () => app.diagnostic.textContent(), t => t!.startsWith('■'));
+      assert.match(shown!, message, label);
+      assert.ok(await page.locator('.highlight .token-invalid').count() > 0, `${label}: offending expression highlighted inline`);
+      assert.equal(await app.stale(), true, `${label} stale`);
+      assert.ok(await page.locator('.highlight .token-invalid').count() > 0, `${label}: offending expression highlighted inline`);
+      for (const name of ['Play', 'simplify', 'invert']) assert.equal(await app.button(name).isDisabled(), true, `${label}: ${name} disabled`);
+      assert.equal(await app.expanded.getByRole('button').count(), 2, `${label}: last valid strip retained`);
+      await app.reload();
+      assert.equal(await app.editor.inputValue(), text, `${label}: draft preserved`);
+    }
+    // resolution depth: a chain of 140 saved sequences, each linking the next
+    const chain = uniqueName('rd');
+    const tail = entryOf(`${chain}t`, 'R');
+    const links = [tail];
+    for (let i = 0; i < 140; i++) {
+      const next = links.at(-1) as ReturnType<typeof entryOf>;
+      links.push(entryOf(`${chain}${i}`, '$n', [{kind: 'saved', name: 'n', targetId: next.id}]));
+    }
+    // 200 bindings: 100 locals plus 101 linked entries
+    const fan = uniqueName('fb');
+    const targets = Array.from({length: 101}, (_, i) => entryOf(`${fan}${i}`, 'R'));
+    const locals = Array.from({length: 100}, (_, i) => ({kind: 'local', name: `l${i}`, expression: 'R'}));
+    const caller = entryOf(`${fan}c`, 'R', [...locals, ...targets.map((t, i) => ({kind: 'saved', name: `t${i}`, targetId: t.id}))]);
+    await seed(page, [...links, ...targets, caller]);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    for (const [label, name, message] of [['resolution depth', `${chain}139`, /128/], ['bindings', `${fan}c`, /200|bindings/]] as const) {
+      await app.openLibrary();
+      await until(`${label} entry pulled`, () => app.row(name).count(), n => n === 1, 15000);
+      await app.row(name).click();
+      const shown = await until(`${label} diagnostic`, () => app.diagnostic.textContent(), t => t!.startsWith('■'));
+      assert.match(shown!, message, label);
+      assert.ok(await page.locator('.highlight .token-invalid').count() > 0, `${label}: offending expression highlighted inline`);
+      assert.equal(await app.stale(), true, `${label} stale`);
+      for (const control of ['Play', 'simplify', 'invert']) assert.equal(await app.button(control).isDisabled(), true, `${label}: ${control} disabled`);
+      await app.openLibrary();
+      assert.match((await app.row(name).locator('.row-error').textContent())!, /^■/, `${label}: error on the library row`);
+    }
+    await reset(app);
+    await app.type('R U');
+    // keep the shared server small: delete dependents before their targets (chain head to tail, caller before its links)
+    const doomed = [caller, ...targets, ...[...links].reverse()] as ReturnType<typeof entryOf>[];
+    await page.evaluate(async (ids) => {
+      for (const entryId of ids) {
+        const r = await (await fetch('/sync/mutations', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({version: 1, id: crypto.randomUUID(), deviceId: crypto.randomUUID(), kind: 'delete', entryId, puzzle: '3x3x3'})})).json();
+        if (r.status !== 'accepted') throw Error(`cleanup rejected: ${JSON.stringify(r)}`);
+      }
+    }, doomed.map(e => e.id));
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  });
+
+  assert.equal(isMobile(page) ? await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth) : true, true);
+  assert.deepEqual(errors, []);
+}
+
+async function reload(app: App, expected: string) {
+  await app.reload();
+  assert.equal(await app.editor.inputValue(), expected);
+}

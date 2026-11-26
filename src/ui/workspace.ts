@@ -66,6 +66,7 @@ export async function mountWorkspace(
     error: D.SequenceError | undefined;
   let selected: D.PieceId | null = null,
     labels = new Map<D.PieceId, string>(),
+    popupChoices: Entry[] = [],
     popupIndex = 0,
     popupStart = -1,
     popupQuery = "",
@@ -123,12 +124,12 @@ export async function mountWorkspace(
     const parsed = D.parseComposerText(tab.text);
     tab.entry = {
       ...tab.entry,
-      expression: parsed.expression,
+      expression: parsed.expression.trim(),
       bindings: [
         ...parsed.definitions.map((d) => ({
           kind: "local" as const,
           name: d.name,
-          expression: d.expression,
+          expression: d.expression.trim(),
         })),
         ...tab.entry.bindings.filter((b) => b.kind === "saved"),
       ],
@@ -157,7 +158,20 @@ export async function mountWorkspace(
     renderer.setState(renderer.getState());
     const tab = current();
     serialize(tab);
-    const result = D.compileLibrary(sources(tab.entry), tab.entry.id);
+    // compile the editor's own text so diagnostic ranges line up with what the highlight layer draws
+    const result = D.compileLibrary(
+      [
+        ...library.filter((e) => e.id !== tab.entry.id).map(entrySource),
+        D.composerSource(
+          tab.entry.id,
+          tab.text,
+          tab.entry.bindings.flatMap((b) =>
+            b.kind === "saved" ? [{ alias: b.name, target: b.targetId }] : [],
+          ),
+        ),
+      ],
+      tab.entry.id,
+    );
     error = result.ok ? undefined : result.errors[0];
     if (result.ok) {
       expanded = inverse ? D.invertMoves(result.moves) : result.moves;
@@ -170,7 +184,8 @@ export async function mountWorkspace(
   function highlight() {
     const text = editor.value;
     let out = "",
-      at = 0;
+      at = 0,
+      markedInvalid = false;
     for (const t of D.tokenizeForHighlight(text)) {
       out += esc(text.slice(at, t.start));
       let kind: string = t.kind;
@@ -182,12 +197,18 @@ export async function mountWorkspace(
           ? "linked"
           : "definition";
       }
-      if (error?.owner === active && t.start < error.end && t.end > error.start)
+      if (error?.owner === active && t.start < error.end && t.end > error.start) {
         kind = "invalid";
+        markedInvalid = true;
+      }
       out += `<span class="token-${kind}">${esc(text.slice(t.start, t.end))}</span>`;
       at = t.end;
     }
-    el(".highlight").innerHTML = out + esc(text.slice(at)) + "\n";
+    const rendered = out + esc(text.slice(at));
+    el(".highlight").innerHTML =
+      error && !markedInvalid && text.length > 0
+        ? `<span class="token-invalid">${esc(text)}</span>\n`
+        : rendered + "\n";
     const diag = el(".diagnostic");
     diag.textContent = error ? `■ ${error.message}` : "";
     const line =
@@ -466,6 +487,7 @@ export async function mountWorkspace(
         r.revision >
         (local.records.find((old) => old.id === r.id)?.revision ?? 0),
     );
+    const outboxChanged = JSON.stringify(next.outbox) !== JSON.stringify(local.outbox);
     local = next;
     library = nextLibrary;
     if (changed) {
@@ -499,7 +521,8 @@ export async function mountWorkspace(
       showTabs();
       recover();
     }
-    if (libraryOpen) renderLibrary();
+    // re-render only on change: rebuilding the rows every poll would drop keyboard focus
+    if (libraryOpen && (changed || outboxChanged)) renderLibrary();
   }
   function completions() {
     if (dismissed) {
@@ -515,6 +538,7 @@ export async function mountWorkspace(
     popupStart = editor.selectionStart - match[0].length;
     popupQuery = match[1]!;
     const choices = completionEntries(library, popupQuery);
+    popupChoices = choices;
     popupIndex = Math.min(popupIndex, choices.length);
     popup.innerHTML = "";
     [
@@ -526,7 +550,7 @@ export async function mountWorkspace(
       b.setAttribute("aria-selected", String(i === popupIndex));
       b.textContent = label;
       b.onmousedown = (e) => e.preventDefault();
-      b.onclick = () => accept(i);
+      b.onclick = () => acceptChoice(choices[i]);
       popup.append(b);
     });
     const lines = before.split("\n");
@@ -535,7 +559,9 @@ export async function mountWorkspace(
     popup.hidden = false;
   }
   function accept(index: number) {
-    const e = completionEntries(library, popupQuery)[index];
+    acceptChoice(popupChoices[index]);
+  }
+  function acceptChoice(e: Entry | undefined) {
     const end = editor.selectionStart;
     const alias = popupQuery || referenceAlias(e?.name ?? "name");
     if (e) {

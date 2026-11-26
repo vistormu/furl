@@ -1,0 +1,222 @@
+// docs/design.md: keyboard, focus, pointer/touch and accessibility checks.
+import {strict as assert} from 'node:assert';
+import type {Page} from 'playwright';
+import {App, isMobile, uniqueName, until} from './kit.mts';
+
+const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+
+export default async function a11y(page: Page, url: string, errors: string[]) {
+  const app = await new App(page, url).open();
+  const touch = await page.evaluate(() => navigator.maxTouchPoints > 0);
+  const tabKey = (await page.evaluate(() => /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Firefox/.test(navigator.userAgent))) ? 'Alt+Tab' : 'Tab'; // WebKit only tabs to buttons with Option held
+  const press = (locator: ReturnType<Page['locator']>) => (touch ? locator.tap() : locator.click());
+
+  // --- screen-reader names and states -------------------------------------------------------------------
+  await app.type("R U R' U'");
+  await app.waitExpansion("R U R' U'");
+  for (const name of ['Previous turn', 'Next turn', 'Play']) assert.equal(await app.button(name).count(), 1, name);
+  assert.equal((await app.button('Previous turn').textContent())!.trim(), '◄');
+  assert.equal((await app.button('Next turn').textContent())!.trim(), '►');
+  assert.equal(await page.getByRole('button', {name: 'Close untitled', exact: true}).first().textContent(), '×');
+  assert.equal(await app.tab('Open library').textContent(), '+');
+  for (const label of ['Sequence name', 'Sequence notation', 'Playback speed', 'Playback step']) assert.ok(await page.getByLabel(label, {exact: true}).count() >= 1, label);
+  assert.equal(await page.getByRole('tablist', {name: 'Open sequences'}).count(), 1);
+  assert.equal(await page.getByRole('tablist', {name: 'Cube view'}).count(), 1);
+  assert.equal(await app.tab('playback').getAttribute('aria-selected'), 'true');
+  assert.equal(await app.tab('analytics').getAttribute('aria-selected'), 'false');
+  assert.equal(await app.button('simplify').getAttribute('aria-pressed'), 'false');
+  await press(app.button('simplify'));
+  assert.equal(await app.button('simplify').getAttribute('aria-pressed'), 'true');
+  await press(app.button('simplify'));
+  await app.button('Next turn').click();
+  const colors = await app.expanded.getByRole('button').evaluateAll(els => els.map(e => ({active: e.classList.contains('active'), bg: getComputedStyle(e).backgroundColor, fg: getComputedStyle(e).color})));
+  const on = colors.filter(c => c.active), off = colors.filter(c => !c.active);
+  assert.equal(on.length, 1, 'exactly one active turn');
+  assert.notEqual(on[0]!.bg, off[0]!.bg, 'active chip is a solid, different fill');
+  assert.notEqual(on[0]!.bg, 'rgba(0, 0, 0, 0)');
+  assert.equal(on[0]!.fg, 'rgb(255, 255, 255)');
+  assert.equal(await app.editor.getAttribute('aria-invalid'), 'false');
+  assert.equal(await app.editor.getAttribute('aria-describedby'), null);
+  await app.type("R U R' (");
+  await until('diagnostic', () => app.diagnostic.textContent(), t => t!.startsWith('■'));
+  assert.equal(await app.editor.getAttribute('aria-invalid'), 'true');
+  assert.equal(await app.editor.getAttribute('aria-describedby'), 'sequence-diagnostic');
+  assert.equal(await page.locator('#sequence-diagnostic').getAttribute('role'), 'status');
+  await app.type("R U Q");
+  await until('unknown primitive flagged', () => page.locator('.highlight .token-invalid').count(), n => n > 0);
+  assert.equal(await page.locator('.highlight').getAttribute('aria-hidden'), 'true');
+  await app.type("R U R' U'");
+  await until('valid', () => app.stale(), v => !v);
+
+  // --- keyboard ---------------------------------------------------------------------------------------------
+  const focusRing = (selector: string) => page.locator(selector).first().evaluate(e => {
+    (e as HTMLElement).focus();
+    return true;
+  }).then(async () => {
+    // arrive by keyboard so :focus-visible applies in every engine
+    // WebKit (like Safari) only tabs to buttons with Option held
+    const mod = await page.evaluate(() => /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Firefox/.test(navigator.userAgent)) ? 'Alt+' : '';
+    await page.keyboard.press(`${mod}Shift+Tab`);
+    await page.keyboard.press(`${mod}Tab`);
+    return page.locator(selector).first().evaluate(e => {
+      const s = getComputedStyle(e);
+      return {focused: document.activeElement === e, style: s.outlineStyle, width: parseFloat(s.outlineWidth), visible: e.matches(':focus-visible')};
+    });
+  });
+  // programmatic focus after a key press counts as keyboard modality, so :focus-visible applies
+  await page.keyboard.press('Shift');
+  for (const selector of ['.sequence-tabs [role=tab]', '.sequence-tabs button:not([role=tab])', '.name', 'textarea', '[data-action=invert]', '[data-action=simplify]',
+    '[data-view=playback]', '[data-view=analytics]', '[data-action=reset]', '[data-action=previous]', '[data-action=play]', '[data-action=next]', 'select[aria-label="Playback speed"]', '.turns button']) {
+    const ring = await focusRing(selector);
+    assert.ok(ring.focused, `${selector} is focusable`);
+    assert.ok(ring.visible && ring.style !== 'none' && ring.width >= 2, `${selector} shows a focus ring: ${JSON.stringify(ring)}`);
+  }
+  // the transport works from the keyboard alone
+  const next = page.locator('[data-action=next]');
+  await app.button('reset').click();
+  await next.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await app.step(), '01/04');
+  await page.keyboard.press('Space');
+  assert.equal(await app.step(), '02/04');
+  await app.expanded.getByRole('button', {name: "Turn 4: U'", exact: true}).focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await app.step(), '04/04', 'activating a turn chip scrubs');
+  await page.locator('[data-view=analytics]').focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await app.tab('analytics').getAttribute('aria-selected'), 'true');
+  await page.locator('[data-view=playback]').focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await app.step(), '04/04');
+  // real Tab progression: every press lands on a different interactive control, forward in document order
+  await app.nameField.focus();
+  const seen: {index: number; tag: string}[] = [];
+  for (let i = 0; i < 10; i++) {
+    await page.keyboard.press(tabKey);
+    seen.push(await page.evaluate(() => {
+      const e = document.activeElement as HTMLElement;
+      return {index: [...document.querySelectorAll('*')].indexOf(e), tag: `${e.tagName.toLowerCase()}:${e.getAttribute('data-action') ?? e.getAttribute('aria-label') ?? e.getAttribute('data-view') ?? ''}`};
+    }));
+  }
+  assert.equal(new Set(seen.map(s => s.index)).size, seen.length, `each Tab lands on a distinct element: ${seen.map(s => s.tag)}`);
+  assert.ok(seen.every((s, i) => i === 0 || s.index > seen[i - 1]!.index), `focus advances in document order: ${seen.map(s => s.tag)}`);
+  assert.ok(seen.every(s => /^(button|input|textarea|select|div)/.test(s.tag)), 'only interactive controls take focus');
+  const tags = seen.map(s => s.tag).join(' ');
+  for (const expected of ['textarea', 'button:invert', 'button:simplify']) assert.ok(tags.includes(expected), `${expected} is reached by Tab: ${tags}`);
+
+  const ringAfterTab = async (target: ReturnType<Page['locator']>) => {
+    await target.focus();
+    await page.keyboard.press(`Shift+${tabKey}`);
+    await page.keyboard.press(tabKey);
+    return target.evaluate(e => {
+      const s = getComputedStyle(e);
+      return {focused: document.activeElement === e, style: s.outlineStyle, width: parseFloat(s.outlineWidth), visible: e.matches(':focus-visible')};
+    });
+  };
+  const ringOk = (r: {focused: boolean; style: string; width: number; visible: boolean}) => r.focused && r.visible && r.style !== 'none' && r.width >= 2;
+
+  // --- $ completion by keyboard -------------------------------------------------------------------------
+  const one = uniqueName('ka'), two = one + 'b';
+  await app.newSequence();
+  await app.name(one, 'R');
+  await app.newSequence();
+  await app.name(two, 'L');
+  await app.newSequence();
+  await app.editor.focus();
+  await app.editor.pressSequentially(`$${one}`);
+  const popup = page.locator('.completion');
+  await popup.waitFor({state: 'visible'});
+  const options = popup.getByRole('option');
+  assert.equal(await popup.getAttribute('role'), 'listbox');
+  assert.ok(await options.count() >= 3, 'two entries plus the local-definition action');
+  assert.equal(await options.nth(0).getAttribute('aria-selected'), 'true');
+  await page.keyboard.press('ArrowDown');
+  await until('second selected', () => options.nth(1).getAttribute('aria-selected'), v => v === 'true');
+  assert.equal(await options.nth(0).getAttribute('aria-selected'), 'false');
+  await page.keyboard.press('ArrowUp');
+  await until('first selected', () => options.nth(0).getAttribute('aria-selected'), v => v === 'true');
+  await page.keyboard.press('Tab');
+  await until('tab advances', () => options.nth(1).getAttribute('aria-selected'), v => v === 'true');
+  assert.equal(await app.editor.evaluate(e => document.activeElement === e), true, 'Tab stays in the editor while open');
+  const itemRing = await ringAfterTab(options.nth(1));
+  assert.ok(ringOk(itemRing), `completion item shows a focus ring: ${JSON.stringify(itemRing)}`);
+  await app.editor.focus();
+  await page.keyboard.press('Escape');
+  await until('Esc dismisses', () => popup.isHidden(), Boolean);
+  assert.equal(await app.editor.inputValue(), `$${one}`);
+  await app.type('');
+  await app.editor.pressSequentially(`$${one}`);
+  await popup.waitFor({state: 'visible'});
+  await until('filtered to the typed name', () => options.count(), n => n === 3);
+  // walk the selection onto the second entry and wait until the list says it is selected
+  for (let i = 0; i < 5 && (await options.evaluateAll(els => els.find(e => e.getAttribute('aria-selected') === 'true')?.textContent)) !== two; i++) {
+    await page.keyboard.press('ArrowDown');
+    await page.waitForTimeout(60);
+  }
+  assert.equal(await options.evaluateAll(els => els.find(e => e.getAttribute('aria-selected') === 'true')?.textContent), two);
+  await page.keyboard.press('Enter');
+  await until('bound by identity', () => app.expansion(), t => t === 'L');
+  assert.equal(await app.editor.inputValue(), `$${one}`, 'alias is what was typed; identity is the selected entry');
+
+  // --- library rows by keyboard -------------------------------------------------------------------------
+  await app.openLibrary();
+  const rows = page.locator('.library-row');
+  await rows.first().focus();
+  assert.equal(await rows.first().getAttribute('tabindex'), '0');
+  const rowRing = await ringAfterTab(rows.first());
+  assert.ok(ringOk(rowRing), `library row shows a focus ring: ${JSON.stringify(rowRing)}`);
+  await page.keyboard.press('End');
+  const last = await rows.last().getAttribute('data-entry-id');
+  assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.entryId), last);
+  assert.equal(await rows.last().getAttribute('aria-selected'), 'true');
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await rows.nth(1).getAttribute('aria-selected'), 'true');
+  assert.equal(await rows.first().getAttribute('aria-selected'), 'false');
+  await page.keyboard.press('Enter');
+  await app.editor.waitFor({state: 'visible'});
+  assert.equal(await app.tab('Open library').getAttribute('aria-selected'), 'false');
+
+  // --- touch targets and horizontal overflow ----------------------------------------------------------------
+  const states: [string, () => Promise<void>][] = [
+    ['playback', async () => { await app.newSequence(); await app.type("R U R' U'"); await app.tab('playback').click(); }],
+    ['analytics', async () => { await app.tab('analytics').click(); }],
+    ['simplified', async () => { await app.newSequence(); await app.tab('playback').click(); await app.type("R R' R"); await until('valid', () => app.button('simplify').isEnabled()); await app.button('simplify').click(); }],
+    ['invalid', async () => { await app.button('simplify').click(); await app.type('R U ('); }],
+    ['library', async () => { await app.openLibrary(); }],
+  ];
+  for (const [label, enter] of states) {
+    await enter();
+    await page.waitForTimeout(100);
+    assert.ok(await overflow(page) <= 0, `${label}: no horizontal overflow (${await overflow(page)}px)`);
+    const small = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('button, select, input, textarea, [role=row]')]
+      .filter(e => e.offsetParent !== null && !e.closest('[hidden]'))
+      .map(e => ({name: e.getAttribute('aria-label') ?? e.textContent!.trim().slice(0, 20), box: e.getBoundingClientRect()}))
+      .filter(({box}) => box.width > 0 && (box.height < 24 || box.width < 16)) // single-letter turn chips are 18px wide by design
+      .map(({name, box}) => `${name} ${Math.round(box.width)}x${Math.round(box.height)}`));
+    assert.deepEqual(small, [], `${label}: touch targets are at least 24px`);
+  }
+  if (isMobile(page)) {
+    assert.ok(await page.evaluate(() => innerWidth) <= 412, 'phone-width viewport');
+    const prevViewport = page.viewportSize();
+    await page.setViewportSize({width: 390, height: 844});
+    await page.waitForTimeout(50);
+    assert.ok(await overflow(page) <= 0, `390px reference width: no horizontal overflow (${await overflow(page)}px)`);
+    await app.tab('untitled').last().click().catch(() => {});
+    await app.type("R U R' U'");
+    for (const name of ['reset', 'Previous turn', 'Play', 'Next turn']) {
+      const box = (await app.button(name).boundingBox())!;
+      assert.ok(box.height >= 28 && box.width >= 23, `${name} tappable: ${box.width}x${box.height}`);
+    }
+    const bar = await page.locator('.transport').boundingBox();
+    const items = await page.locator('.transport > *').evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().top)));
+    assert.equal(new Set(items).size, 1, `single-row playback bar: ${items}`);
+    assert.ok(bar!.width <= 390);
+    await app.button('Next turn').tap();
+    assert.equal(await app.step(), '01/04');
+    await app.expanded.getByRole('button', {name: "Turn 3: R'", exact: true}).tap();
+    assert.equal(await app.step(), '03/04');
+    if (prevViewport) await page.setViewportSize(prevViewport);
+  }
+  assert.deepEqual(errors, []);
+}

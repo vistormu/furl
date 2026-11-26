@@ -1,0 +1,118 @@
+// Shared helpers for the acceptance and accessibility specs. Not a spec itself: check.ts only runs `*.ts` files.
+import {strict as assert} from 'node:assert';
+import type {Locator, Page} from 'playwright';
+
+export const suffix = () => crypto.randomUUID().replace(/-/g, '').slice(0, 8);
+/** Entry names double as `$` aliases when chosen from completion, so keep them identifier-safe. */
+export const uniqueName = (prefix: string) => `${prefix}${suffix()}`;
+
+export async function until<T>(what: string, probe: () => Promise<T>, accept: (value: T) => boolean = Boolean, ms = 8000): Promise<T> {
+  const end = Date.now() + ms;
+  let last: T;
+  for (;;) {
+    last = await probe();
+    if (accept(last)) return last;
+    if (Date.now() > end) assert.fail(`timed out waiting for ${what}; last: ${JSON.stringify(last)}`);
+    await new Promise(r => setTimeout(r, 40));
+  }
+}
+
+export class App {
+  constructor(readonly page: Page, readonly url: string) {}
+  get editor() { return this.page.getByRole('textbox', {name: 'Sequence notation'}); }
+  get nameField() { return this.page.getByRole('textbox', {name: 'Sequence name'}); }
+  get cube() { return this.page.getByTestId('cube-well'); }
+  get counter() { return this.page.getByTestId('step-counter'); }
+  get expanded() { return this.page.getByTestId('expanded-turns'); }
+  get simplified() { return this.page.getByTestId('simplified-turns'); }
+  get diagnostic() { return this.page.locator('#sequence-diagnostic'); }
+  button(name: string) { return this.page.getByRole('button', {name, exact: true}); }
+  tab(name: string) { return this.page.getByRole('tab', {name, exact: true}); }
+  get overlay() { return this.page.locator('[data-furl="overlay"]'); }
+
+  async open() {
+    await this.page.goto(this.url);
+    await this.page.waitForSelector('#app[data-ready="true"]');
+    return this;
+  }
+  async reload() {
+    await this.page.reload();
+    await this.page.waitForSelector('#app[data-ready="true"]');
+  }
+  async type(text: string) {
+    await this.editor.fill(text);
+    // fill may leave the completion popup open; it never changes the text
+  }
+  async typeAtEnd(text: string) {
+    await this.editor.evaluate((e: HTMLTextAreaElement) => { e.focus(); e.setSelectionRange(e.value.length, e.value.length); });
+    await this.editor.pressSequentially(text);
+  }
+  async chips(strip: Locator = this.expanded) {
+    return strip.getByRole('button').allTextContents();
+  }
+  async expansion(strip: Locator = this.expanded) { return (await this.chips(strip)).join(' '); }
+  async waitExpansion(text: string, strip: Locator = this.expanded) {
+    await until(`expansion "${text}"`, () => this.expansion(strip), v => v === text);
+  }
+  async step() { return (await this.counter.textContent())!; }
+  async stale() { return (await this.cube.getAttribute('data-stale')) === 'true'; }
+  /** Names that are visible in the library list, in order. */
+  async openLibrary() {
+    // many open tabs scroll the bar; activate the control directly so the test does not depend on scroll position
+    await this.tab('Open library').evaluate(press);
+    await this.page.locator('.library').waitFor({state: 'visible'});
+  }
+  row(name: string) {
+    return this.page.locator('.library-row').filter({has: this.page.getByRole('cell', {name, exact: true})});
+  }
+  async rowCount() {
+    await this.openLibrary();
+    const n = await this.page.locator('.library-row').count();
+    await this.tab('untitled').first().evaluate(press).catch(() => {});
+    return n;
+  }
+  /** Opens the library and starts a fresh sequence tab. */
+  async newSequence() {
+    await this.openLibrary();
+    await this.button('new sequence').click();
+    await this.editor.waitFor({state: 'visible'});
+    assert.equal(await this.editor.inputValue(), '');
+  }
+  /** Names the active sequence and waits until the library has stored it. */
+  async name(name: string, text?: string) {
+    if (text !== undefined) await this.type(text);
+    await this.nameField.fill(name);
+    await this.tab(name).waitFor();
+    await this.settle(name);
+  }
+  async settle(name: string) {
+    await until(`${name} saved`, async () => {
+      await this.openLibrary();
+      return this.row(name).count();
+    }, n => n === 1);
+    await this.tab(name).evaluate(press);
+  }
+  /** Chooses a library sequence through `$` completion, by typing its full name so the alias equals it. */
+  async link(name: string) {
+    await this.typeAtEnd(`$${name}`);
+    const option = this.page.getByRole('option', {name, exact: true});
+    await option.waitFor();
+    await this.editor.press('Enter');
+    await until('completion closed', () => this.page.locator('.completion').isHidden());
+  }
+  async overlayKinds() {
+    return this.overlay.locator('[data-kind]').evaluateAll(els => els.map(e => e.getAttribute('data-kind')!));
+  }
+  async overlaySignature() {
+    return (await this.overlay.locator('g[data-kind]').evaluateAll(els =>
+      els.map(e => [e.getAttribute('data-kind'), e.getAttribute('data-orbit'), e.getAttribute('data-cycle'), e.getAttribute('data-piece'), e.getAttribute('data-arcs')].join('|')))).sort().join('\n');
+  }
+  async box(label: string) {
+    return (await this.page.getByRole('region', {name: label, exact: true}).boundingBox())!;
+  }
+}
+
+/** Activates a control directly: a tab bar scrolled by many open tabs can cover its neighbours. */
+export const press = (e: Element) => (e as HTMLElement).click();
+
+export const isMobile = (page: Page) => (page.viewportSize()?.width ?? 1280) <= 480;
