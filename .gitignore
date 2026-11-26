@@ -8,3 +8,7 @@ research/parser/generated/
 research/parser/results/
 research/storage/generated/
 research/storage/results/
+dist/
+src/generated/
+bend/**/generated/
+test-results/
