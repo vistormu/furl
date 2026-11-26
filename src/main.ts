@@ -1,7 +1,8 @@
-import smoke from './generated/bend/smoke/smoke.mjs';
-
-const app = document.getElementById('app')!;
-const out = smoke.forward({$: 'Slots', a: 0, b: 1, c: 2, d: 3});
-app.textContent = 'furl';
-app.dataset.ready = 'true';
-app.dataset.smoke = JSON.stringify([out.a, out.b, out.c, out.d]);
+import { StorageClient } from "./storage/index.ts";
+import { mountWorkspace } from "./ui/workspace.ts";
+import "./styles/workspace.css";
+const app = document.getElementById("app")!;
+const storage = await new StorageClient("furl-v1").open();
+await mountWorkspace(app, storage);
+if ("serviceWorker" in navigator)
+  void navigator.serviceWorker.register("/sw.js").catch(() => {});

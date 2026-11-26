@@ -1,6 +1,6 @@
 # status
 
-T0 through T4 are complete on main. next task is T5 (desktop and mobile UI workspace) in [implementation](implementation.md), followed sequentially by T6 (full acceptance E2E).
+T0 through T5 are complete on main. next task is T6 (full acceptance E2E suite, keyboard/focus/touch/a11y checks and final integrated `bun run check`) in [implementation](implementation.md).
 
 - contracts: [product](product.md), [language](language.md), [acceptance](acceptance.md), [architecture](architecture.md), [storage](storage.md), [design](design.md) (all 13 desktop and mobile screens approved on figma `app`), [web stack](decisions/0001-web-stack.md) and [verification](verification.md).
 - workflow: [agent workflow](process.md) defines the lineup, batch limits, fresh-context reviews, worktree isolation, recovery and local guard.

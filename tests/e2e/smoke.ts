@@ -1,10 +1,97 @@
-import {strict as assert} from 'node:assert';
-import type {Page} from 'playwright';
-
+import { strict as assert } from "node:assert";
+import type { Page } from "playwright";
 export default async function smoke(page: Page, url: string, errors: string[]) {
   await page.goto(url);
   await page.waitForSelector('#app[data-ready="true"]');
-  assert.equal(await page.locator('#app').textContent(), 'furl');
-  assert.equal(await page.locator('#app').getAttribute('data-smoke'), '[3,0,1,2]');
+  assert.equal(
+    await page.getByRole("region", { name: "sequences", exact: true }).count(),
+    1,
+  );
+  assert.equal(
+    await page.getByRole("region", { name: "cube view", exact: true }).count(),
+    1,
+  );
+  const editor = page.getByRole("textbox", { name: "Sequence notation" });
+  await editor.fill("R U R' U'");
+  assert.equal(
+    await page.getByTestId("expanded-turns").getByRole("button").count(),
+    4,
+  );
+  await page.getByRole("button", { name: "Next turn", exact: true }).click();
+  assert.equal(await page.getByTestId("step-counter").textContent(), "01/04");
+  await page.getByRole("tab", { name: "analytics", exact: true }).click();
+  await page
+    .getByLabel("Select piece", { exact: true })
+    .selectOption("CORNERS:0");
+  await page
+    .getByRole("textbox", { name: "Piece label", exact: true })
+    .fill("alpha");
+  assert.equal(
+    await page
+      .getByRole("textbox", { name: "Piece label", exact: true })
+      .inputValue(),
+    "α",
+  );
+  await page.getByRole("tab", { name: "playback", exact: true }).click();
+  assert.equal(await page.getByTestId("step-counter").textContent(), "01/04");
+  await editor.fill("R R'");
+  await page.getByRole("button", { name: "simplify", exact: true }).click();
+  assert.equal(await page.getByTestId("simplified-turns").isVisible(), true);
+  assert.equal(await page.getByTestId("step-counter").textContent(), "00/00");
+  await page.getByRole("button", { name: "simplify", exact: true }).click();
+  await editor.fill("(");
+  assert.equal(
+    await page.getByRole("button", { name: "Play", exact: true }).isDisabled(),
+    true,
+  );
+  assert.equal(
+    await page.getByTestId("cube-well").getAttribute("data-stale"),
+    "true",
+  );
+  await page.reload();
+  await page.waitForSelector('#app[data-ready="true"]');
+  assert.equal(await editor.inputValue(), "(");
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+    true,
+  );
+  assert.equal(
+    await editor.getAttribute("aria-describedby"),
+    "sequence-diagnostic",
+  );
+  const entryName = `ui invalid ${crypto.randomUUID()}`;
+  await page.getByRole("textbox", { name: "Sequence name" }).fill(entryName);
+  await page.getByRole("tab", { name: "Open library" }).click();
+  const row = page.locator(".library-row").filter({
+    has: page.getByRole("cell", { name: entryName, exact: true }),
+  });
+  await row.waitFor();
+  assert.equal(await row.getAttribute("aria-selected"), "true");
+  const diagnostic = row.locator(".row-error");
+  assert.equal((await diagnostic.textContent())?.startsWith("■ "), true);
+  assert.equal(
+    await diagnostic.evaluate((e) => getComputedStyle(e).textAlign),
+    "right",
+  );
+  assert.equal(
+    await diagnostic.evaluate((e) => getComputedStyle(e).gridRowStart),
+    "1",
+  );
+  assert.equal(
+    (await row.locator(".row-status").textContent())?.includes("■"),
+    false,
+  );
+  await row.focus();
+  await page.getByRole("button", { name: "new sequence", exact: true }).focus();
+  assert.equal(await row.getAttribute("aria-selected"), "true");
+  assert.equal(
+    await row.evaluate((e) => e.classList.contains("is-selected")),
+    true,
+  );
+  await row.click();
+  await page.getByRole("tab", { name: "Open library" }).click();
+  assert.equal(await row.getAttribute("aria-selected"), "true");
   assert.deepEqual(errors, []);
 }
