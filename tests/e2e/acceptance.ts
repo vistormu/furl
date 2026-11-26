@@ -46,9 +46,10 @@ export default async function acceptance(page: Page, url: string, errors: string
     await app.type("R U R' U'");
     await app.waitExpansion("R U R' U'");
     assert.equal(await app.step(), '00/04');
-    const speed = page.getByLabel('Playback speed', {exact: true});
-    assert.deepEqual(await speed.locator('option').allTextContents(), ['0.5×', '1×', '2×', '4×']);
-    await speed.selectOption('0.5×');
+    const speedBtn = page.getByRole('button', {name: 'Playback speed', exact: true});
+    await speedBtn.click();
+    assert.deepEqual(await page.locator('.speed-menu [role=option]').allTextContents(), ['0.5×', '1×', '2×', '4×']);
+    await page.locator('.speed-menu').getByRole('option', {name: '0.5×', exact: true}).click();
     await app.button('Play').click();
     await app.button('Pause').waitFor();
     await app.button('Pause').click();
@@ -58,7 +59,7 @@ export default async function acceptance(page: Page, url: string, errors: string
     assert.equal(await app.step(), paused, 'pause holds the step');
     await app.button('Reset').or(app.button('reset')).click();
     assert.equal(await app.step(), '00/04');
-    await speed.selectOption('4×');
+    await app.setSpeed('4×');
     await app.button('Play').click();
     await until('playback finishes', () => app.step(), s => s === '04/04');
     await until('play button returns', () => app.button('Play').count(), n => n === 1);
@@ -128,7 +129,7 @@ export default async function acceptance(page: Page, url: string, errors: string
     await reset(app);
     await app.type('R U R U R U R U');
     await app.waitExpansion('R U R U R U R U');
-    await page.getByLabel('Playback speed', {exact: true}).selectOption('0.5×');
+    await app.setSpeed('0.5×');
     await app.button('Play').click();
     await app.button('Pause').waitFor();
     await app.type('R U F');
@@ -237,7 +238,7 @@ export default async function acceptance(page: Page, url: string, errors: string
     await app.nameField.fill(renamed);
     await app.tab(renamed).waitFor();
     await app.settle(renamed);
-    await app.tab('untitled').last().evaluate(press);
+    await app.tab('New sequence').last().evaluate(press);
     assert.equal(await app.editor.inputValue(), "$Y = R U\n$Y $X $Y'");
     await app.waitExpansion("R U B U' R'");
   });
@@ -258,7 +259,7 @@ export default async function acceptance(page: Page, url: string, errors: string
     await reset(app);
     await app.type("R U R' U'");
     await app.waitExpansion("R U R' U'");
-    await page.getByLabel('Playback speed', {exact: true}).selectOption('0.5×');
+    await app.setSpeed('0.5×');
     await app.button('Next turn').click();
     await app.button('Next turn').click();
     await app.button('Play').click();
@@ -307,34 +308,37 @@ export default async function acceptance(page: Page, url: string, errors: string
   await section('9 piece identity and display labels', async () => {
     await app.type("R U R' U'");
     await app.tab('analytics').evaluate(press);
-    const piece = page.getByLabel('Select piece', {exact: true});
+    const swatches = page.getByTestId('piece-swatches');
     const label = page.getByRole('textbox', {name: 'Piece label', exact: true});
     assert.equal(await label.isDisabled(), true);
-    await piece.selectOption('CORNERS:0');
+    const pieceId = await app.pickCubePiece();
     assert.equal(await label.isDisabled(), false);
-    assert.ok((await page.locator('.piece-bar label').textContent())!.length > 0, 'solved location shown');
+    const faces = (await swatches.getAttribute('aria-label'))!;
+    assert.ok(faces.length >= 1, 'solved location shown');
+    assert.equal(await swatches.locator('.piece-swatch').count(), faces.length, 'swatch count matches solved faces');
     await label.fill('alpha');
     assert.equal(await label.inputValue(), 'α');
-    const mark = app.overlay.locator('text[data-kind="label"][data-piece="CORNERS:0"]');
+    const mark = app.overlay.locator(`text[data-kind="label"][data-piece="${pieceId}"]`);
     await until('label drawn', () => mark.allTextContents(), t => t.join('') === 'α');
     await app.tab('playback').evaluate(press);
     await app.button('Next turn').click();
     await app.button('Next turn').click();
     await app.tab('analytics').evaluate(press);
-    assert.equal(await piece.inputValue(), 'CORNERS:0', 'identity fixed through the sequence');
+    assert.equal(await swatches.getAttribute('data-piece-id'), pieceId, 'identity fixed through the sequence');
     assert.equal(await label.inputValue(), 'α');
     await label.fill('beta');
     assert.equal(await label.inputValue(), 'β');
-    assert.equal(await piece.inputValue(), 'CORNERS:0');
+    assert.equal(await swatches.getAttribute('data-piece-id'), pieceId);
     await label.fill('');
     await until('label removed', () => mark.count(), n => n === 0);
-    assert.equal(await piece.inputValue(), 'CORNERS:0', 'identity unchanged by removing the label');
+    assert.equal(await swatches.getAttribute('data-piece-id'), pieceId, 'identity unchanged by removing the label');
     await app.tab('playback').evaluate(press);
   });
 
   await section('10 camera orbit changes nothing; x turns the whole cube', async () => {
     await app.type("R U R' U'");
     await app.button('Next turn').click();
+    await app.cube.scrollIntoViewIfNeeded();
     const well = (await app.cube.boundingBox())!;
     const shot = () => app.cube.screenshot();
     const still = await shot();
@@ -436,7 +440,7 @@ export default async function acceptance(page: Page, url: string, errors: string
     const text = `R U (${uniqueName('d')}`.replace(/[a-z0-9]+$/, '');
     await app.type(text);
     await app.openLibrary();
-    await app.tab('untitled').last().evaluate(press);
+    await app.tab('New sequence').last().evaluate(press);
     assert.equal(await app.editor.inputValue(), text);
     await app.reload();
     assert.equal(await app.editor.inputValue(), text);
@@ -462,7 +466,7 @@ export default async function acceptance(page: Page, url: string, errors: string
       const draft = `F B ${uniqueName('draft')}(`;
       await app.type("R U R' U'");
       await app.waitExpansion("R U R' U'");
-      await page.getByLabel('Playback speed', {exact: true}).selectOption('4×');
+      await app.setSpeed('4×');
       await app.button('Play').click();
       await until('played offline', () => app.step(), s => s === '04/04');
       await app.tab('analytics').evaluate(press);
@@ -564,6 +568,7 @@ export default async function acceptance(page: Page, url: string, errors: string
       await app.type('');
       await app.link(loopB);
       await until('cycle flagged', () => app.diagnostic.textContent(), t => t!.startsWith('■'));
+      await until('loopA synced to server', () => page.evaluate(async ([a, b]: [string, string]) => (await (await fetch('/sync/snapshot')).json()).records.find((r: any) => r.entry?.name === a)?.entry?.expression === `$${b}`, [loopA, loopB] as [string, string]));
       await remote.page.evaluate(() => window.dispatchEvent(new Event('focus')));
       for (const name of [syntax, undef, loopA, loopB]) {
         await remote.openLibrary();

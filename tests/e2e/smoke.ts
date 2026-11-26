@@ -20,9 +20,16 @@ export default async function smoke(page: Page, url: string, errors: string[]) {
   await page.getByRole("button", { name: "Next turn", exact: true }).click();
   assert.equal(await page.getByTestId("step-counter").textContent(), "01/04");
   await page.getByRole("tab", { name: "analytics", exact: true }).click();
-  await page
-    .getByLabel("Select piece", { exact: true })
-    .selectOption("CORNERS:0");
+  const cubeWell = page.getByTestId("cube-well");
+  await cubeWell.scrollIntoViewIfNeeded();
+  const wellBox = (await cubeWell.boundingBox())!;
+  await cubeWell.click({
+    position: {
+      x: Math.round(wellBox.width * 0.5),
+      y: Math.round(wellBox.height * 0.5),
+    },
+  });
+  await page.getByTestId("piece-swatches").locator(".piece-swatch").first().waitFor();
   await page
     .getByRole("textbox", { name: "Piece label", exact: true })
     .fill("alpha");
@@ -75,9 +82,11 @@ export default async function smoke(page: Page, url: string, errors: string[]) {
     await diagnostic.evaluate((e) => getComputedStyle(e).textAlign),
     "right",
   );
-  assert.equal(
-    await diagnostic.evaluate((e) => getComputedStyle(e).gridRowStart),
-    "1",
+  const nameBox = (await row.locator(".row-name").boundingBox())!;
+  const diagBox = (await diagnostic.boundingBox())!;
+  assert.ok(
+    Math.abs(diagBox.y - nameBox.y) < 12,
+    "error sits on the same row as the entry name",
   );
   assert.equal(
     (await row.locator(".row-status").textContent())?.includes("■"),

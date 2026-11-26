@@ -68,8 +68,19 @@ export class App {
   async rowCount() {
     await this.openLibrary();
     const n = await this.page.locator('.library-row').count();
-    await this.tab('untitled').first().evaluate(press).catch(() => {});
+    await this.tab('New sequence').first().evaluate(press).catch(() => {});
     return n;
+  }
+  async setSpeed(label: string) {
+    const btn = this.page.getByRole('button', {name: 'Playback speed', exact: true});
+    await btn.click();
+    await this.page.locator('.speed-menu').getByRole('option', {name: label, exact: true}).click();
+  }
+  async pickCubePiece(): Promise<string> {
+    await this.cube.scrollIntoViewIfNeeded();
+    const box = (await this.cube.boundingBox())!;
+    await this.cube.click({position: {x: Math.round(box.width * 0.5), y: Math.round(box.height * 0.5)}});
+    return (await until('piece selected', () => this.page.getByTestId('piece-swatches').getAttribute('data-piece-id'), Boolean))!;
   }
   /** Opens the library and starts a fresh sequence tab. */
   async newSequence() {

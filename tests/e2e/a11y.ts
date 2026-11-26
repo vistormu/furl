@@ -17,7 +17,7 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
   for (const name of ['Previous turn', 'Next turn', 'Play']) assert.equal(await app.button(name).count(), 1, name);
   assert.equal((await app.button('Previous turn').textContent())!.trim(), '◄');
   assert.equal((await app.button('Next turn').textContent())!.trim(), '►');
-  assert.equal(await page.getByRole('button', {name: 'Close untitled', exact: true}).first().textContent(), '×');
+  assert.equal(await page.getByRole('button', {name: 'Close New sequence', exact: true}).first().textContent(), '×');
   assert.equal(await app.tab('Open library').textContent(), '+');
   for (const label of ['Sequence name', 'Sequence notation', 'Playback speed', 'Playback step']) assert.ok(await page.getByLabel(label, {exact: true}).count() >= 1, label);
   assert.equal(await page.getByRole('tablist', {name: 'Open sequences'}).count(), 1);
@@ -65,8 +65,8 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
   });
   // programmatic focus after a key press counts as keyboard modality, so :focus-visible applies
   await page.keyboard.press('Shift');
-  for (const selector of ['.sequence-tabs [role=tab]', '.sequence-tabs button:not([role=tab])', '.name', 'textarea', '[data-action=invert]', '[data-action=simplify]',
-    '[data-view=playback]', '[data-view=analytics]', '[data-action=reset]', '[data-action=previous]', '[data-action=play]', '[data-action=next]', 'select[aria-label="Playback speed"]', '.turns button']) {
+  for (const selector of ['.tab-name-input', '.sequence-tabs button.seq-tab-close', 'textarea', '[data-action=invert]', '[data-action=simplify]',
+    '[data-view=playback]', '[data-view=analytics]', '[data-action=reset]', '[data-action=previous]', '[data-action=play]', '[data-action=next]', 'button[aria-label="Playback speed"]', '.turns button']) {
     const ring = await focusRing(selector);
     assert.ok(ring.focused, `${selector} is focusable`);
     assert.ok(ring.visible && ring.style !== 'none' && ring.width >= 2, `${selector} shows a focus ring: ${JSON.stringify(ring)}`);
@@ -149,11 +149,11 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
   await popup.waitFor({state: 'visible'});
   await until('filtered to the typed name', () => options.count(), n => n === 3);
   // walk the selection onto the second entry and wait until the list says it is selected
-  for (let i = 0; i < 5 && (await options.evaluateAll(els => els.find(e => e.getAttribute('aria-selected') === 'true')?.textContent)) !== two; i++) {
+  for (let i = 0; i < 5 && (await options.evaluateAll(els => { const sel = els.find(e => e.getAttribute('aria-selected') === 'true'); return sel?.getAttribute('aria-label') ?? sel?.textContent; })) !== two; i++) {
     await page.keyboard.press('ArrowDown');
     await page.waitForTimeout(60);
   }
-  assert.equal(await options.evaluateAll(els => els.find(e => e.getAttribute('aria-selected') === 'true')?.textContent), two);
+  assert.equal(await options.evaluateAll(els => { const sel = els.find(e => e.getAttribute('aria-selected') === 'true'); return sel?.getAttribute('aria-label') ?? sel?.textContent; }), two);
   await page.keyboard.press('Enter');
   await until('bound by identity', () => app.expansion(), t => t === 'L');
   assert.equal(await app.editor.inputValue(), `$${one}`, 'alias is what was typed; identity is the selected entry');
@@ -202,7 +202,7 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
     await page.setViewportSize({width: 390, height: 844});
     await page.waitForTimeout(50);
     assert.ok(await overflow(page) <= 0, `390px reference width: no horizontal overflow (${await overflow(page)}px)`);
-    await app.tab('untitled').last().click().catch(() => {});
+    await app.tab('New sequence').last().click().catch(() => {});
     await app.type("R U R' U'");
     for (const name of ['reset', 'Previous turn', 'Play', 'Next turn']) {
       const box = (await app.button(name).boundingBox())!;

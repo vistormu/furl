@@ -3,11 +3,11 @@ import * as THREE from 'three';
 import {applyMove, PIECES_3X3, SOLVED_3X3, type CubeState3x3, type Move, type PieceId} from '../domain/index.ts';
 import {activeFocusId, computeOverlay, fadeOpacity, focusSet, type AnalyticsOverlayState} from './analytics.ts';
 import {itemsToSvg, labelsToSvg, projector} from './overlay.ts';
-import {centerUp, clampProgress, computePiecePoses, normalOf, slotPosition, type TurnPose} from './poses.ts';
+import {clampProgress, computePiecePoses, normalOf, slotPosition, type TurnPose} from './poses.ts';
 
 /** Sticker colors: yellow up, blue front, red right, white down, green back, orange left. */
-export const STICKER_COLORS: Readonly<Record<string, number>> = {U: 0xf4cf1e, F: 0x2d6fd0, R: 0xcc3d36, D: 0xf4f2ea, B: 0x2a9a57, L: 0xec8b2a};
-const BODY_COLOR = 0x1b1d23, GRID_COLOR = 0x08090b;
+export const STICKER_COLORS: Readonly<Record<string, number>> = {U: 0xf2c200, F: 0x2457d6, R: 0xd8342c, D: 0xf4f4f4, B: 0x1e9e4a, L: 0xf08a00};
+const BODY_COLOR = 0x1a1a2e, GRID_COLOR = 0x1a1a2e;
 
 /** A turn applied to `from`, shown at `progress` in [0, 1] (clamped). */
 export type TurnAnimation = {readonly from: CubeState3x3; readonly move: Move; readonly progress: number};
@@ -32,7 +32,7 @@ type PieceView = {
 };
 
 const DRAG_THRESHOLD = 5;
-const INITIAL_CAMERA = new THREE.Vector3(6.2, 5.2, 7.4);
+const INITIAL_CAMERA = new THREE.Vector3(5.3, 4.4, 6.2);
 
 export class CubeRenderer {
   readonly canvas: HTMLCanvasElement;
@@ -87,7 +87,7 @@ export class CubeRenderer {
     const box = this.track(new THREE.BoxGeometry(1, 1, 1));
     const gridEdges = this.track(new THREE.EdgesGeometry(box));
     const outlineEdges = this.track(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.06, 1.06, 1.06)));
-    const sticker = this.track(new THREE.PlaneGeometry(0.86, 0.86));
+    const sticker = this.track(new THREE.PlaneGeometry(0.9, 0.9));
     for (const info of PIECES_3X3) {
       const group = new THREE.Group();
       const materials: THREE.Material[] = [];
@@ -102,13 +102,6 @@ export class CubeRenderer {
         plane.position.copy(n).multiplyScalar(0.502);
         plane.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
         group.add(plane);
-        if (info.kind === 'center') {
-          // subtle orientation marker: an arrow pointing along the center's up direction
-          const up = centerUp(face), right = new THREE.Vector3().crossVectors(up, n), o = n.clone().multiplyScalar(0.506);
-          const tip = o.clone().addScaledVector(up, 0.24);
-          const points = [o.clone().addScaledVector(up, -0.14), tip, tip, o.clone().addScaledVector(up, 0.11).addScaledVector(right, 0.09), tip, o.clone().addScaledVector(up, 0.11).addScaledVector(right, -0.09)];
-          group.add(new THREE.LineSegments(this.track(new THREE.BufferGeometry().setFromPoints(points)), material(new THREE.LineBasicMaterial({color: 0x15171c}))));
-        }
       }
       const outline = new THREE.LineSegments(outlineEdges, this.track(new THREE.LineBasicMaterial({color: 0xffffff})));
       outline.visible = false;
@@ -299,9 +292,9 @@ export class CubeRenderer {
         material.blendSrc = material.blendSrcAlpha = THREE.OneFactor;
         material.blendDst = material.blendDstAlpha = THREE.ZeroFactor;
       }
-      view.outline.visible = view.id === this.selected;
+      view.outline.visible = !!this.analytics && view.id === this.selected;
     }
-    const selected = this.selected ? this.pieces.get(this.selected) : undefined;
+    const selected = this.analytics && this.selected ? this.pieces.get(this.selected) : undefined;
     this.solvedOutline.visible = !!selected;
     if (this.selected) {
       const info = PIECES_3X3.find(p => p.id === this.selected)!;
