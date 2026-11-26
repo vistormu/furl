@@ -1,0 +1,36 @@
+# verification
+
+the research proof gate is `research/sequence/PROOF.bend --verdict`; [the reproducible check](../research/sequence/check.ts) combines it with types, emitted-javascript tests, deliberate faults and browser execution. this is an executable research gate, not the final app check command.
+
+[the parser/render check](../research/parser/check.ts) instantiates the bounded/reference contracts for generic signed primitive amounts and owner-qualified local IDs, and adds an 18-family 3×3 module. it checks 106 laws plus parser, scope, WebGL, animation and stale-edit fixtures; [the audit](audits/bend-parser-renderer.md) records the exact coverage and assumptions.
+
+[the storage check](../research/storage/check.ts) combines six small domain laws with actual SQLite transactions, backup restoration, IndexedDB recovery, offline browser requests and two-device reconciliation. [its audit](audits/storage-sync.md) distinguishes conditional domain proofs from tested IO and delivery guarantees.
+
+## established coverage
+
+- [bounded_preserves_expansion](../research/sequence/BOUNDS-LAWS.bend): every successful bounded expansion equals the complete semantic primitive list, including order and inverse signs, for every expression and budget in the research model.
+- `bounded_output_limit` in the same contract: successful output never exceeds the requested primitive count. resource exhaustion is a typed failure, not a truncated success.
+- [resolution_matches_model](../research/sequence/REFERENCE-LAWS.bend): successful reference resolution equals recursive substitution at the supplied depth. companion laws cover first-match lookup, namespace separation, path membership, missing references, cycle guards and selected-binding inlining.
+- [expansion_preserves_effect](../research/sequence/LAWS.bend): semantic expansion and direct evaluation agree for every expression and direction on the quarter-turn and third-turn toy puzzles.
+- `expanded_inverse` in the same contract: reversing an expanded list and inverting primitives undoes its effect on those puzzles. general backward-AST/canonical-inverse list equality is tested rather than separately proved.
+- [the 3×3 fixture](../research/cube-browser/generate.ts): inverse and fourth-power laws for six face turns, full commutator inversion and a fixed expected commutator state. the generation script emits the checked definitions and laws; the shared move-table and oracle provenance is recorded in [the audit](audits/bend-cube-browser.md).
+
+success-refinement laws do not establish that all valid inputs succeed within any particular budget. independent positive fixtures, intended-move laws and deliberate faults accompany them. agreed numerical limits live in [acceptance](acceptance.md).
+
+## assumptions and boundaries
+
+bend proofs cover the checked bend definitions and stated claims. the parser, compiler translation, javascript emission, foreign values and actual browser wiring remain outside those proofs. the stronger kernel check narrows the proof-checking boundary; it does not verify the compiler or turn an incomplete specification into the intended product behavior.
+
+only validated finite tagged data and safe nonnegative integer budgets may cross the javascript boundary. [the tested research adapter](../research/sequence/boundary.ts) enforces an explicit envelope before calling generated exports. it and its envelope are not a final storage codec or product policy.
+
+the original reference specification uses a single explicit local scope and a separate saved namespace. the parser experiment qualifies local keys by owner and tests private saved environments and unused-dependency validation. name lowering and graph augmentation remain tested boundaries; draft/save propagation, deletion protection and synchronization are not covered by those substitution proofs.
+
+the toy sequence proofs do not prove arbitrary puzzle mechanics. the bounded list-refinement theorem is independent of move order, but a real puzzle's primitive meaning still needs its own correctness evidence. the parser/render fixture covers faces, wide turns, slices and whole-cube rotations with marked centers; future puzzle families need separate evidence.
+
+## remaining implementation checks
+
+[implementation](implementation.md) defines the single `bun run check` entry point combining bend proofs, strict typechecking, unit/integration tests, production build and five-browser Playwright acceptance checks. T0 wires the production runner; subsequent tasks expand proof and test coverage at each module boundary.
+
+browser tests must exercise the implemented controls, focus, touch, stale-preview behavior and renderer against authoritative exact state. browser-engine and phone-emulation evidence does not replace target-browser and physical-device checks where required. the research WebGL viewer demonstrates a 3d boundary; it does not verify the eventual app's complete visual and interaction design.
+
+[the bounded/reference proof audit](audits/bend-sequence-proofs.md) records measured results, failure injection and reproduction; earlier audits remain dated records of their respective experiments.

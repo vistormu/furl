@@ -1,0 +1,14 @@
+{
+  "name": "furl-cube-browser-research",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "bun run check.ts"
+  },
+  "dependencies": {
+    "cubing": "0.66.1",
+    "playwright": "1.65.1",
+    "typescript": "7.0.2",
+    "@types/bun": "1.4.5"
+  }
+}

@@ -1,0 +1,50 @@
+# design
+
+furl looks like a 2000s web page, cleaned up: a centered page on a tiled background, a banner, a link bar, boxed sections, table borders, visitor counters and 88×31 badges. it is a website, not a desktop operating system, so no window chrome, title bars or menu bars.
+
+the cleanup is frame `A5 · A, bevel and inset principles` in `brainstorming`: A's page, with its controls built the way 2000s desktop software built them. actions are raised (light top-left edge, dark bottom-right edge), inputs and readouts are sunken (the reverse), the current choice is pressed in, separators are engraved lines, and boxes keep a hard drop shadow.
+
+controls share one size: buttons, fields, counters and box headers are 28px tall, and notation has a single text size. widths follow the content or the column.
+
+figma file: `https://www.figma.com/design/4LiMuy5krWmmXFkplwKqfh/furl`. pages in order: `brainstorming` (aesthetic exploration), `foundation` (colors, fonts, components, 5-6 colors and 2-3 fonts), `app` (full screens). each page starts when the previous one is settled.
+
+the `foundation` page is agreed: six interface colors (ink, paper, shade, white, navy, blue), the six sticker colors as a separate set, three fonts (gelasio for titles, arimo for the interface, cousine for notation), the bevel effect styles and the Button, Field and Box components. the furl wordmark is artwork, not a fourth font.
+
+the logo is the cube after `F U R L` from solved (yellow up, blue front, red right) to the left of the "furl" wordmark; the cube alone is the favicon. both are components in `foundation`.
+
+the top and bottom of every page sit on the narrow (840px) navy band with plain-text site info separated by `|` (top: `Welcome to furl! | v0.1 | best viewed in any browser`; bottom: `furl v0.1 | powered by Bend & Three.js | no ads, ever`). the outer page frame uses `A5`'s 2px white top-left bevel, 3px dark bottom-right bevel and 8px hard drop shadow. inside the top of the page sit the banner with the logo, the sticker strip, the `A4`-style navy-gradient nav bar (only `home` active for now), and the warm-tinted breadcrumb strip indicating the active puzzle (`you are here: furl » 3×3×3 » ...`).
+
+the workspace has no page title and no save or discard buttons. it consists of two boxed sections: `sequences` (blue header) and `cube view` (green header). interface text says only what the user needs: no subtitles, counts or status lines that restate what is visible.
+
+both boxes use real `paper` folder tabs sitting directly inside the box body on a 1px baseline rule (the active tab merges into the box background; inactive tabs sit slightly lower in a light warm tint, with no nested inner frame). in `sequences`, each open sequence is a closable tab and `+` opens a new tab showing the library: a sunken `list well` in `A5`'s style (raised-bevel `name` and `notation` headers, alternating zebra rows, `navy` selected row) plus a `new sequence` action. the sequence editor uses `Cousine` monospace with syntax highlighting (green bold local names, underlined blue bold linked library references, ink face turns, red bold modifiers). typing `$` opens a text-editor completion list anchored below the cursor (`A5` raised box, sunken list well, `navy` selected row, no hint footer; `Tab` or arrow keys navigate, `Enter` accepts and binds by identity, `Esc` dismisses). invalid or undefined notation highlights the offending token in red, shows a short Helix-style red diagnostic right-aligned on the same editor line (no extra error box or filler), disables `invert`/`simplify` and playback controls, mutes the turn strip, and dims the cube well in place so nothing shifts vertically. non-editable readouts (the expanded turn strip below the editor and the playback step counter) use the warm recessed tint (`#EDE5CE`) with `bevel/engraved` and `ink` text so they clearly read as results rather than editable fields; toggling `simplify` dims the original turn strip and places the simplified turn strip directly beneath it in control of playback and analytics (no rewrite explanation panel or new-tab button); transport buttons including `► play` share the default raised `Button` style. in `cube view`, `playback` and `analytics` use the same folder tabs and keep the same box height (playback's control row and analytics' selected-piece row are both 28px), so switching never shifts the page. in `analytics`, focusing a cycle or piece fades the rest of the cube (stickers and grid lines together) uniformly to `0.26` opacity while keeping focused stickers vivid; cycle paths are smooth elevated arcs with an origin dot, white halo and sharp arrowhead (`#4E6294` core dimmed, `#1A1A2E` core focused); center orientation changes are drawn as isometric curved rotation arcs projected onto the face plane (single 90° arc for quarter turns, twin symmetric arcs for 180° half turns) in the same halo-and-core style. avoid floating popups/modals outside editor completion; everything else sits in the box layout.
+
+## responsive layout
+
+phone (`390px` reference) keeps the same 2000s chrome and stacked `sequences` / `cube view` boxes with an 8px navy margin around the outer `A5` page frame, a compact banner, horizontally scrollable tabs and turn strip, a single-row compact playback bar (`reset`, `◄`, `► play`, `►`, `07/14`, `1× ▾`), and the three 88×31 footer badges.
+
+## interaction and accessibility
+
+- keyboard and focus: every tab, button, table row, completion item, turn cell and input is keyboard reachable with a visible focus ring (`navy`/`ink` contrast). inside the editor, typing `$` opens completion; `Tab` and arrow keys move selection, `Enter` binds the selected library sequence by identity, and `Esc` dismisses. clicking or activating any turn in the expanded turn strip scrubs playback to that step.
+- pointer and touch: every action is a visible control; no action depends on hover or special gestures. in analytics, hover previews a cycle on pointer devices and click/tap locks focus on that cycle or piece until cleared or another piece is selected.
+- accessibility: controls have explicit screen-reader labels (including icon-only transport buttons `◄`, `►`, tab close `×` and `+`), text and controls meet contrast requirements, and states never rely on color alone (errors use `■` text diagnostics, active controls use pressed bevels, active turns use solid `navy` chips).
+
+## authority and approved frames
+
+[product.md](product.md), [language.md](language.md), [storage.md](storage.md) and [acceptance.md](acceptance.md) are authoritative for behavior, state transitions and data contracts. figma (`4LiMuy5krWmmXFkplwKqfh`) is authoritative for visual hierarchy, tokens, bevels, spacing and diagram styling; this file bridges the two.
+
+approved frames on `app` (`https://www.figma.com/design/4LiMuy5krWmmXFkplwKqfh/furl`):
+
+- `foundation`: `?node-id=1-2`
+- `workspace · desktop`: `?node-id=33-20392`
+- `workspace · analytics`: `?node-id=61-35863`
+- `workspace · analytics · focused cycle`: `?node-id=61-43707`
+- `workspace · analytics · focused centre`: `?node-id=64-49435`
+- `workspace · library`: `?node-id=71-42649`
+- `workspace · completion`: `?node-id=100-49419`
+- `workspace · invalid`: `?node-id=100-57117`
+- `workspace · simplify`: `?node-id=104-62993`
+- `workspace · library · empty`: `?node-id=108-69780`
+- `workspace · library · states`: `?node-id=108-70678`
+- `workspace · mobile`: `?node-id=114-84432`
+- `workspace · mobile · analytics`: `?node-id=114-84604`
+- `workspace · mobile · library`: `?node-id=114-84813`

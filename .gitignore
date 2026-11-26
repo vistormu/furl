@@ -1,0 +1,10 @@
+node_modules/
+research/workflow/runtime/
+research/cube-browser/generated/
+research/cube-browser/results/
+research/sequence/generated/
+research/sequence/results/
+research/parser/generated/
+research/parser/results/
+research/storage/generated/
+research/storage/results/

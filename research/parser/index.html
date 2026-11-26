@@ -1,0 +1,6 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>furl parser and renderer experiment</title>
+<style>body{font:16px system-ui;background:#17191c;color:#eee;max-width:760px;margin:24px auto;padding:0 16px}textarea{display:block;box-sizing:border-box;width:100%;min-height:80px;font:18px monospace}button,input{font:inherit;padding:8px;margin:4px}canvas{display:block;width:min(100%,420px);height:auto}#error{color:#ffbc9a}</style>
+<h1>parser and renderer experiment</h1><label for="source">sequence</label><textarea id="source" spellcheck="false">R U R' U'</textarea><p id="status"></p><p id="error" role="alert"></p>
+<button id="previous">previous turn</button><button id="next">next turn</button><button id="animate">animate turn</button><button id="reset">reset</button><button id="camera">change camera</button><label>step <input id="step" type="range" min="0" max="4" value="0"></label><output id="cursor"></output>
+<canvas id="cube" aria-label="3d cube with affected pieces outlined and center orientation marks"></canvas>
+<script type="module" src="/app.js"></script></html>

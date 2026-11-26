@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>furl engine experiment</title>
+<style>body{font:16px system-ui;max-width:760px;margin:24px auto;padding:0 16px;background:#17191c;color:#eee}button,select,input{font:inherit;margin:5px;padding:8px}svg{display:block;width:100%;max-width:460px}pre{white-space:pre-wrap}label{display:inline-block}</style>
+<h1>engine experiment</h1><p>fixed sequence: R U R′ U′</p>
+<label>engine <select id="engine"><option value="bend">bend</option><option value="typescript">typescript</option></select></label>
+<div><button id="previous">previous turn</button><button id="next">next turn</button><button id="reset">reset</button></div>
+<label>step <input id="step" type="range" min="0" max="4" value="0" step="1"></label><output id="cursor">0 / 4</output>
+<svg id="cube" role="img" aria-label="cube net with affected pieces outlined in magenta" viewBox="0 0 448 336"></svg>
+<pre id="effects" aria-live="polite"></pre><pre id="error" role="alert"></pre>
+<script type="module" src="/app.js"></script></html>

@@ -1,0 +1,1 @@
+{"name":"furl-parser-render-research","private":true,"type":"module","scripts":{"check":"bun run check.ts"},"dependencies":{"cubing":"0.66.1","three":"0.170.0"},"devDependencies":{"@types/three":"0.169.0","playwright":"1.65.1","typescript":"7.0.2","@types/bun":"1.4.5"}}

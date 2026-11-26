@@ -1,0 +1,19 @@
+{
+  "coachId": "replace-with-fresh-coach-id",
+  "workspaceId": "replace-with-workspace-id",
+  "cwd": "/Users/vistor/piwa/academy/rubiks/furl",
+  "coachQuotaId": "replace-with-antigravity-report-id",
+  "assignments": [
+    {
+      "quotaId": "replace-with-codex-report-id",
+      "launch": {
+        "title": "example bounded review",
+        "provider": "codex/gpt-6.1-sol",
+        "initialPrompt": "replace with the full approved task, docs, file ownership and check command; do not delegate",
+        "workspaceId": "replace-with-workspace-id",
+        "notifyOnFinish": true,
+        "settings": { "modeId": "auto", "thinkingOptionId": "medium" }
+      }
+    }
+  ]
+}
