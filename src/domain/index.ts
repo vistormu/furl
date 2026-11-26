@@ -12,3 +12,8 @@ export {
   type CubeState3x3, type CycleAnalysis, type Orbit, type OrbitState, type OrientationChange, type PieceCycle, type PieceEffect,
   type PieceId, type PieceInfo, type PieceKind,
 } from './puzzle3x3.ts';
+export {simplifyMoves} from './simplify.ts';
+export {
+  completeStep, createPlaybackState, editInvalid, editValid, pause, play, PLAYBACK_SPEEDS, reset, scrub, setSimplified, setSpeed, stepNext, stepPrev,
+  switchTab, togglePlay, type PlaybackState, type PlaybackTab,
+} from './playback.ts';
