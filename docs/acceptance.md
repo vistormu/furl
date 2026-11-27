@@ -23,10 +23,10 @@ save a sequence with its own `$setup`, then reference it from another sequence d
 
 ## inspect pieces
 
-7. switch between playback and analytics for the same active sequence. switching pauses playback and preserves the current step. analytics shows final effects only. pieces restored by the end are excluded from highlighting.
-8. inspect a sequence with known permutation and orientation effects. affected pieces, directed cycles and twists or flips are shown visually, including orientation changes marked on pieces whose appearance is unchanged. a written cycle list is not required.
-9. select a piece and identify its solved location. move it through a sequence and verify its identity stays fixed. assign `alpha` as its label and display `α`; changing or removing a display label does not change identity.
-10. move the camera without changing the sequence or analysis. then execute `x` as the entire sequence: all three layers rotate, and analysis includes the effect in the fixed starting frame.
+7. toggle analytics on and off while stepping or scrubbing through the active sequence. toggling preserves the current step and shows cumulative effects from the starting state up to the current step. pieces restored by the current step are excluded from highlighting.
+8. inspect a sequence with known permutation and orientation effects. affected pieces, directed cycles (with separated orthogonal sticker anchors) and twists, flips or center rotations are shown visually, including orientation changes marked on pieces whose appearance is unchanged. selecting or hovering a permuting piece dims unfocused pieces uniformly to 0.26 opacity. a written cycle list is not required.
+9. select a sticker and identify its piece and solved location. assign `alpha` as its label and verify `α` appears as a physical label centered on that specific sticker and moves/rotates with it through the sequence; changing or removing a label does not change identity.
+10. orbit the camera by dragging (snapping on release to a canonical angle) or using the cube well d-pad without changing the sequence or analysis. then execute `x` as the entire sequence: all three layers rotate, and analysis includes the effect in the fixed starting frame.
 
 ## save and reuse
 

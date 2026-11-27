@@ -78,15 +78,13 @@ other sync failures are shown to the user, retain the local save and offer retry
 
 ## exploration
 
-the viewer area has two tabs: playback and analytics. both use the same active puzzle and sequence.
+the viewer area is a single view that combines playback and analytics for the active puzzle and sequence. analytics is a toggle switch rather than a separate tab.
 
-switching between playback and analytics pauses playback and preserves the current step.
+the visualizer starts with the puzzle solved. play a sequence, control playback speed and step through it. toggling analytics preserves the current step and overlays piece effects for the prefix up to the current playback step, relative to the starting state.
 
-the visualizer starts with the puzzle solved. play a sequence, control playback speed and step through it. report which pieces are permuted and which change orientation.
+playback navigation provides reset to the starting state, previous and next turn, play/pause, speed selection and scrubbing via the turn strip.
 
-playback navigation provides previous and next turn, a scrubber to any step, and reset to the starting state.
-
-the viewing camera is independent of the puzzle state. moving the camera changes neither the sequence nor the piece-effect analysis. whole-puzzle rotations written in a sequence are puzzle operations, separate from camera controls.
+the viewing camera is independent of the puzzle state. moving the camera changes neither the sequence nor the piece-effect analysis. dragging orbits the cube freely and snaps on release to the nearest canonical isometric or face angle; a d-pad in the cube well also steps the camera between canonical angles. whole-puzzle rotations written in a sequence are puzzle operations, separate from camera controls.
 
 animate explicit `x`, `y` and `z` rotations as turns of the entire puzzle; on the 3×3×3 they rotate all three layers together. analytics includes their effects relative to the fixed starting frame rather than factoring out whole-puzzle orientation.
 
@@ -96,21 +94,21 @@ preview an inverse from the same starting state as any other sequence, without a
 
 preview remains accessible while creating or editing a sequence. valid changes pause playback, update the active sequence and analytics, and reset playback to the starting state without playing automatically. this also applies when a linked sequence changes.
 
-incomplete or invalid notation pauses preview and shows what needs fixing. keep the last valid cube visible, marked as out of date, and disable playback, stepping and simplify until the expression is valid. if there is no previous valid preview, retain the solved starting view. automatic draft recovery still preserves the invalid input, and named sequences still auto-save with their error shown on the library row.
+incomplete or invalid notation pauses preview and shows what needs fixing. keep the last valid cube visible, marked as out of date, and disable playback, stepping, analytics and simplify until the expression is valid. if there is no previous valid preview, retain the solved starting view. automatic draft recovery still preserves the invalid input, and named sequences still auto-save with their error shown on the library row.
 
-the central task is finding useful effects on small sets of pieces and understanding how sequences combine. analytics shows the final effect of the whole sequence, relative to the starting state; there is no analysis at an intermediate step. a piece restored by the end is not part of the final effect even if it moved during playback.
+the central task is finding useful effects on small sets of pieces and understanding how sequences combine. analytics shows the cumulative effect from the starting state up to the current playback step (so at the final step it shows the effect of the whole sequence). a piece restored by the current step is not part of the effect even if it moved earlier.
 
 analytics is visual: highlight affected pieces, show directed paths for permutation cycles and indicate orientation changes such as twists and flips. there is no separate written cycle breakdown.
 
 analytics draws a move only while its whole path is in view; moves involving stickers the camera cannot see appear as the user rotates the camera. all paths and orientation marks are dimmed by default. hovering a piece focuses its permutation cycle: the cycle is drawn at full strength and the rest of the cube fades. clicking focuses the cycle until the focus is cleared or another piece is clicked. only one cycle is focused at a time.
 
-every piece whose orientation changed carries a mark in analytics, including pieces whose appearance does not change, such as a center turned in place. there is no switch for marks. a center turned in place shows two pointers on its sticker: a faint one for its original orientation and one for its new orientation, which is drawn at full strength when the center is focused. each puzzle defines meaningful orientation states and suitable marks; this is not a center-only or 3×3×3-only feature.
+every piece whose orientation changed carries a mark in analytics, including pieces whose appearance does not change, such as a center turned in place. there is no switch for marks. visible center stickers also carry a subtle orientation tick on the cube itself so center rotation stays visible when analytics is off; in analytics, rotated centers show isometric curved rotation arcs (one 90° arc for quarter turns, twin symmetric arcs for 180° half turns). each puzzle defines meaningful orientation states and suitable marks; this is not a center-only or 3×3×3-only feature.
 
-each piece has a stable identity independent of its current position, colors and display label. selecting a piece highlights it and its solved location. interface labels are optional and can follow a puzzle-specific convention rather than requiring face-position notation or colors.
+each piece and each of its stickers has a stable identity independent of its current position, colors and display label. selecting a sticker highlights its piece and its solved location. display labels belong to a specific sticker rather than the whole piece, and render as a physical label stuck at the dead center of that sticker in 3d so the user can track how that exact sticker moves and rotates.
 
-assign internal piece identities automatically. display labels are optional and user-assigned; greek letters are one possible choice, not a required automatic naming scheme. a label change does not change the piece's identity.
+assign internal piece and sticker identities automatically. display labels are optional and user-assigned; greek letters are one possible choice, not a required automatic naming scheme. a label change does not change identity.
 
-the selected piece and its label field sit under the cube in analytics, in the row where playback has its controls; the field shows the label itself, with no separate preview. piece-label entry recognizes spelled-out greek letter names, so typing `alpha` can assign the display label `α` without requiring a greek keyboard.
+the selected sticker swatch and its label field sit on the same control row under the cube alongside playback transport and the analytics switch; the field shows the label itself, with no separate preview. label entry recognizes spelled-out greek letter names, so typing `alpha` can assign the display label `α` without requiring a greek keyboard.
 
 ## reduction
 
