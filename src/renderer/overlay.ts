@@ -67,10 +67,11 @@ export function itemsToSvg(items: readonly OverlayItem[], project: (p: THREE.Vec
     if (item.kind === 'cycle') {
       const body = item.arcs.map(arc => {
         const pts = arc.map(project);
+        if (item.doubleHeaded) return arrow(pts, core, true);
         const o = pts[0]!;
         return arrow(pts, core) + `<circle cx="${f(o.x)}" cy="${f(o.y)}" r="5.2" fill="${COLOR_HALO}"/><circle cx="${f(o.x)}" cy="${f(o.y)}" r="3.3" fill="${core}"/>`;
       }).join('');
-      return `<g ${attrs} data-orbit="${item.orbit}" data-cycle="${item.cycle.join(',')}">${body}</g>`;
+      return `<g ${attrs} data-orbit="${item.orbit}" data-cycle="${item.cycle.join(',')}" data-arcs="${item.arcs.length}">${body}</g>`;
     }
     const arcs = item.arcs.map(arc => arrow(arc.map(project), core, item.doubleHeaded)).join('');
     return `<g ${attrs} data-piece="${item.id}" data-arcs="${item.arcs.length}">${arcs}</g>`;

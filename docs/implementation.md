@@ -41,6 +41,15 @@ homelab deployment wiring (tailnet/TLS routing, service supervisor and backup cr
 - pass criteria: `bun run check` passes completely (all Bend proofs, `tsc --noEmit`, unit tests, Vite PWA + server builds, five-browser Playwright e2e); desktop and 390px mobile Playwright screenshots match all 13 approved Figma frames without visual drift, layout misalignment or unrequested controls; `just` recipes work including normal dev and clean-slate reset.
 - commits: workers leave changes uncommitted in the worktree (or task-scoped without pushing); coach integrates into `main`, runs the full integrated `bun run check`, updates `docs/status.md`, and commits with the owner's identity without agent attribution. pushing is not authorized.
 
+## v0.2 polish batch (T8)
+
+- base revision: `8cda67e`.
+- goal: fix five owner-reported interaction and visual issues: (1) d-pad up/down camera pitch looping between two views, (2) top/bottom faces locked to one orientation instead of supporting all four orientations, (3) simplify 2-cycles (swaps) to a single double-headed arrow, (4) replace weirdly stretched Unicode cassette transport glyphs with crisp uniform inline SVG icons, and (5) eliminate analytics overlay flicker during continuous playback.
+- writable files: `src/renderer/**`, `src/ui/**`, `src/styles/**`, `tests/unit/**`, `tests/e2e/**`.
+- frozen contracts and proofs: `bend/**`, `docs/**`.
+- lineup and slots: `T8` writer (`claude/claude-sonnet-5-5`, medium) in isolated worktree `t8-v02-polish`; `T8-review` independent reviewer (`codex/gpt-6.1-sol`, medium); optional single correction slot `T8-fix` (`claude/claude-sonnet-5-5`, medium).
+- pass criteria: all 5 issues fixed with unit + e2e test coverage, desktop/mobile visual check of cassette icons and 2-cycle arrows, and full `bun run check` passing.
+
 ## stopping rules
 
 follow [the agent workflow](process.md) for batch budgets, fresh-context reviews, correction slots and escalation. stop and report to the owner on any unresolved product or contract gap, exhausted 20% quota reserve, failed assignment or review findings remaining after the single correction round.

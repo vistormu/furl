@@ -135,11 +135,14 @@ export function isOccluded(point: THREE.Vector3, camera: THREE.Vector3): boolean
   return enter < exit && enter < 1 - 1e-6;
 }
 
+/** The overlay is drawn only for a settled cube: not mid-turn, and not during continuous playback (where `turn` is briefly null between consecutive turns). */
+export const overlayVisible = (analytics: unknown, turning: boolean, playing: boolean) => !!analytics && !turning && !playing;
+
 /** The piece that drives focus: a locked selection stays focused while the pointer hovers elsewhere. */
 export const activeFocusId = (selected: PieceId | null, hovered: PieceId | null) => selected ?? hovered;
 
 export type OverlayItem =
-  | {readonly kind: 'cycle'; readonly orbit: Orbit; readonly cycle: readonly number[]; readonly ids: readonly PieceId[]; readonly focused: boolean; readonly arcs: readonly THREE.Vector3[][]}
+  | {readonly kind: 'cycle'; readonly orbit: Orbit; readonly cycle: readonly number[]; readonly ids: readonly PieceId[]; readonly focused: boolean; readonly arcs: readonly THREE.Vector3[][]; /** a 2-cycle: one arc between the two stickers with a head at each end and no origin dot */ readonly doubleHeaded: boolean}
   | {readonly kind: 'rotation' | 'twist' | 'flip'; readonly id: PieceId; readonly focused: boolean; readonly arcs: readonly THREE.Vector3[][]; readonly doubleHeaded: boolean};
 
 const sweep = (center: THREE.Vector3, u: THREE.Vector3, t: THREE.Vector3, radius: number, from: number, to: number, samples = 20) =>
@@ -196,9 +199,10 @@ export function computeOverlay(analysis: CycleAnalysis, focus: ReadonlySet<Piece
     if (cycle.length < 2 || !isCycleVisible(orbit, cycle, camera)) continue;
     const ids = cycle.map(index => `${orbit}:${index}` as PieceId);
     const anchors = cycleAnchors(orbit, cycle, camera)!;
-    const arcs = anchors.map((anchor, i) => arcPath(anchor.out, anchors[(i + 1) % anchors.length]!.into));
+    const swap = cycle.length === 2;
+    const arcs = swap ? [arcPath(anchors[0]!.center, anchors[1]!.center)] : anchors.map((anchor, i) => arcPath(anchor.out, anchors[(i + 1) % anchors.length]!.into));
     if (arcs.some(arc => arc.some(point => isOccluded(point, camera)))) continue; // the whole path must be unobstructed
-    items.push({kind: 'cycle', orbit, cycle, ids, focused: ids.some(id => focus.has(id)), arcs});
+    items.push({kind: 'cycle', orbit, cycle, ids, focused: ids.some(id => focus.has(id)), arcs, doubleHeaded: swap});
   }
   for (const effect of analysis.orientationChanges) {
     const focused = focus.has(effect.id);

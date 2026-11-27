@@ -2,6 +2,17 @@ import furlCubeSvg from "../assets/furl-cube.svg?raw";
 import furlWordmarkSvg from "../assets/furl-wordmark.svg?raw";
 import homeIconSvg from "../assets/home-icon.svg?raw";
 import * as D from "../domain/index.ts";
+
+/** Cassette transport icons: one 16x16 box, solid fills, so every glyph shares the same weight and optical size. */
+const icon = (shapes: string) =>
+  `<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true" focusable="false">${shapes}</svg>`;
+const TRANSPORT_ICONS = {
+  reset: icon('<rect x="2" y="3" width="2.5" height="10"/><path d="M14 3v10L5.5 8z"/>'),
+  previous: icon('<path d="M11 3v10L2 8z"/><rect x="11.5" y="3" width="2.5" height="10"/>'),
+  play: icon('<path d="M4 2.5v11L13.5 8z"/>'),
+  pause: icon('<rect x="3" y="3" width="3.5" height="10"/><rect x="9.5" y="3" width="3.5" height="10"/>'),
+  next: icon('<rect x="2" y="3" width="2.5" height="10"/><path d="M5 3v10l9-5z"/>'),
+};
 import {
   CubeRenderer,
   parseSticker,
@@ -148,10 +159,10 @@ export async function mountWorkspace(
               </div>
             </div>
             <div class="controls">
-              <button type="button" class="icon" data-action="reset" aria-label="Reset to start">|◄</button>
-              <button type="button" class="icon" data-action="previous" aria-label="Previous turn">◄|</button>
-              <button type="button" class="icon" data-action="play" aria-label="Play">►</button>
-              <button type="button" class="icon" data-action="next" aria-label="Next turn">|►</button>
+              <button type="button" class="icon" data-action="reset" aria-label="Reset to start">${TRANSPORT_ICONS.reset}</button>
+              <button type="button" class="icon" data-action="previous" aria-label="Previous turn">${TRANSPORT_ICONS.previous}</button>
+              <button type="button" class="icon" data-action="play" aria-label="Play">${TRANSPORT_ICONS.play}</button>
+              <button type="button" class="icon" data-action="next" aria-label="Next turn">${TRANSPORT_ICONS.next}</button>
               <output aria-label="Playback step" data-testid="step-counter">00/00</output>
               <div class="speed-control">
                 <button type="button" class="speed-btn" aria-label="Playback speed" aria-haspopup="listbox" aria-expanded="false"><span class="speed-val">1×</span><span aria-hidden="true">▾</span></button>
@@ -394,6 +405,7 @@ export async function mountWorkspace(
       // analytics shows the cumulative effect of the prefix up to the current step
       const shown = D.applyMoves(D.SOLVED_3X3, moves.slice(0, state.cursor));
       renderer.setState(shown);
+      renderer.setPlaying(state.playing);
       renderer.setAnalytics(
         state.tab === "analytics" ? { analysis: D.analyzeEffect(shown) } : null,
       );
@@ -408,7 +420,7 @@ export async function mountWorkspace(
       String(state.simplified),
     );
     el('[data-action="invert"]').setAttribute("aria-pressed", String(inverse));
-    el('[data-action="play"]').textContent = state.playing ? "❚❚" : "►";
+    el('[data-action="play"]').innerHTML = state.playing ? TRANSPORT_ICONS.pause : TRANSPORT_ICONS.play;
     el('[data-action="analytics"]').setAttribute(
       "aria-pressed",
       String(state.tab === "analytics"),

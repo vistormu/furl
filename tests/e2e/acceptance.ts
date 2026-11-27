@@ -316,6 +316,40 @@ export default async function acceptance(page: Page, url: string, errors: string
     await app.analyticsAtEnd();
     await until('flips', () => app.overlayKinds(), k => k.includes('flip'));
     await app.setAnalytics(false);
+    // a swap of two pieces is one double-headed arc without an origin dot; a 3-cycle keeps three single-headed arcs with dots
+    await app.type('R2 U2 R2 U2 R2 U2');
+    await app.analyticsAtEnd();
+    await until('swap arc', () => app.overlay.locator('g[data-kind="cycle"][data-arcs="1"]').count(), n => n > 0);
+    const swap = app.overlay.locator('g[data-kind="cycle"][data-arcs="1"]').first();
+    assert.equal(await swap.locator('circle').count(), 0, 'a swap has no origin dot');
+    assert.equal(await swap.locator('polygon').count(), 4, 'a swap has an arrowhead at each end (halo + core)');
+    await app.setAnalytics(false);
+    await app.type("R U R' U R U2 R'");
+    await app.analyticsAtEnd();
+    await until('3-cycle arcs', () => app.overlay.locator('g[data-kind="cycle"][data-arcs="3"]').count(), n => n > 0);
+    assert.equal(await app.overlay.locator('g[data-kind="cycle"][data-arcs="3"]').first().locator('circle').count(), 6, 'three origin dots (halo + core)');
+    await app.setAnalytics(false);
+  });
+
+  await section('8a analytics stays hidden while playing and never flashes between turns', async () => {
+    await app.type("R U R' U'");
+    await app.waitExpansion("R U R' U'");
+    await app.setSpeed('2×');
+    await app.button('Reset to start').click();
+    await app.setAnalytics(true);
+    await app.page.evaluate(() => {
+      const overlay = document.querySelector('[data-furl="overlay"]')!;
+      (window as any).flashes = 0;
+      new MutationObserver(records => { for (const r of records) for (const n of r.addedNodes) if ((n as Element).getAttribute?.('data-kind') && document.querySelector('[data-action="play"]')!.getAttribute('aria-label') === 'Pause') (window as any).flashes++; })
+        .observe(overlay, {childList: true});
+    });
+    await app.button('Play').click();
+    await app.button('Pause').waitFor();
+    await app.button('Play').waitFor({timeout: 15000}); // playback ran to the end and stopped
+    assert.equal(await app.step(), '04/04');
+    await until('analytics back at rest', () => app.overlayKinds(), k => k.length > 0);
+    assert.equal(await app.page.evaluate(() => (window as any).flashes as number), 0, 'no analytics item is drawn while playback is running');
+    await app.setAnalytics(false);
   });
 
   await section('8b focusing a piece fades the rest of the cube to 0.26 and unfocusing restores it', async () => {

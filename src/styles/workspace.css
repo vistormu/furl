@@ -947,11 +947,14 @@ textarea {
 .controls button.icon {
   width: 32px;
   padding: 0;
-  font:
-    700 12px/16px Cousine,
-    Consolas,
-    monospace;
-  letter-spacing: -1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.controls button.icon svg {
+  display: block;
+  flex: none;
 }
 
 .controls output {

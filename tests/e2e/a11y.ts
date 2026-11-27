@@ -14,9 +14,10 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
   // --- screen-reader names and states -------------------------------------------------------------------
   await app.type("R U R' U'");
   await app.waitExpansion("R U R' U'");
-  for (const [name, glyph] of [['Reset to start', '|◄'], ['Previous turn', '◄|'], ['Play', '►'], ['Next turn', '|►']] as const) {
+  for (const name of ['Reset to start', 'Previous turn', 'Play', 'Next turn']) {
     assert.equal(await app.button(name).count(), 1, name);
-    assert.equal((await app.button(name).textContent())!.trim(), glyph, `${name} glyph`);
+    assert.equal((await app.button(name).textContent())!.trim(), '', `${name} carries an svg icon, not text`);
+    assert.equal(await app.button(name).locator('svg[aria-hidden="true"][viewBox="0 0 16 16"][fill="currentColor"]').count(), 1, `${name} svg icon`);
   }
   for (const [name, glyph] of [['Rotate view up', '▲'], ['Rotate view left', '◄'], ['Rotate view right', '►'], ['Rotate view down', '▼']] as const) {
     assert.equal(await app.button(name).count(), 1, name);

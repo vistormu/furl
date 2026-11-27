@@ -1,8 +1,8 @@
 // Three.js 26-piece cube: rigid layer-turn animation, independent camera orbit, piece picking and the analytics overlay.
 import * as THREE from 'three';
 import {applyMove, PIECES_3X3, SOLVED_3X3, type CubeState3x3, type Move, type PieceId} from '../domain/index.ts';
-import {activeFocusId, computeOverlay, fadeOpacity, focusSet, type AnalyticsOverlayState} from './analytics.ts';
-import {CAMERA_DISTANCE, canonicalUp, nearestCanonical, stepCanonical, type CameraStep} from './camera.ts';
+import {activeFocusId, computeOverlay, overlayVisible, fadeOpacity, focusSet, type AnalyticsOverlayState} from './analytics.ts';
+import {CAMERA_DISTANCE, canonicalUp, nearestCanonicalPose, stepPose, type CameraPose, type CameraStep} from './camera.ts';
 import {itemsToSvg, projector} from './overlay.ts';
 import {centerUp, clampProgress, computePiecePoses, normalOf, slotPosition, type TurnPose} from './poses.ts';
 import {parseSticker, stickerId, type StickerId} from './stickers.ts';
@@ -84,13 +84,14 @@ export class CubeRenderer {
   private state: CubeState3x3;
   private turn: TurnAnimation | null = null;
   private analytics: AnalyticsOverlayState | null = null;
+  private playing = false;
   private labels = new Map<StickerId, string>();
   private hovered: PieceId | null = null;
   private selected: PieceId | null = null;
   private selectedSticker: StickerId | null = null;
   private readonly stickerOutline: THREE.LineLoop;
   private readonly patchTextures = new Map<string, THREE.CanvasTexture>();
-  private cameraTween: {start: number; fromPosition: THREE.Vector3; fromUp: THREE.Vector3; toPosition: THREE.Vector3; toUp: THREE.Vector3} | null = null;
+  private cameraTween: {start: number; from: THREE.Quaternion; to: THREE.Quaternion; toPose: CameraPose} | null = null;
   private stale = false;
   private width = 1;
   private height = 1;
@@ -212,6 +213,8 @@ export class CubeRenderer {
   // ---- analytics, labels, selection --------------------------------------
 
   setAnalytics(overlay: AnalyticsOverlayState | null): void { this.analytics = overlay; this.invalidate(); }
+  /** While continuous playback runs the analytics overlay stays hidden: it would otherwise flash between consecutive turn animations. */
+  setPlaying(playing: boolean): void { this.playing = playing; this.invalidate(); }
   /** Display labels per sticker, shown as paper patches fixed at the dead center of that sticker in 3D. */
   setStickerLabels(labels: ReadonlyMap<StickerId, string> | Readonly<Record<string, string>>): void {
     this.labels = labels instanceof Map ? new Map(labels) : new Map(Object.entries(labels) as [StickerId, string][]);
@@ -281,26 +284,28 @@ export class CubeRenderer {
   resetCamera(): void { this.cameraTween = null; this.setCameraPosition(INITIAL_CAMERA); this.camera.up.copy(canonicalUp(INITIAL_DIRECTION)); this.camera.lookAt(0, 0, 0); }
   /** true while a snap tween is still running */
   isCameraMoving(): boolean { return this.cameraTween !== null; }
-  /** Glides the camera to the canonical view nearest its current direction (or to `direction`). */
+  /** Glides the camera to the canonical pose nearest its current frame (or to `direction`, keeping the rolled `up` where it fits). */
   snapCamera(direction?: THREE.Vector3, animate = true): void {
-    const dir = direction ? direction.clone().normalize() : nearestCanonical(this.camera.position);
-    this.tweenCamera(dir.clone().multiplyScalar(CAMERA_DISTANCE), canonicalUp(dir), animate);
+    this.tweenCamera(nearestCanonicalPose(direction ?? this.camera.position, this.camera.up), animate);
   }
-  /** d-pad: steps from the current canonical view to the neighbouring canonical angle. */
+  /** d-pad: steps from the current canonical pose to the neighbouring canonical pose, carrying the rolled `up` along. */
   stepCamera(step: CameraStep): void {
-    const from = this.cameraTween ? this.cameraTween.toPosition.clone().normalize() : nearestCanonical(this.camera.position);
-    this.snapCamera(stepCanonical(from, canonicalUp(from), step));
+    const from = this.cameraTween ? this.cameraTween.toPose : nearestCanonicalPose(this.camera.position, this.camera.up);
+    this.tweenCamera(stepPose(from.direction, from.up, step), true);
   }
-  private tweenCamera(position: THREE.Vector3, up: THREE.Vector3, animate: boolean) {
+  private tweenCamera(pose: CameraPose, animate: boolean) {
     if (!animate || typeof requestAnimationFrame === 'undefined') {
       this.cameraTween = null;
-      this.camera.position.copy(position);
-      this.camera.up.copy(up);
+      this.camera.position.copy(pose.direction).multiplyScalar(CAMERA_DISTANCE);
+      this.camera.up.copy(pose.up);
       this.camera.lookAt(0, 0, 0);
       this.invalidate();
       return;
     }
-    this.cameraTween = {start: performance.now(), fromPosition: this.camera.position.clone(), fromUp: this.camera.up.clone(), toPosition: position, toUp: up};
+    const frame = (d: THREE.Vector3, u: THREE.Vector3) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(u, d), u, d));
+    const here = this.camera.position.clone().normalize();
+    const up = this.camera.up.clone().addScaledVector(here, -this.camera.up.dot(here)).normalize();
+    this.cameraTween = {start: performance.now(), from: frame(here, up), to: frame(pose.direction, pose.up), toPose: pose};
     this.invalidate();
   }
   private stepCameraTween() {
@@ -310,14 +315,12 @@ export class CubeRenderer {
     const k = raw * raw * (3 - 2 * raw);
     if (raw >= 1) {
       this.cameraTween = null;
-      this.camera.position.copy(t.toPosition);
-      this.camera.up.copy(t.toUp);
+      this.camera.position.copy(t.toPose.direction).multiplyScalar(CAMERA_DISTANCE);
+      this.camera.up.copy(t.toPose.up);
     } else {
-      const from = t.fromPosition.clone().normalize(), to = t.toPosition.clone().normalize();
-      const q = new THREE.Quaternion().setFromUnitVectors(from, to.dot(from) < -0.9999 ? new THREE.Vector3().crossVectors(from, new THREE.Vector3(0, 1, 0)).normalize() : to);
-      const dir = from.clone().applyQuaternion(new THREE.Quaternion().identity().slerp(q, k));
-      this.camera.position.copy(dir.multiplyScalar(CAMERA_DISTANCE));
-      this.camera.up.lerpVectors(t.fromUp, t.toUp, k).normalize();
+      const q = t.from.clone().slerp(t.to, k);
+      this.camera.position.set(0, 0, CAMERA_DISTANCE).applyQuaternion(q);
+      this.camera.up.set(0, 1, 0).applyQuaternion(q);
     }
     this.camera.lookAt(0, 0, 0);
   }
@@ -475,7 +478,7 @@ export class CubeRenderer {
   private drawOverlay(focus: ReadonlySet<PieceId>) {
     const project = projector(this.camera, this.width, this.height);
     const camera = this.camera.position;
-    this.overlay.innerHTML = this.analytics && !this.turn ? itemsToSvg(computeOverlay(this.analytics.analysis, focus, camera), project) : '';
+    this.overlay.innerHTML = this.analytics && overlayVisible(this.analytics, !!this.turn, this.playing) ? itemsToSvg(computeOverlay(this.analytics.analysis, focus, camera), project) : '';
   }
 
   // ---- pointer input -----------------------------------------------------

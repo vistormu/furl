@@ -4,10 +4,11 @@ import {
   analyzeEffect, applyMove, applyMoves, compileComposerText, CUBE_3X3_FAMILIES, ORBITS, PIECES_3X3, SOLVED_3X3, type CubeState3x3, type Move, type PieceId,
 } from '../../src/domain/index.ts';
 import {
-  activeFocusId, ALL_STICKERS, arcPath, CANONICAL_DIRECTIONS, canonicalUp, COLOR_DIM, COLOR_FOCUS, cycleAnchors, isOccluded, computeOverlay, computePiecePoses, fadeOpacity, FADE_OPACITY,
+  activeFocusId, ALL_STICKERS, arcPath, CANONICAL_DIRECTIONS, canonicalUp, COLOR_DIM, COLOR_FOCUS, cycleAnchors, isOccluded, computeOverlay, nearestCanonicalPose, stepPose, overlayVisible, computePiecePoses, fadeOpacity, FADE_OPACITY,
   focusSet, isCycleVisible, nearestCanonical, parseSticker, slotAnchor, stepCanonical, stickerId, type CameraStep, type Pose,
 } from '../../src/renderer/index.ts';
 import {slotLabel, slotPosition} from '../../src/renderer/poses.ts';
+import {itemsToSvg} from '../../src/renderer/overlay.ts';
 
 const moves = (text: string): Move[] => {
   const result = compileComposerText(text);
@@ -227,18 +228,39 @@ describe('cycle anchors', () => {
     expect(checked).toBeGreaterThan(8);
   });
 
-  test('two-piece swaps never collide and cycle arcs begin at the out anchor and end at the next in anchor', () => {
-    const swap = analyzeEffect(run("R2 U2 R2 U2 R2 U2"));
-    for (const cam of cameras) {
-      const items = computeOverlay(swap, new Set(), cam).filter(i => i.kind === 'cycle');
-      for (const item of items) if (item.kind === 'cycle') {
-        const anchors = cycleAnchors(item.orbit, item.cycle, cam)!;
-        item.arcs.forEach((arc, i) => {
-          expect(arc[0]!.distanceTo(anchors[i]!.out.point)).toBeLessThan(1e-9);
-          expect(arc.at(-1)!.distanceTo(anchors[(i + 1) % anchors.length]!.into.point)).toBeLessThan(1e-9);
-        });
-      }
-    }
+  test('a 2-cycle is one double-headed arc between the two stickers; longer cycles keep offset single-headed arcs', () => {
+    const swap = analyzeEffect(run('R2 U2 R2 U2 R2 U2'));
+    let twoCycles = 0;
+    for (const cam of cameras)
+      for (const item of computeOverlay(swap, new Set(), cam))
+        if (item.kind === 'cycle' && item.cycle.length === 2) {
+          twoCycles++;
+          expect(item.arcs).toHaveLength(1);
+          expect(item.doubleHeaded).toBe(true);
+          const [a, b] = cycleAnchors(item.orbit, item.cycle, cam)!;
+          expect(item.arcs[0]![0]!.distanceTo(a!.center.point)).toBeLessThan(1e-9);
+          expect(item.arcs[0]!.at(-1)!.distanceTo(b!.center.point)).toBeLessThan(1e-9);
+          const svg = itemsToSvg([item], p => ({x: p.x * 10, y: p.y * 10}));
+          expect(svg).not.toContain('<circle');
+          expect(svg.match(/<polygon/g)!.length).toBe(4); // two heads, each halo + core
+        }
+    expect(twoCycles).toBeGreaterThan(0);
+    const three = analyzeEffect(run("R U R' U R U2 R'")); // corner 3-cycle
+    let threeCycles = 0;
+    for (const cam of cameras)
+      for (const item of computeOverlay(three, new Set(), cam))
+        if (item.kind === 'cycle' && item.cycle.length === 3) {
+          threeCycles++;
+          expect(item.arcs).toHaveLength(3);
+          expect(item.doubleHeaded).toBe(false);
+          const anchors = cycleAnchors(item.orbit, item.cycle, cam)!;
+          item.arcs.forEach((arc, i) => {
+            expect(arc[0]!.distanceTo(anchors[i]!.out.point)).toBeLessThan(1e-9);
+            expect(arc.at(-1)!.distanceTo(anchors[(i + 1) % 3]!.into.point)).toBeLessThan(1e-9);
+          });
+          expect(itemsToSvg([item], p => ({x: p.x, y: p.y})).match(/<circle/g)!.length).toBe(6);
+        }
+    expect(threeCycles).toBeGreaterThan(0);
   });
 });
 
@@ -279,6 +301,99 @@ describe('canonical camera', () => {
     expect(step(step(f, 'right'), 'left').distanceTo(f)).toBeLessThan(1e-9);
     const iso = new THREE.Vector3(1, 1, 1).normalize();
     expect(step(step(iso, 'up'), 'down').distanceTo(iso)).toBeLessThan(1e-9);
+  });
+});
+
+describe('d-pad frame', () => {
+  const key = (v: THREE.Vector3) => v.toArray().map(x => x.toFixed(3)).join();
+  const orbit = (d: THREE.Vector3, u: THREE.Vector3, s: CameraStep, n: number) => {
+    const poses = [{direction: d, up: u}];
+    for (let i = 0; i < n; i++) { const p = poses.at(-1)!; poses.push(stepPose(p.direction, p.up, s)); }
+    return poses;
+  };
+  const starts = CANONICAL_DIRECTIONS.flatMap(d => {
+    const base = nearestCanonicalPose(d, canonicalUp(d));
+    return [base];
+  });
+
+  test('repeated up or down circles the cube and never turns back on itself', () => {
+    for (const s of ['up', 'down'] as const)
+      for (const start of starts) {
+        const poses = orbit(start.direction, start.up, s, 24);
+        for (let i = 2; i < poses.length; i++) expect(poses[i]!.direction.distanceTo(poses[i - 2]!.direction)).toBeGreaterThan(1e-6);
+        for (const p of poses) {
+          expect(Math.abs(p.up.dot(p.direction))).toBeLessThan(1e-9);
+          expect(p.up.length()).toBeCloseTo(1, 9);
+        }
+        // a full loop: the orbit keeps visiting at least four distinct views and, once on the faces, comes round to the start
+        expect(new Set(poses.map(p => key(p.direction))).size).toBeGreaterThanOrEqual(4);
+        if (start.direction.toArray().filter(x => Math.abs(x) > 1e-9).length === 1) {
+          const back = poses.findIndex((p, i) => i > 0 && p.direction.distanceTo(start.direction) < 1e-6);
+          expect(back).toBe(4);
+          expect(poses[back]!.up.distanceTo(start.up)).toBeLessThan(1e-9);
+        }
+      }
+  });
+
+  test('repeated left or right circles the cube and never turns back on itself', () => {
+    for (const s of ['left', 'right'] as const)
+      for (const start of starts) {
+        const poses = orbit(start.direction, start.up, s, 24);
+        for (let i = 2; i < poses.length; i++) expect(poses[i]!.direction.distanceTo(poses[i - 2]!.direction)).toBeGreaterThan(1e-6);
+        const back = poses.findIndex((p, i) => i > 0 && p.direction.distanceTo(start.direction) < 1e-6);
+        expect(back).toBe(4);
+        expect(poses[back]!.up.distanceTo(start.up)).toBeLessThan(1e-9);
+      }
+  });
+
+  test('the front view orbits through the top and bottom poles in a four-view loop', () => {
+    const front = new THREE.Vector3(0, 0, 1), y = new THREE.Vector3(0, 1, 0);
+    const poses = orbit(front, y, 'down', 4);
+    expect(poses.map(p => p.direction.toArray().map(Math.round).join('|'))).toEqual(['0|0|1', '0|1|0', '0|0|-1', '0|-1|0', '0|0|1']);
+    expect(new Set(poses.slice(0, 4).map(p => key(p.direction))).size).toBe(4);
+    expect(poses[4]!.direction.distanceTo(front)).toBeLessThan(1e-9);
+    expect(poses[4]!.up.distanceTo(y)).toBeLessThan(1e-9);
+    // the top view reached from the front keeps the rolled up, so the front face sits at the bottom
+    const top = poses.find(p => p.direction.distanceTo(new THREE.Vector3(0, 1, 0)) < 1e-9)!;
+    expect(top.up.toArray().map(Math.round)).toEqual([0, 0, -1]);
+  });
+
+  test('the top face is reachable in all four orientations by d-pad and by drag snap', () => {
+    const topUps = new Set<string>();
+    for (const from of [[0, 0, 1], [0, 0, -1], [1, 0, 0], [-1, 0, 0]].map(v => new THREE.Vector3(...v))) {
+      const pose = stepPose(from, new THREE.Vector3(0, 1, 0), 'down');
+      expect(pose.direction.toArray()).toEqual([0, 1, 0]);
+      topUps.add(key(pose.up));
+    }
+    expect(topUps.size).toBe(4);
+    const snapped = new Set<string>();
+    for (const u of [[0, 0, -1], [0, 0, 1], [1, 0, 0], [-1, 0, 0]].map(v => new THREE.Vector3(...v))) {
+      const pose = nearestCanonicalPose(new THREE.Vector3(0.3, 9, -0.2), u.clone().add(new THREE.Vector3(0.1, 0.05, 0.1)));
+      expect(pose.direction.toArray()).toEqual([0, 1, 0]);
+      expect(pose.up.toArray()).toEqual(u.toArray());
+      snapped.add(key(pose.up));
+    }
+    expect(snapped.size).toBe(4);
+    const bottom = new Set([[0, 0, -1], [0, 0, 1], [1, 0, 0], [-1, 0, 0]].map(v => key(nearestCanonicalPose(new THREE.Vector3(0, -9, 0.1), new THREE.Vector3(...v)).up)));
+    expect(bottom.size).toBe(4);
+  });
+
+  test('snapping an isometric pose keeps the nearest orthogonalised cardinal up', () => {
+    const p = nearestCanonicalPose(new THREE.Vector3(5, 5.2, 4.8), new THREE.Vector3(0.1, 1, 0));
+    expect(p.direction.distanceTo(new THREE.Vector3(1, 1, 1).normalize())).toBeLessThan(1e-9);
+    expect(Math.abs(p.up.dot(p.direction))).toBeLessThan(1e-9);
+    expect(p.up.y).toBeGreaterThan(0.8);
+  });
+});
+
+describe('analytics overlay during playback', () => {
+  test('hidden while playing so it cannot flash between turns, shown when paused or stopped', () => {
+    const analytics = {analysis: analyzeEffect(run('R'))};
+    expect(overlayVisible(analytics, false, false)).toBe(true);
+    expect(overlayVisible(analytics, false, true)).toBe(false); // the single frame where `turn` is null between consecutive animations
+    expect(overlayVisible(analytics, true, true)).toBe(false);
+    expect(overlayVisible(analytics, true, false)).toBe(false); // mid-turn
+    expect(overlayVisible(null, false, false)).toBe(false);
   });
 });
 
