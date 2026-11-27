@@ -14,16 +14,26 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
   // --- screen-reader names and states -------------------------------------------------------------------
   await app.type("R U R' U'");
   await app.waitExpansion("R U R' U'");
-  for (const name of ['Previous turn', 'Next turn', 'Play']) assert.equal(await app.button(name).count(), 1, name);
-  assert.equal((await app.button('Previous turn').textContent())!.trim(), '◄');
-  assert.equal((await app.button('Next turn').textContent())!.trim(), '►');
+  for (const [name, glyph] of [['Reset to start', '|◄'], ['Previous turn', '◄|'], ['Play', '►'], ['Next turn', '|►']] as const) {
+    assert.equal(await app.button(name).count(), 1, name);
+    assert.equal((await app.button(name).textContent())!.trim(), glyph, `${name} glyph`);
+  }
+  for (const [name, glyph] of [['Rotate view up', '▲'], ['Rotate view left', '◄'], ['Rotate view right', '►'], ['Rotate view down', '▼']] as const) {
+    assert.equal(await app.button(name).count(), 1, name);
+    assert.equal((await app.button(name).textContent())!.trim(), glyph, `${name} glyph`);
+  }
+  assert.equal(await page.locator('.cube-well .dpad').count(), 1, 'd-pad sits inside the cube well');
+  assert.equal(await page.getByRole('button', {name: /reset camera/i}).count(), 0, 'no camera reset button');
   assert.equal(await page.getByRole('button', {name: 'Close New sequence', exact: true}).first().textContent(), '×');
   assert.equal(await app.tab('Open library').textContent(), '+');
-  for (const label of ['Sequence name', 'Sequence notation', 'Playback speed', 'Playback step']) assert.ok(await page.getByLabel(label, {exact: true}).count() >= 1, label);
+  for (const label of ['Sequence name', 'Sequence notation', 'Playback speed', 'Playback step', 'Sticker label']) assert.ok(await page.getByLabel(label, {exact: true}).count() >= 1, label);
   assert.equal(await page.getByRole('tablist', {name: 'Open sequences'}).count(), 1);
-  assert.equal(await page.getByRole('tablist', {name: 'Cube view'}).count(), 1);
-  assert.equal(await app.tab('playback').getAttribute('aria-selected'), 'true');
-  assert.equal(await app.tab('analytics').getAttribute('aria-selected'), 'false');
+  assert.equal(await page.getByRole('tablist', {name: 'Cube view'}).count(), 0, 'cube view has no folder tabs');
+  assert.equal(await app.button('analytics').getAttribute('aria-pressed'), 'false');
+  // every control shares one 28px row
+  const row = await page.locator('.controls > *:not(.spacer)').evaluateAll(els => els.filter(e => (e as HTMLElement).offsetParent !== null).map(e => ({top: Math.round(e.getBoundingClientRect().top), h: Math.round(e.getBoundingClientRect().height)})));
+  assert.equal(new Set(row.map(r => r.top)).size, 1, `one control row: ${JSON.stringify(row)}`);
+  assert.ok(row.every(r => r.h === 28), `28px controls: ${JSON.stringify(row)}`);
   assert.equal(await app.button('simplify').getAttribute('aria-pressed'), 'false');
   await press(app.button('simplify'));
   assert.equal(await app.button('simplify').getAttribute('aria-pressed'), 'true');
@@ -66,14 +76,14 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
   // programmatic focus after a key press counts as keyboard modality, so :focus-visible applies
   await page.keyboard.press('Shift');
   for (const selector of ['.tab-name-input', '.sequence-tabs button.seq-tab-close', 'textarea', '[data-action=invert]', '[data-action=simplify]',
-    '[data-view=playback]', '[data-view=analytics]', '[data-action=reset]', '[data-action=previous]', '[data-action=play]', '[data-action=next]', 'button[aria-label="Playback speed"]', '.turns button']) {
+    '[data-action=reset]', '[data-action=previous]', '[data-action=play]', '[data-action=next]', 'button[aria-label="Playback speed"]', '[data-action=analytics]', '[data-step=up]', '[data-step=left]', '[data-step=right]', '[data-step=down]', '.turns button']) {
     const ring = await focusRing(selector);
     assert.ok(ring.focused, `${selector} is focusable`);
     assert.ok(ring.visible && ring.style !== 'none' && ring.width >= 2, `${selector} shows a focus ring: ${JSON.stringify(ring)}`);
   }
   // the transport works from the keyboard alone
   const next = page.locator('[data-action=next]');
-  await app.button('reset').click();
+  await app.button('Reset to start').click();
   await next.focus();
   await page.keyboard.press('Enter');
   assert.equal(await app.step(), '01/04');
@@ -82,12 +92,17 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
   await app.expanded.getByRole('button', {name: "Turn 4: U'", exact: true}).focus();
   await page.keyboard.press('Enter');
   assert.equal(await app.step(), '04/04', 'activating a turn chip scrubs');
-  await page.locator('[data-view=analytics]').focus();
+  await page.locator('[data-action=analytics]').focus();
   await page.keyboard.press('Enter');
-  assert.equal(await app.tab('analytics').getAttribute('aria-selected'), 'true');
-  await page.locator('[data-view=playback]').focus();
+  assert.equal(await app.button('analytics').getAttribute('aria-pressed'), 'true');
+  assert.equal(await app.step(), '04/04', 'analytics keeps the step');
   await page.keyboard.press('Enter');
+  assert.equal(await app.button('analytics').getAttribute('aria-pressed'), 'false');
   assert.equal(await app.step(), '04/04');
+  // the d-pad works from the keyboard and lands on canonical angles only
+  await page.locator('[data-step=right]').focus();
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(300);
   // real Tab progression: every press lands on a different interactive control, forward in document order
   await app.nameField.focus();
   const seen: {index: number; tag: string}[] = [];
@@ -179,9 +194,9 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
 
   // --- touch targets and horizontal overflow ----------------------------------------------------------------
   const states: [string, () => Promise<void>][] = [
-    ['playback', async () => { await app.newSequence(); await app.type("R U R' U'"); await app.tab('playback').click(); }],
-    ['analytics', async () => { await app.tab('analytics').click(); }],
-    ['simplified', async () => { await app.newSequence(); await app.tab('playback').click(); await app.type("R R' R"); await until('valid', () => app.button('simplify').isEnabled()); await app.button('simplify').click(); }],
+    ['playback', async () => { await app.newSequence(); await app.type("R U R' U'"); }],
+    ['analytics', async () => { await app.analyticsAtEnd(); }],
+    ['simplified', async () => { await app.newSequence(); await app.type("R R' R"); await until('valid', () => app.button('simplify').isEnabled()); await app.button('simplify').click(); }],
     ['invalid', async () => { await app.button('simplify').click(); await app.type('R U ('); }],
     ['library', async () => { await app.openLibrary(); }],
   ];
@@ -204,13 +219,13 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
     assert.ok(await overflow(page) <= 0, `390px reference width: no horizontal overflow (${await overflow(page)}px)`);
     await app.tab('New sequence').last().click().catch(() => {});
     await app.type("R U R' U'");
-    for (const name of ['reset', 'Previous turn', 'Play', 'Next turn']) {
+    for (const name of ['Reset to start', 'Previous turn', 'Play', 'Next turn', 'analytics']) {
       const box = (await app.button(name).boundingBox())!;
       assert.ok(box.height >= 28 && box.width >= 23, `${name} tappable: ${box.width}x${box.height}`);
     }
-    const bar = await page.locator('.transport').boundingBox();
-    const items = await page.locator('.transport > *').evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().top)));
-    assert.equal(new Set(items).size, 1, `single-row playback bar: ${items}`);
+    const bar = await page.locator('.controls').boundingBox();
+    const items = await page.locator('.controls > *:not(.spacer)').evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().top)));
+    assert.equal(new Set(items).size, 1, `single-row control bar: ${items}`);
     assert.ok(bar!.width <= 390);
     await app.button('Next turn').tap();
     assert.equal(await app.step(), '01/04');

@@ -15,7 +15,7 @@ export class StorageClient{
   private deliver=()=>{void this.sync();};
   private foreground=()=>{if(document.visibilityState==='visible')this.deliver();};
   constructor(readonly name:string,readonly base='',readonly automatic=true){}
-  async open(){this.db=await new Promise<IDBDatabase>((resolve,reject)=>{const request=indexedDB.open(this.name,1);request.onupgradeneeded=()=>{request.result.createObjectStore('local');};request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);request.onblocked=()=>reject(new Error('database upgrade blocked'));});
+  async open(){this.db=await new Promise<IDBDatabase>((resolve,reject)=>{const request=indexedDB.open(this.name,1);request.onupgradeneeded=()=>{request.result.createObjectStore('local');};request.onsuccess=()=>{request.result.onversionchange=()=>request.result.close();resolve(request.result);};request.onerror=()=>reject(request.error);request.onblocked=()=>reject(new Error('database upgrade blocked'));});
     try{await this.change(state=>state);}catch(error){this.db.close();throw error;}
     if(this.automatic){window.addEventListener('online',this.deliver);document.addEventListener('visibilitychange',this.foreground);this.timer=setInterval(this.foreground,15000);this.deliver();}
     return this;

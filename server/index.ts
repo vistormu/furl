@@ -1,7 +1,9 @@
-import {resolve, sep} from 'node:path';
+import {mkdirSync} from 'node:fs';
+import {dirname, resolve, sep} from 'node:path';
 
 export function createServer(distDir:string, options:{dbPath?:string;port?:number;hostname?:string}={}) {
   const {Store}=require('./store') as typeof import('./store');
+  if(options.dbPath&&options.dbPath!==':memory:')mkdirSync(dirname(resolve(options.dbPath)),{recursive:true});
   const store=new Store(options.dbPath??':memory:');
   const root=resolve(distDir);
   const server=Bun.serve({hostname:options.hostname??'127.0.0.1',port:options.port??0,async fetch(request){

@@ -4,8 +4,8 @@ import {
   analyzeEffect, applyMove, applyMoves, compileComposerText, CUBE_3X3_FAMILIES, ORBITS, PIECES_3X3, SOLVED_3X3, type CubeState3x3, type Move, type PieceId,
 } from '../../src/domain/index.ts';
 import {
-  activeFocusId, arcPath, COLOR_DIM, COLOR_FOCUS, isOccluded, computeOverlay, computePiecePoses, fadeOpacity, FADE_OPACITY, focusSet, isCycleVisible, slotAnchor,
-  type Pose,
+  activeFocusId, ALL_STICKERS, arcPath, CANONICAL_DIRECTIONS, canonicalUp, COLOR_DIM, COLOR_FOCUS, cycleAnchors, isOccluded, computeOverlay, computePiecePoses, fadeOpacity, FADE_OPACITY,
+  focusSet, isCycleVisible, nearestCanonical, parseSticker, slotAnchor, stepCanonical, stickerId, type CameraStep, type Pose,
 } from '../../src/renderer/index.ts';
 import {slotLabel, slotPosition} from '../../src/renderer/poses.ts';
 
@@ -152,7 +152,7 @@ describe('analytics fade, focus and camera culling', () => {
     expect(rotationArcs('U2', 'CENTERS:0')!.arcs).toHaveLength(2);
     expect(rotationArcs('U', 'CENTERS:0', bottom)).toBeUndefined();
     const half = rotationArcs('U2', 'CENTERS:0')!;
-    expect(half.pointers.map(p => p.current)).toEqual([false, true]);
+    expect('pointers' in half).toBe(false); // the old straight pointers are gone
     // the two half-turn arcs are point-symmetric about the center sticker
     const [a, b] = half.arcs;
     const c = new THREE.Vector3(0, 1.51, 0);
@@ -200,5 +200,95 @@ describe('analytics fade, focus and camera culling', () => {
     expect(activeFocusId('CORNERS:0', 'CORNERS:5')).toBe('CORNERS:0');
     expect(activeFocusId(null, 'CORNERS:5')).toBe('CORNERS:5');
     expect(activeFocusId(null, null)).toBeNull();
+  });
+});
+
+describe('cycle anchors', () => {
+  const analysis = analyzeEffect(run("R U R' U'"));
+  const cameras = [new THREE.Vector3(1, 1, 1).multiplyScalar(9.3), new THREE.Vector3(0, 12, 0.01), new THREE.Vector3(9.3, 0.01, 0.01), new THREE.Vector3(-5, 6, 5)];
+
+  test('start and end attach to distinct cardinal offsets of each sticker center, on the sticker plane', () => {
+    let checked = 0;
+    for (const cam of cameras)
+      for (const [orbit, cycle] of [...analysis.corners.map(c => ['CORNERS', c] as const), ...analysis.edges.map(c => ['EDGES', c] as const), ...analyzeEffect(run('x y')).centers.map(c => ['CENTERS', c] as const)]) {
+        const anchors = cycleAnchors(orbit, cycle, cam);
+        if (!anchors) continue;
+        for (const a of anchors) {
+          const out = a.out.point.clone().sub(a.center.point), into = a.into.point.clone().sub(a.center.point);
+          expect(out.dot(a.center.normal)).toBeCloseTo(0, 9);
+          expect(into.dot(a.center.normal)).toBeCloseTo(0, 9);
+          expect(out.length()).toBeCloseTo(0.27, 9);
+          expect(into.length()).toBeCloseTo(0.27, 9);
+          expect(out.dot(into)).toBeLessThan(0.27 * 0.27 - 1e-9); // never the same cardinal direction
+          expect(a.out.point.distanceTo(a.into.point)).toBeGreaterThan(0.3);
+          checked++;
+        }
+      }
+    expect(checked).toBeGreaterThan(8);
+  });
+
+  test('two-piece swaps never collide and cycle arcs begin at the out anchor and end at the next in anchor', () => {
+    const swap = analyzeEffect(run("R2 U2 R2 U2 R2 U2"));
+    for (const cam of cameras) {
+      const items = computeOverlay(swap, new Set(), cam).filter(i => i.kind === 'cycle');
+      for (const item of items) if (item.kind === 'cycle') {
+        const anchors = cycleAnchors(item.orbit, item.cycle, cam)!;
+        item.arcs.forEach((arc, i) => {
+          expect(arc[0]!.distanceTo(anchors[i]!.out.point)).toBeLessThan(1e-9);
+          expect(arc.at(-1)!.distanceTo(anchors[(i + 1) % anchors.length]!.into.point)).toBeLessThan(1e-9);
+        });
+      }
+    }
+  });
+});
+
+describe('canonical camera', () => {
+  const step = (dir: THREE.Vector3, s: CameraStep) => stepCanonical(dir, canonicalUp(dir), s);
+  const isCanonical = (v: THREE.Vector3) => CANONICAL_DIRECTIONS.some(c => c.distanceTo(v.clone().normalize()) < 1e-9);
+
+  test('eight isometric corners and six faces', () => {
+    expect(CANONICAL_DIRECTIONS).toHaveLength(14);
+    expect(CANONICAL_DIRECTIONS.filter(d => Math.abs(Math.abs(d.x) - Math.abs(d.y)) < 1e-9 && Math.abs(Math.abs(d.y) - Math.abs(d.z)) < 1e-9)).toHaveLength(8);
+  });
+
+  test('releasing a drag snaps to the nearest canonical angle', () => {
+    expect(nearestCanonical(new THREE.Vector3(5.3, 4.4, 6.2)).toArray()).toEqual(new THREE.Vector3(1, 1, 1).normalize().toArray());
+    expect(nearestCanonical(new THREE.Vector3(0.2, 0.1, 9)).toArray()).toEqual([0, 0, 1]);
+    expect(nearestCanonical(new THREE.Vector3(-1, 8, 0.5)).toArray()).toEqual([0, 1, 0]);
+    expect(canonicalUp(new THREE.Vector3(0, 1, 0)).toArray()).toEqual([0, 0, -1]);
+    expect(canonicalUp(new THREE.Vector3(1, 1, 1)).toArray()).toEqual([0, 1, 0]);
+  });
+
+  test('every d-pad step from every canonical view lands on another canonical view', () => {
+    for (const d of CANONICAL_DIRECTIONS)
+      for (const s of ['up', 'down', 'left', 'right'] as const) {
+        const next = step(d, s);
+        expect(isCanonical(next)).toBe(true);
+        expect(next.distanceTo(d)).toBeGreaterThan(1e-6);
+      }
+  });
+
+  test('left and right circle the cube horizontally and return after four quarter views', () => {
+    let d = new THREE.Vector3(0, 0, 1);
+    const seen = new Set<string>();
+    for (let i = 0; i < 12; i++) { d = step(d, 'right'); seen.add(d.toArray().map(v => v.toFixed(3)).join()); }
+    expect(seen.size).toBeLessThanOrEqual(8);
+    expect(seen.size).toBeGreaterThanOrEqual(4);
+    // right then left from a face view comes back
+    const f = new THREE.Vector3(0, 0, 1);
+    expect(step(step(f, 'right'), 'left').distanceTo(f)).toBeLessThan(1e-9);
+    const iso = new THREE.Vector3(1, 1, 1).normalize();
+    expect(step(step(iso, 'up'), 'down').distanceTo(iso)).toBeLessThan(1e-9);
+  });
+});
+
+describe('sticker identity', () => {
+  test('54 stable ids, piece + home face, independent of state', () => {
+    expect(ALL_STICKERS).toHaveLength(54);
+    expect(new Set(ALL_STICKERS).size).toBe(54);
+    expect(stickerId('CORNERS:0', 'U')).toBe('CORNERS:0/U');
+    expect(parseSticker('CORNERS:0/U')).toEqual({piece: 'CORNERS:0', face: 'U'});
+    expect(parseSticker('CORNERS:0/D')).toBeNull(); // UFR has no D sticker
+    expect(parseSticker('CORNERS:0')).toBeNull();
   });
 });

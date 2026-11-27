@@ -1,7 +1,14 @@
 import furlCubeSvg from "../assets/furl-cube.svg?raw";
+import furlWordmarkSvg from "../assets/furl-wordmark.svg?raw";
 import homeIconSvg from "../assets/home-icon.svg?raw";
 import * as D from "../domain/index.ts";
-import { CubeRenderer, STICKER_COLORS } from "../renderer/index.ts";
+import {
+  CubeRenderer,
+  parseSticker,
+  STICKER_COLORS,
+  type CameraStep,
+  type StickerId,
+} from "../renderer/index.ts";
 import { StorageClient, type Entry } from "../storage/index.ts";
 import {
   completionEntries,
@@ -68,8 +75,8 @@ export async function mountWorkspace(
     moves: D.Move[] = [],
     inverse = false,
     error: D.SequenceError | undefined;
-  let selected: D.PieceId | null = null,
-    labels = new Map<D.PieceId, string>(),
+  let selected: StickerId | null = null,
+    labels = new Map<StickerId, string>(),
     popupChoices: Entry[] = [],
     popupIndex = 0,
     popupStart = -1,
@@ -85,7 +92,7 @@ export async function mountWorkspace(
         <div class="wordmark-wrap">
           <div class="brand">
             <span class="brand-cube" role="img" aria-label="furl cube">${furlCubeSvg}</span>
-            <span class="brand-text">furl</span>
+            <span class="brand-text" role="img" aria-label="furl">${furlWordmarkSvg}</span>
           </div>
           <p class="tagline">twisty puzzle algorithms, tried on screen before your hands</p>
         </div>
@@ -132,28 +139,30 @@ export async function mountWorkspace(
         <section class="box cube" aria-label="cube view">
           <h2>cube view</h2>
           <div class="box-body">
-            <div class="tabs view-tabs" role="tablist" aria-label="Cube view">
-              <button type="button" role="tab" data-view="playback">playback</button>
-              <button type="button" role="tab" data-view="analytics">analytics</button>
+            <div class="cube-well" data-testid="cube-well" aria-label="Interactive cube">
+              <div class="dpad" role="group" aria-label="Rotate view">
+                <button type="button" class="dpad-up" data-step="up" aria-label="Rotate view up">▲</button>
+                <button type="button" class="dpad-left" data-step="left" aria-label="Rotate view left">◄</button>
+                <button type="button" class="dpad-right" data-step="right" aria-label="Rotate view right">►</button>
+                <button type="button" class="dpad-down" data-step="down" aria-label="Rotate view down">▼</button>
+              </div>
             </div>
-            <div class="cube-well" data-testid="cube-well" aria-label="Interactive cube"></div>
-            <div class="transport">
-              <button type="button" data-action="reset">reset</button>
-              <button type="button" data-action="previous" aria-label="Previous turn">◄</button>
-              <button type="button" data-action="play" aria-label="Play">► play</button>
-              <button type="button" data-action="next" aria-label="Next turn">►</button>
+            <div class="controls">
+              <button type="button" class="icon" data-action="reset" aria-label="Reset to start">|◄</button>
+              <button type="button" class="icon" data-action="previous" aria-label="Previous turn">◄|</button>
+              <button type="button" class="icon" data-action="play" aria-label="Play">►</button>
+              <button type="button" class="icon" data-action="next" aria-label="Next turn">|►</button>
               <output aria-label="Playback step" data-testid="step-counter">00/00</output>
               <div class="speed-control">
-                <button type="button" class="speed-btn" aria-label="Playback speed" aria-haspopup="listbox" aria-expanded="false"><span class="speed-prefix">speed</span><span class="speed-val">1×</span><span aria-hidden="true">▾</span></button>
+                <button type="button" class="speed-btn" aria-label="Playback speed" aria-haspopup="listbox" aria-expanded="false"><span class="speed-val">1×</span><span aria-hidden="true">▾</span></button>
                 <div class="speed-menu" role="listbox" aria-label="Playback speed options" hidden>
                   <div class="speed-menu-list">${D.PLAYBACK_SPEEDS.map((s, i) => `<button type="button" role="option" data-speed-index="${i}" aria-selected="${i === state.speedIndex}">${s}×</button>`).join("")}</div>
                 </div>
               </div>
-            </div>
-            <div class="piece-bar" hidden>
-              <span class="piece-swatches" data-testid="piece-swatches"><span class="piece-hint">select a piece</span></span>
-              <label for="piece-label" class="piece-label-text">label</label>
-              <input id="piece-label" aria-label="Piece label" disabled />
+              <span class="spacer"></span>
+              <span class="sticker-swatch" data-testid="piece-swatches" role="img" aria-label="No sticker selected"></span>
+              <input id="piece-label" aria-label="Sticker label" autocomplete="off" disabled />
+              <button type="button" class="analytics-toggle" data-action="analytics" aria-pressed="false">analytics</button>
             </div>
           </div>
         </section>
@@ -186,43 +195,47 @@ export async function mountWorkspace(
         : "composer";
   }
 
-  function selectPiece(id: D.PieceId | null) {
+  function selectSticker(id: StickerId | null) {
     selected = id;
-    renderer.setSelectedPiece(id);
+    renderer.setSelectedSticker(id);
     const input = el<HTMLInputElement>("#piece-label");
-    const swatches = el(".piece-swatches");
+    const swatch = el(".sticker-swatch");
     input.disabled = !id;
     input.value = id ? (labels.get(id) ?? "") : "";
-    if (id) {
-      const info = D.PIECE_BY_ID.get(id)!;
-      swatches.dataset.pieceId = id;
-      swatches.setAttribute("aria-label", info.faces);
-      swatches.innerHTML = [...info.faces]
-        .map(
-          (f) =>
-            `<span class="piece-swatch" style="background:${faceHex(f)}" title="${f}"></span>`,
-        )
-        .join("");
+    const parsed = id ? parseSticker(id) : null;
+    if (id && parsed) {
+      const info = D.PIECE_BY_ID.get(parsed.piece)!;
+      swatch.dataset.pieceId = parsed.piece;
+      swatch.dataset.stickerId = id;
+      swatch.style.background = faceHex(parsed.face);
+      swatch.setAttribute("aria-label", `${parsed.face} sticker of ${info.faces}`);
     } else {
-      delete swatches.dataset.pieceId;
-      swatches.removeAttribute("aria-label");
-      swatches.innerHTML = '<span class="piece-hint">select a piece</span>';
+      delete swatch.dataset.pieceId;
+      delete swatch.dataset.stickerId;
+      swatch.style.background = "";
+      swatch.setAttribute("aria-label", "No sticker selected");
     }
   }
 
   const renderer = new CubeRenderer({
     container: el(".cube-well"),
-    onSelectPiece: selectPiece,
+    onSelectSticker: selectSticker,
   });
+  void document.fonts?.ready.then(() => renderer.refreshPatches());
 
   el<HTMLInputElement>("#piece-label").oninput = (e) => {
     const input = e.target as HTMLInputElement;
     input.value = greekLabel(input.value);
     if (selected) {
-      labels.set(selected, input.value);
-      renderer.setPieceLabels(labels);
+      if (input.value) labels.set(selected, input.value);
+      else labels.delete(selected);
+      renderer.setStickerLabels(labels);
     }
   };
+
+  root.querySelectorAll<HTMLElement>("[data-step]").forEach(
+    (b) => (b.onclick = () => renderer.stepCamera(b.dataset.step as CameraStep)),
+  );
 
   function fail(e: unknown) {
     const p = el(".storage-error");
@@ -337,7 +350,9 @@ export async function mountWorkspace(
       error?.owner === active
         ? text.slice(0, error.start).split("\n").length - 1
         : 0;
-    diag.style.top = `${4 + line * lineHeight - editor.scrollTop}px`;
+    // wrapped text makes logical lines differ from visual rows, so anchor to the marked span when there is one
+    const mark = el(".highlight").querySelector<HTMLElement>(".token-invalid");
+    diag.style.top = `${(error?.owner === active && mark ? mark.offsetTop : 4 + line * lineHeight) - editor.scrollTop}px`;
     editor.setAttribute("aria-invalid", String(!!error));
     if (error) editor.setAttribute("aria-describedby", "sequence-diagnostic");
     else editor.removeAttribute("aria-describedby");
@@ -376,39 +391,31 @@ export async function mountWorkspace(
   function paint() {
     renderer.setStale(!state.valid);
     if (state.valid) {
-      const final = D.applyMoves(D.SOLVED_3X3, moves);
-      renderer.setState(
-        state.tab === "analytics"
-          ? final
-          : D.applyMoves(D.SOLVED_3X3, moves.slice(0, state.cursor)),
-      );
+      // analytics shows the cumulative effect of the prefix up to the current step
+      const shown = D.applyMoves(D.SOLVED_3X3, moves.slice(0, state.cursor));
+      renderer.setState(shown);
       renderer.setAnalytics(
-        state.tab === "analytics" ? { analysis: D.analyzeEffect(final) } : null,
+        state.tab === "analytics" ? { analysis: D.analyzeEffect(shown) } : null,
       );
     }
     strip(".turns", expanded, state.simplified || !state.valid);
     el(".simplified").hidden = !state.simplified;
     if (state.simplified) strip(".simplified", moves, !state.valid);
-    for (const a of ["invert", "simplify", "reset", "previous", "play", "next"])
+    for (const a of ["invert", "simplify", "reset", "previous", "play", "next", "analytics"])
       el<HTMLButtonElement>(`[data-action="${a}"]`).disabled = !state.valid;
     el('[data-action="simplify"]').setAttribute(
       "aria-pressed",
       String(state.simplified),
     );
     el('[data-action="invert"]').setAttribute("aria-pressed", String(inverse));
-    el('[data-action="play"]').textContent = state.playing
-      ? "❚❚ pause"
-      : "► play";
+    el('[data-action="play"]').textContent = state.playing ? "❚❚" : "►";
+    el('[data-action="analytics"]').setAttribute(
+      "aria-pressed",
+      String(state.tab === "analytics"),
+    );
     el('[data-action="play"]').ariaLabel = state.playing ? "Pause" : "Play";
     el("output").textContent =
       `${String(state.cursor).padStart(2, "0")}/${String(state.length).padStart(2, "0")}`;
-    el(".transport").hidden = state.tab !== "playback";
-    el(".piece-bar").hidden = state.tab !== "analytics";
-    root
-      .querySelectorAll<HTMLElement>("[data-view]")
-      .forEach((b) =>
-        b.setAttribute("aria-selected", String(b.dataset.view === state.tab)),
-      );
     updateSpeedUI();
     updateBreadcrumb();
   }
@@ -859,7 +866,6 @@ export async function mountWorkspace(
   };
   editor.onscroll = () => {
     el(".highlight").scrollTop = editor.scrollTop;
-    el(".highlight").scrollLeft = editor.scrollLeft;
     highlight();
   };
 
@@ -891,20 +897,15 @@ export async function mountWorkspace(
           case "next":
             state = D.stepNext(state);
             break;
+          case "analytics":
+            state = D.switchTab(state, state.tab === "analytics" ? "playback" : "analytics");
+            break;
           case "play":
             state = D.togglePlay(state);
             stopAndPaint();
             if (state.playing) void run();
             return;
         }
-        stopAndPaint();
-      }),
-  );
-
-  root.querySelectorAll<HTMLElement>("[data-view]").forEach(
-    (b) =>
-      (b.onclick = () => {
-        state = D.switchTab(state, b.dataset.view as D.PlaybackTab);
         stopAndPaint();
       }),
   );

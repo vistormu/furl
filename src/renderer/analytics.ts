@@ -9,7 +9,7 @@ export const COLOR_DIM = '#4E6294';
 export const COLOR_FOCUS = '#1A1A2E';
 export const COLOR_HALO = '#FFFFFF';
 
-/** What T5 hands the renderer in the analytics tab: the final-effect analysis of the active sequence. */
+/** What the workspace hands the renderer while analytics is on: the cumulative-effect analysis of the sequence prefix up to the current step. */
 export type AnalyticsOverlayState = {readonly analysis: CycleAnalysis};
 
 const cyclesOf = (analysis: CycleAnalysis): ReadonlyArray<readonly [Orbit, readonly number[]]> => [
@@ -47,6 +47,55 @@ export function slotAnchor(orbit: Orbit, slot: number, camera: THREE.Vector3): S
     if (score > bestScore) { best = {point, normal}; bestScore = score; }
   }
   return best;
+}
+
+const OFFSET = 0.27;
+export type CycleAnchor = {
+  readonly slot: number;
+  /** the sticker this slot is drawn on and its center on the surface */
+  readonly center: SlotAnchor;
+  /** where the arrow leaving this slot starts: a cardinal offset from the sticker center */
+  readonly out: SlotAnchor;
+  /** where the arrow arriving at this slot ends: a different cardinal offset */
+  readonly into: SlotAnchor;
+};
+
+/** The sticker's local axes on its face plane: up (as for center marks) and its clockwise tangent. */
+export function stickerAxes(normal: THREE.Vector3): {u: THREE.Vector3; t: THREE.Vector3} {
+  const face = FACE_LETTERS.find(f => normalOf(f).dot(normal) > 0.99)!;
+  const u = centerUp(face);
+  return {u, t: new THREE.Vector3().crossVectors(u, normal)};
+}
+
+/**
+ * Per-slot anchors for a cycle: the arrow out of a slot and the arrow into it attach to different ones of the four cardinal
+ * offsets around the sticker center (toward the next and previous slot respectively), so they never meet. Null when a slot is hidden.
+ */
+export function cycleAnchors(orbit: Orbit, cycle: readonly number[], camera: THREE.Vector3): CycleAnchor[] | null {
+  const centers = cycle.map(slot => slotAnchor(orbit, slot, camera));
+  if (centers.some(c => c === null)) return null;
+  const n = cycle.length;
+  return cycle.map((slot, i) => {
+    const center = centers[i]!;
+    const {u, t} = stickerAxes(center.normal);
+    const cardinals = [u, t, u.clone().negate(), t.clone().negate()];
+    const pick = (target: SlotAnchor, not?: THREE.Vector3) => {
+      const v = target.point.clone().sub(center.point);
+      v.addScaledVector(center.normal, -v.dot(center.normal));
+      if (v.lengthSq() < 1e-9) v.copy(u);
+      let best = cardinals[0]!, score = -Infinity;
+      for (const c of cardinals) {
+        if (not && c.dot(not) > 0.99) continue;
+        const s = c.dot(v);
+        if (s > score) { best = c; score = s; }
+      }
+      return best;
+    };
+    const outDir = pick(centers[(i + 1) % n]!);
+    const inDir = pick(centers[(i - 1 + n) % n]!, outDir);
+    const at = (dir: THREE.Vector3): SlotAnchor => ({point: center.point.clone().addScaledVector(dir, OFFSET), normal: center.normal});
+    return {slot, center, out: at(outDir), into: at(inDir)};
+  });
 }
 
 /** A cycle is drawn only while every slot on its path is visible to the camera. */
@@ -91,8 +140,7 @@ export const activeFocusId = (selected: PieceId | null, hovered: PieceId | null)
 
 export type OverlayItem =
   | {readonly kind: 'cycle'; readonly orbit: Orbit; readonly cycle: readonly number[]; readonly ids: readonly PieceId[]; readonly focused: boolean; readonly arcs: readonly THREE.Vector3[][]}
-  | {readonly kind: 'rotation' | 'twist' | 'flip'; readonly id: PieceId; readonly focused: boolean; readonly arcs: readonly THREE.Vector3[][];
-      readonly doubleHeaded: boolean; readonly pointers: readonly {readonly from: THREE.Vector3; readonly to: THREE.Vector3; readonly current: boolean}[]};
+  | {readonly kind: 'rotation' | 'twist' | 'flip'; readonly id: PieceId; readonly focused: boolean; readonly arcs: readonly THREE.Vector3[][]; readonly doubleHeaded: boolean};
 
 const sweep = (center: THREE.Vector3, u: THREE.Vector3, t: THREE.Vector3, radius: number, from: number, to: number, samples = 20) =>
   Array.from({length: samples + 1}, (_, i) => {
@@ -107,12 +155,10 @@ function centerRotation(slot: number, delta: number, id: PieceId, focused: boole
   if (facing(n, c, camera) <= 1e-6) return null;
   const u = centerUp(face);
   const t = new THREE.Vector3().crossVectors(u, n); // clockwise seen from outside
-  const at = (deg: number, length: number) => c.clone().addScaledVector(u, length * Math.cos(deg * Math.PI / 180)).addScaledVector(t, length * Math.sin(deg * Math.PI / 180));
   const arcs = delta === 2
     ? [sweep(c, u, t, 0.34, 8, 90), sweep(c, u, t, 0.34, 188, 270)]
     : delta === 1 ? [sweep(c, u, t, 0.34, 6, 90)] : [sweep(c, u, t, 0.34, -6, -90)];
-  const turned = delta === 3 ? -90 : delta * 90;
-  return {kind: 'rotation', id, focused, arcs, doubleHeaded: false, pointers: [{from: c, to: at(0, 0.42), current: false}, {from: c, to: at(turned, 0.42), current: true}]};
+  return {kind: 'rotation', id, focused, arcs, doubleHeaded: false};
 }
 
 function cornerTwist(slot: number, clockwise: boolean, id: PieceId, focused: boolean, camera: THREE.Vector3): OverlayItem | null {
@@ -122,7 +168,7 @@ function cornerTwist(slot: number, clockwise: boolean, id: PieceId, focused: boo
   const e1 = new THREE.Vector3().crossVectors(dir, Math.abs(dir.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)).normalize();
   const e2 = new THREE.Vector3().crossVectors(dir, e1);
   const arc = clockwise ? sweep(vertex, e1, e2, 0.42, 20, -230, 30) : sweep(vertex, e1, e2, 0.42, -20, 230, 30);
-  return {kind: 'twist', id, focused, arcs: [arc], doubleHeaded: false, pointers: []};
+  return {kind: 'twist', id, focused, arcs: [arc], doubleHeaded: false};
 }
 
 function edgeFlip(slot: number, id: PieceId, focused: boolean, camera: THREE.Vector3): OverlayItem | null {
@@ -137,7 +183,7 @@ function edgeFlip(slot: number, id: PieceId, focused: boolean, camera: THREE.Vec
     const t = i / 16;
     return new THREE.Vector3().lerpVectors(s1, s2, t).addScaledVector(out, 0.3 * Math.sin(Math.PI * t) + 0.04);
   });
-  return {kind: 'flip', id, focused, arcs: [arc], doubleHeaded: true, pointers: []};
+  return {kind: 'flip', id, focused, arcs: [arc], doubleHeaded: true};
 }
 
 /**
@@ -149,7 +195,8 @@ export function computeOverlay(analysis: CycleAnalysis, focus: ReadonlySet<Piece
   for (const [orbit, cycle] of cyclesOf(analysis)) {
     if (cycle.length < 2 || !isCycleVisible(orbit, cycle, camera)) continue;
     const ids = cycle.map(index => `${orbit}:${index}` as PieceId);
-    const arcs = cycle.map((slot, i) => arcPath(slotAnchor(orbit, slot, camera)!, slotAnchor(orbit, cycle[(i + 1) % cycle.length]!, camera)!));
+    const anchors = cycleAnchors(orbit, cycle, camera)!;
+    const arcs = anchors.map((anchor, i) => arcPath(anchor.out, anchors[(i + 1) % anchors.length]!.into));
     if (arcs.some(arc => arc.some(point => isOccluded(point, camera)))) continue; // the whole path must be unobstructed
     items.push({kind: 'cycle', orbit, cycle, ids, focused: ids.some(id => focus.has(id)), arcs});
   }

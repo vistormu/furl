@@ -28,6 +28,19 @@ evidence boundary: the research experiments in `research/` already proved bend k
 
 homelab deployment wiring (tailnet/TLS routing, service supervisor and backup cron schedule) is outside the core app acceptance tasks and runs after T6.
 
+## v0.2 compliance batch (T7)
+
+- base revision: `cb7403f` (`Update product, design and acceptance specs for v0.2 merged cube view`).
+- goal: bring the renderer, UI, assets, tests and developer tooling into full compliance with all 13 updated Figma `app` frames (`4LiMuy5krWmmXFkplwKqfh`) and the contracts in [product](product.md), [design](design.md) and [acceptance](acceptance.md), plus add a `justfile` with common commands including a normal `bun` dev run and a clean-slate run that wipes local and server state.
+- writable files: `src/renderer/**`, `src/ui/**`, `src/styles/**`, `src/assets/**`, `src/main.ts`, `index.html`, `vite.config.ts`, `server/index.ts`, `tests/unit/**`, `tests/e2e/**`, `justfile`, `package.json`, `public/favicon.svg`.
+- frozen contracts and proofs: `bend/**`, `docs/product.md`, `docs/design.md`, `docs/acceptance.md`, `docs/language.md`, `docs/storage.md`.
+- lineup and slots:
+  1. `T7` writer: `claude/claude-sonnet-5-5` (medium) in isolated worktree branch `t7-v02-compliance` off `cb7403f`.
+  2. `T7-review` independent reviewer: `codex/gpt-6.1-sol` (medium) in the same worktree after writing stops, inspecting `git diff cb7403f` and live desktop/mobile Playwright screenshots against the 13 Figma frames without the writer's report.
+  3. `T7-fix` correction slot (at most one, only if review finds defects): `claude/claude-sonnet-5-5` (medium) in the same worktree.
+- pass criteria: `bun run check` passes completely (all Bend proofs, `tsc --noEmit`, unit tests, Vite PWA + server builds, five-browser Playwright e2e); desktop and 390px mobile Playwright screenshots match all 13 approved Figma frames without visual drift, layout misalignment or unrequested controls; `just` recipes work including normal dev and clean-slate reset.
+- commits: workers leave changes uncommitted in the worktree (or task-scoped without pushing); coach integrates into `main`, runs the full integrated `bun run check`, updates `docs/status.md`, and commits with the owner's identity without agent attribution. pushing is not authorized.
+
 ## stopping rules
 
 follow [the agent workflow](process.md) for batch budgets, fresh-context reviews, correction slots and escalation. stop and report to the owner on any unresolved product or contract gap, exhausted 20% quota reserve, failed assignment or review findings remaining after the single correction round.

@@ -1,11 +1,12 @@
 import {strict as assert} from 'node:assert';
 import type {Page} from 'playwright';
+import { NAV } from './kit.mts';
 export default async function(page:Page,url:string,errors:string[]){
   const bundle=await Bun.build({entrypoints:['src/storage/index.ts'],target:'browser',minify:false});
   const code=await bundle.outputs[0]!.text();
   // Run the production adapter in the actual browser without adding a test API to the app.
   const script=code.replace(/export\s*\{[^}]*\};?\s*$/,'')+'\nwindow.StorageClient=StorageClient;';
-  await page.goto(url);await page.addScriptTag({content:script});
+  await page.goto(url, NAV);await page.addScriptTag({content:script});
   const name=`storage-${crypto.randomUUID()}`,id=crypto.randomUUID();
   await page.evaluate(async()=>{await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;});
   await page.waitForFunction(()=>Boolean(navigator.serviceWorker.controller));
@@ -16,7 +17,7 @@ export default async function(page:Page,url:string,errors:string[]){
     await c.saveDraft(e);await c.saveEntry(e);await c.saveDraft({...e,expression:'unfinished'});
   },{name,id});
   await page.context().setOffline(true);
-  await page.reload();await page.addScriptTag({content:script});
+  await page.reload(NAV);await page.addScriptTag({content:script});
   const recovered=await page.evaluate(async(name)=>{const c=await new (window as any).StorageClient(name,'',false).open();(window as any).client=c;return c.read();},name);
   assert.equal(recovered.draft.entry.expression,'unfinished');assert.equal(recovered.outbox.length,1);
   await page.context().setOffline(false);
@@ -84,7 +85,7 @@ export default async function(page:Page,url:string,errors:string[]){
 
   const second=await page.context().newPage();
   try{
-    await second.goto(url);await second.addScriptTag({content:script});
+    await second.goto(url, NAV);await second.addScriptTag({content:script});
     await second.evaluate(async()=>{(window as any).client=await new (window as any).StorageClient(`second-${crypto.randomUUID()}`,'',false).open();await (window as any).client.pull();});
     const firstDevice=await page.evaluate(async()=> (await (window as any).client.read()).deviceId);
     const secondDevice=await second.evaluate(async()=> (await (window as any).client.read()).deviceId);assert.notEqual(firstDevice,secondDevice);

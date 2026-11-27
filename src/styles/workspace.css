@@ -43,7 +43,7 @@
 
 body {
   margin: 0;
-  padding: 0 16px;
+  padding: 0;
   min-height: 100vh;
   background-color: var(--color-navy);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' fill='%231b2a5c'/%3E%3Crect x='2' y='2' width='14' height='14' rx='2' fill='%23223570'/%3E%3Crect x='18' y='2' width='14' height='14' rx='2' fill='%232a417e'/%3E%3Crect x='34' y='2' width='14' height='14' rx='2' fill='%23223570'/%3E%3Crect x='2' y='18' width='14' height='14' rx='2' fill='%23223570'/%3E%3Crect x='18' y='18' width='14' height='14' rx='2' fill='%232a417e'/%3E%3Crect x='34' y='18' width='14' height='14' rx='2' fill='%23223570'/%3E%3Crect x='2' y='34' width='14' height='14' rx='2' fill='%232a417e'/%3E%3Crect x='18' y='34' width='14' height='14' rx='2' fill='%23223570'/%3E%3Crect x='34' y='34' width='14' height='14' rx='2' fill='%23223570'/%3E%3C/svg%3E");
@@ -116,10 +116,27 @@ button:disabled {
 .shell {
   width: 100%;
   max-width: 860px;
+  min-height: 100vh;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
   align-items: center;
+  position: relative;
+  isolation: isolate;
+}
+
+/* the centered column sits on a solid navy band narrower than the viewport; the tiled squares show on both sides */
+.shell::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 840px;
+  max-width: 100vw;
+  transform: translateX(-50%);
+  background: var(--color-navy);
 }
 
 .site-band {
@@ -213,17 +230,20 @@ button:disabled {
   display: block;
 }
 
+/* exported figma artwork: white glyphs, dark outline, orange hard shadow */
 .brand-text {
-  font-family: "Archivo Black", Impact, "Arial Black", sans-serif;
-  font-weight: 400;
-  font-size: 80px;
-  line-height: 0.94;
-  letter-spacing: -1.6px;
-  color: #ffffff;
-  -webkit-text-stroke: 5.5px #14214a;
-  paint-order: stroke fill;
-  text-shadow: 6px 6px 0 #f08a00;
+  display: block;
+  width: 160px;
+  height: 80px;
+  flex-shrink: 0;
+  margin-left: -26px;
   user-select: none;
+}
+
+.brand-text svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .tagline {
@@ -493,8 +513,7 @@ main {
   background: transparent;
 }
 
-.tab-plus,
-.view-tabs button {
+.tab-plus {
   box-shadow: none;
   border: 1px solid var(--color-shade);
   border-bottom: 0;
@@ -516,7 +535,6 @@ main {
   font-weight: 700;
 }
 
-.view-tabs button[aria-selected="true"],
 .tab-plus[aria-selected="true"] {
   height: 28px;
   background: var(--color-paper);
@@ -526,7 +544,6 @@ main {
   z-index: 2;
 }
 
-.view-tabs button:active,
 .tab-plus:active {
   box-shadow: none;
   background: var(--color-paper);
@@ -560,8 +577,11 @@ textarea {
     400 13px/27px Cousine,
     Consolas,
     monospace;
-  white-space: pre;
-  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  overflow-x: hidden;
+  overflow-y: auto;
   tab-size: 2;
 }
 
@@ -917,15 +937,24 @@ textarea {
   overflow: hidden;
 }
 
-.transport,
-.piece-bar {
+.controls {
   height: 28px;
   display: flex;
   gap: 6px;
   align-items: center;
 }
 
-.transport output {
+.controls button.icon {
+  width: 32px;
+  padding: 0;
+  font:
+    700 12px/16px Cousine,
+    Consolas,
+    monospace;
+  letter-spacing: -1px;
+}
+
+.controls output {
   height: 28px;
   padding: 0 8px;
   display: inline-flex;
@@ -939,19 +968,24 @@ textarea {
   color: var(--color-ink);
 }
 
+.controls .spacer {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 /* Raised speed button + dropdown menu */
 .speed-control {
   position: relative;
-  margin-left: auto;
 }
 
 .speed-btn {
   gap: 4px;
+  padding: 0 10px;
 }
 
 .speed-menu {
   position: absolute;
-  right: 0;
+  left: 0;
   bottom: 30px;
   z-index: 12;
   min-width: 78px;
@@ -992,40 +1026,56 @@ textarea {
   font-weight: 700;
 }
 
-/* Analytics selected-piece bar */
-.piece-swatches {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.piece-swatch {
-  width: 14px;
-  height: 14px;
-  border: 1px solid var(--color-ink);
-  display: inline-block;
+/* Single selected-sticker swatch and label field */
+.sticker-swatch {
+  width: 28px;
+  height: 28px;
   flex-shrink: 0;
+  display: block;
+  background: var(--color-paper);
+  box-shadow: var(--sunken);
 }
 
-.piece-hint {
-  color: var(--color-shade);
-  font-size: 12px;
-}
-
-.piece-label-text {
-  font-weight: 700;
-  font-size: 12px;
-  color: var(--color-ink);
-  white-space: nowrap;
-}
-
-.piece-bar input {
+.controls input {
   width: 100px;
   height: 28px;
+  flex-shrink: 1;
   font:
     400 13px/16px Cousine,
     Consolas,
     monospace;
+}
+
+/* Camera d-pad: raised keys in the bottom-right corner of the sunken well */
+.dpad {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: repeat(3, 26px);
+  grid-template-rows: repeat(3, 26px);
+  gap: 1px;
+}
+
+.dpad button {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  font-size: 10px;
+}
+
+.dpad-up {
+  grid-area: 1 / 2;
+}
+.dpad-left {
+  grid-area: 2 / 1;
+}
+.dpad-right {
+  grid-area: 2 / 3;
+}
+.dpad-down {
+  grid-area: 3 / 2;
 }
 
 /* Footer strip inside page frame with 3 retro 88x31 badges */
@@ -1070,7 +1120,8 @@ textarea {
   position: absolute;
   left: 6px;
   top: 2px;
-  font-family: "Archivo Black", Impact, sans-serif;
+  font-family: Arimo, Arial, sans-serif;
+  font-weight: 700;
   font-size: 15px;
   line-height: 1;
   color: #ffffff;
@@ -1104,6 +1155,7 @@ textarea {
 @media (max-width: 600px) {
   body {
     padding: 0 8px;
+    background-image: none;
   }
 
   .site-band {
@@ -1147,10 +1199,9 @@ textarea {
   }
 
   .brand-text {
-    font-size: 46px;
-    letter-spacing: -0.9px;
-    -webkit-text-stroke: 3px #14214a;
-    text-shadow: 3.36px 3.36px 0 #f08a00;
+    width: 92px;
+    height: 46px;
+    margin-left: -15px;
   }
 
   .tagline {
@@ -1188,21 +1239,21 @@ textarea {
   }
 
   .editor-wrap {
-    height: 76px;
+    height: 68px;
   }
 
   .highlight,
   textarea {
     padding: 4px 8px;
     font:
-      400 13px/22px Cousine,
+      400 13px/20px Cousine,
       Consolas,
       monospace;
   }
 
   .diagnostic {
     font-size: 11px;
-    line-height: 22px;
+    line-height: 20px;
     max-width: 72%;
   }
 
@@ -1220,22 +1271,49 @@ textarea {
     height: 252px;
   }
 
-  .transport {
-    gap: 4px;
+  .controls {
+    gap: 3px;
   }
 
-  .transport button {
-    padding: 0 8px;
-    font-size: 11px;
+  .controls button.icon {
+    width: 26px;
   }
 
-  .transport output {
-    padding: 0 6px;
+  .controls output {
+    padding: 0 5px;
     font-size: 12px;
   }
 
-  .speed-prefix {
-    display: none;
+  .speed-btn {
+    padding: 0 6px;
+    gap: 2px;
+  }
+
+  .controls input {
+    width: 40px;
+    min-width: 0;
+    padding: 4px 4px;
+  }
+
+  .sticker-swatch {
+    width: 24px;
+  }
+
+  .controls .analytics-toggle {
+    padding: 0 7px;
+    font-size: 11px;
+  }
+
+  .dpad {
+    right: 6px;
+    bottom: 6px;
+    grid-template-columns: repeat(3, 24px);
+    grid-template-rows: repeat(3, 24px);
+  }
+
+  .dpad button {
+    width: 24px;
+    height: 24px;
   }
 
   .library-head,

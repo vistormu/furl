@@ -1,8 +1,6 @@
 // Projects overlay items to crisp SVG: white halo under every stroke, #4E6294 core dimmed, #1A1A2E core focused.
 import * as THREE from 'three';
-import {PIECE_BY_ID, type CubeState3x3, type PieceId} from '../domain/index.ts';
-import {COLOR_DIM, COLOR_FOCUS, COLOR_HALO, currentSlot, type OverlayItem} from './analytics.ts';
-import {slotLabel, slotPosition, normalOf} from './poses.ts';
+import {COLOR_DIM, COLOR_FOCUS, COLOR_HALO, type OverlayItem} from './analytics.ts';
 
 type P = {x: number; y: number};
 const f = (n: number) => n.toFixed(2);
@@ -74,33 +72,7 @@ export function itemsToSvg(items: readonly OverlayItem[], project: (p: THREE.Vec
       }).join('');
       return `<g ${attrs} data-orbit="${item.orbit}" data-cycle="${item.cycle.join(',')}">${body}</g>`;
     }
-    const pointers = item.pointers.map(p => {
-      const a = project(p.from), b = project(p.to);
-      return stroke([a, b], core, p.current ? 2.4 : 1.6, p.current ? 1 : 0.4).replace('<polyline', `<polyline data-pointer="${p.current ? 'current' : 'original'}"`);
-    }).join('');
     const arcs = item.arcs.map(arc => arrow(arc.map(project), core, item.doubleHeaded)).join('');
-    return `<g ${attrs} data-piece="${item.id}" data-arcs="${item.arcs.length}">${pointers}${arcs}</g>`;
+    return `<g ${attrs} data-piece="${item.id}" data-arcs="${item.arcs.length}">${arcs}</g>`;
   }).join('');
-}
-
-/** User-assigned display labels, drawn on each labelled piece's sticker that most faces the camera. */
-export function labelsToSvg(state: CubeState3x3, labels: ReadonlyMap<PieceId, string>, camera: THREE.Vector3, project: (p: THREE.Vector3) => P): string {
-  let out = '';
-  for (const [id, text] of labels) {
-    const info = PIECE_BY_ID.get(id);
-    if (!info || !text) continue;
-    const slot = currentSlot(state, id);
-    const center = slotPosition(info.orbit, slot);
-    let best: THREE.Vector3 | null = null, score = 1e-6;
-    for (const face of slotLabel(info.orbit, slot)) {
-      const n = normalOf(face);
-      const p = center.clone().addScaledVector(n, 0.5);
-      const s = n.dot(camera.clone().sub(p));
-      if (s > score) { score = s; best = p.addScaledVector(n, 0.02); }
-    }
-    if (!best) continue;
-    const q = project(best);
-    out += `<text data-kind="label" data-piece="${id}" x="${f(q.x)}" y="${f(q.y)}" text-anchor="middle" dominant-baseline="central" font-family="Arimo, Arial, sans-serif" font-size="18" font-weight="700" fill="${COLOR_FOCUS}" stroke="${COLOR_HALO}" stroke-width="4" paint-order="stroke" stroke-linejoin="round">${text.replace(/[<>&"]/g, c => `&#${c.charCodeAt(0)};`)}</text>`;
-  }
-  return out;
 }

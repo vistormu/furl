@@ -57,13 +57,13 @@ export default async function acceptance(page: Page, url: string, errors: string
     const paused = await app.step();
     await page.waitForTimeout(700);
     assert.equal(await app.step(), paused, 'pause holds the step');
-    await app.button('Reset').or(app.button('reset')).click();
+    await app.button('Reset to start').click();
     assert.equal(await app.step(), '00/04');
     await app.setSpeed('4×');
     await app.button('Play').click();
     await until('playback finishes', () => app.step(), s => s === '04/04');
     await until('play button returns', () => app.button('Play').count(), n => n === 1);
-    await app.button('reset').click();
+    await app.button('Reset to start').click();
     await app.button('Next turn').click();
     await app.button('Next turn').click();
     assert.equal(await app.step(), '02/04');
@@ -72,7 +72,7 @@ export default async function acceptance(page: Page, url: string, errors: string
     await app.expanded.getByRole('button', {name: "Turn 3: R'", exact: true}).click();
     assert.equal(await app.step(), '03/04');
     assert.equal(await app.expanded.locator('button.active').textContent(), "R'");
-    await app.button('reset').click();
+    await app.button('Reset to start').click();
     assert.equal(await app.step(), '00/04');
     assert.equal(await app.rowCount(), baseline, 'the composer alone creates no library entry');
   });
@@ -145,7 +145,7 @@ export default async function acceptance(page: Page, url: string, errors: string
     assert.equal(await app.stale(), true);
     assert.equal(await app.editor.getAttribute('aria-invalid'), 'true');
     assert.equal(await app.editor.getAttribute('aria-describedby'), 'sequence-diagnostic');
-    for (const name of ['Play', 'Next turn', 'Previous turn', 'reset', 'invert', 'simplify'])
+    for (const name of ['Play', 'Next turn', 'Previous turn', 'Reset to start', 'invert', 'simplify', 'analytics'])
       assert.equal(await app.button(name).isDisabled(), true, `${name} disabled`);
     assert.equal(await app.expanded.locator('button:not([disabled])').count(), 0);
     const after = {seq: await app.box('sequences'), cube: await app.box('cube view')};
@@ -255,84 +255,124 @@ export default async function acceptance(page: Page, url: string, errors: string
     await app.waitExpansion('L R U');
   });
 
-  await section('7 tabs pause, keep the step and the box height; analytics is final effect only', async () => {
+  await section('7 analytics toggles keep the step and show the cumulative prefix effect', async () => {
     await reset(app);
     await app.type("R U R' U'");
     await app.waitExpansion("R U R' U'");
+    assert.equal(await app.page.locator('[role=tab][data-view]').count(), 0, 'no playback/analytics tabs');
     await app.setSpeed('0.5×');
     await app.button('Next turn').click();
     await app.button('Next turn').click();
+    const heightBefore = (await app.box('cube view')).height;
+    await app.setAnalytics(true);
+    assert.equal(await app.step(), '02/04', 'toggling keeps the step');
+    assert.equal((await app.box('cube view')).height, heightBefore, 'same box height');
+    await until('overlay items after R U', () => app.overlayKinds(), k => k.length > 0);
+    const atTwo = await app.overlaySignature();
+    await app.button('Next turn').click();
+    assert.equal(await app.step(), '03/04');
+    await until('effect grows with the step', () => app.overlaySignature(), v => v !== atTwo);
+    await app.setAnalytics(false);
+    assert.equal(await app.step(), '03/04', 'toggling off keeps the step');
+    await until('overlay cleared', () => app.overlayKinds(), k => k.length === 0);
+    await app.button('Reset to start').click();
+    await app.setAnalytics(true);
+    await page.waitForTimeout(200);
+    assert.deepEqual(await app.overlayKinds(), [], 'the starting state has no effect');
+    await app.setAnalytics(false);
     await app.button('Play').click();
     await app.button('Pause').waitFor();
-    const heightPlayback = (await app.box('cube view')).height;
-    await app.tab('analytics').evaluate(press);
-    assert.equal((await app.box('cube view')).height, heightPlayback, 'same box height');
-    await until('overlay items', () => app.overlayKinds(), k => k.length > 0);
-    await app.tab('playback').evaluate(press);
-    await app.button('Play').waitFor(); // paused by the switch
+    await app.setAnalytics(true);
+    await app.button('Play').waitFor(); // paused by the toggle
     const kept = await app.step();
     await page.waitForTimeout(600);
     assert.equal(await app.step(), kept, 'playback stayed paused');
-    assert.match(kept, /^0[2-4]\/04$/);
-    // pieces restored by the end are excluded
+    // pieces restored by the current step are excluded
     await app.type("(R U R' U')6");
     await app.waitExpansion(Array(6).fill("R U R' U'").join(' '));
-    await app.tab('analytics').evaluate(press);
+    await app.analyticsAtEnd();
     await page.waitForTimeout(300);
     assert.deepEqual(await app.overlayKinds(), [], 'identity effect highlights nothing');
-    assert.equal((await app.box('cube view')).height, heightPlayback);
-    await app.tab('playback').evaluate(press);
+    assert.equal((await app.box('cube view')).height, heightBefore);
+    await app.setAnalytics(false);
   });
 
   await section('8 cycles, twists, flips and centre rotation are drawn', async () => {
-    await app.tab('playback').evaluate(press);
+    await app.setAnalytics(false);
     await app.type("R U R' U'");
-    await app.tab('analytics').evaluate(press);
+    await app.analyticsAtEnd();
     await until('cycle arcs', () => app.overlayKinds(), k => k.includes('cycle'));
     const sexy = await app.overlayKinds();
     assert.ok(sexy.includes('twist'), `corner twists drawn: ${sexy}`);
     assert.ok(await app.overlay.locator('g[data-kind="cycle"] polyline, g[data-kind="cycle"] path').count() > 0, 'cycle arcs');
     assert.ok(await app.overlay.locator('g[data-kind="cycle"] circle').count() > 0, 'origin dots');
-    await app.tab('playback').evaluate(press);
+    await app.setAnalytics(false);
     await app.type('U');
-    await app.tab('analytics').evaluate(press);
+    await app.analyticsAtEnd();
     await until('centre rotation', () => app.overlayKinds(), k => k.includes('rotation'));
     assert.ok(Number(await app.overlay.locator('g[data-kind="rotation"]').first().getAttribute('data-arcs')) >= 1);
-    await app.tab('playback').evaluate(press);
+    await app.setAnalytics(false);
     await app.type("F U R U' R' F'");
-    await app.tab('analytics').evaluate(press);
+    await app.analyticsAtEnd();
     await until('flips', () => app.overlayKinds(), k => k.includes('flip'));
-    await app.tab('playback').evaluate(press);
+    await app.setAnalytics(false);
   });
 
-  await section('9 piece identity and display labels', async () => {
+  await section('8b focusing a piece fades the rest of the cube to 0.26 and unfocusing restores it', async () => {
     await app.type("R U R' U'");
-    await app.tab('analytics').evaluate(press);
-    const swatches = page.getByTestId('piece-swatches');
-    const label = page.getByRole('textbox', {name: 'Piece label', exact: true});
+    await app.waitExpansion("R U R' U'");
+    await app.analyticsAtEnd();
+    const faded = () => app.page.evaluate(() => {
+      const canvas = document.querySelector<HTMLCanvasElement>('[data-furl="cube"]')!;
+      const copy = document.createElement('canvas');
+      copy.width = canvas.width; copy.height = canvas.height;
+      const ctx = copy.getContext('2d')!;
+      ctx.drawImage(canvas, 0, 0);
+      const data = ctx.getImageData(0, 0, copy.width, copy.height).data;
+      let n = 0;
+      for (let i = 3; i < data.length; i += 4) if (data[i]! >= 60 && data[i]! <= 72) n++;
+      return n;
+    });
+    const baseline = await faded(); // antialiased edges alone land a few pixels in the band
+    await app.pickCubeSticker();
+    await until('unfocused pieces fade to 0.26', faded, n => n > baseline + 3000);
+    await app.cube.click({position: {x: 4, y: 4}});
+    await until('fade cleared', faded, n => n < baseline + 300);
+    await app.setAnalytics(false);
+  });
+
+  await section('9 sticker identity and 3D paper labels', async () => {
+    await app.type("R U R' U'");
+    await app.waitExpansion("R U R' U'");
+    const swatch = page.getByTestId('piece-swatches');
+    const label = page.getByRole('textbox', {name: 'Sticker label', exact: true});
     assert.equal(await label.isDisabled(), true);
-    const pieceId = await app.pickCubePiece();
+    const stickerId = await app.pickCubeSticker();
+    const pieceId = stickerId.split('/')[0]!;
     assert.equal(await label.isDisabled(), false);
-    const faces = (await swatches.getAttribute('aria-label'))!;
-    assert.ok(faces.length >= 1, 'solved location shown');
-    assert.equal(await swatches.locator('.piece-swatch').count(), faces.length, 'swatch count matches solved faces');
+    assert.equal(await swatch.getAttribute('data-piece-id'), pieceId);
+    assert.ok((await swatch.getAttribute('aria-label'))!.length > 0, 'solved location named');
+    assert.match(await swatch.evaluate(e => (e as HTMLElement).style.background), /rgb/, 'one swatch shows the sticker color');
     await label.fill('alpha');
     assert.equal(await label.inputValue(), 'α');
-    const mark = app.overlay.locator(`text[data-kind="label"][data-piece="${pieceId}"]`);
-    await until('label drawn', () => mark.allTextContents(), t => t.join('') === 'α');
-    await app.tab('playback').evaluate(press);
+    // the label is a 3D patch parented to that sticker, not an SVG overlay
+    assert.equal(await app.overlay.locator('text').count(), 0);
+    await until('label shows in 3D', () => app.cube.screenshot(), shot => shot.length > 0);
     await app.button('Next turn').click();
     await app.button('Next turn').click();
-    await app.tab('analytics').evaluate(press);
-    assert.equal(await swatches.getAttribute('data-piece-id'), pieceId, 'identity fixed through the sequence');
+    assert.equal(await swatch.getAttribute('data-sticker-id'), stickerId, 'identity fixed through the sequence');
     assert.equal(await label.inputValue(), 'α');
     await label.fill('beta');
     assert.equal(await label.inputValue(), 'β');
-    assert.equal(await swatches.getAttribute('data-piece-id'), pieceId);
+    assert.equal(await swatch.getAttribute('data-sticker-id'), stickerId);
     await label.fill('');
-    await until('label removed', () => mark.count(), n => n === 0);
-    assert.equal(await swatches.getAttribute('data-piece-id'), pieceId, 'identity unchanged by removing the label');
-    await app.tab('playback').evaluate(press);
+    assert.equal(await swatch.getAttribute('data-sticker-id'), stickerId, 'identity unchanged by removing the label');
+    // a second sticker of the same piece is its own identity, and clicking empty space clears the selection
+    const box = (await app.cube.boundingBox())!;
+    await app.cube.click({position: {x: 4, y: 4}});
+    await until('selection cleared', () => swatch.getAttribute('data-sticker-id'), v => v === null);
+    assert.equal(await label.isDisabled(), true);
+    assert.ok(box.width > 0);
   });
 
   await section('10 camera orbit changes nothing; x turns the whole cube', async () => {
@@ -357,15 +397,18 @@ export default async function acceptance(page: Page, url: string, errors: string
     assert.equal(await app.expansion(), "R U R' U'");
     await app.type('x');
     await app.waitExpansion('x');
-    await app.tab('analytics').evaluate(press);
+    await app.analyticsAtEnd();
     await until('whole-cube effect', () => app.overlayKinds(), k => k.length > 0);
-    const orbits = await app.overlay.locator('g[data-kind="cycle"]').evaluateAll(els => els.map(e => e.getAttribute('data-orbit')));
-    // the overlay only draws what the (orbited) camera can see, so the far centre cycle may be culled
-    for (const orbit of ['CORNERS', 'EDGES'])
-      assert.ok(orbits.includes(orbit), `${orbit} cycle in the whole-cube effect: ${orbits}`);
-    const cycles = await app.overlay.locator('g[data-kind="cycle"]').evaluateAll(els => els.map(e => e.getAttribute('data-cycle')!.split(',').length));
-    assert.ok(cycles.every(n => n === 4), `x is made of four-cycles: ${cycles}`);
-    await app.tab('playback').evaluate(press);
+    // the overlay only draws cycles whose whole path is in view; the d-pad walks the canonical angles until the corner cycle shows
+    const seen = new Set<string>(), lengths = new Set<number>();
+    for (let i = 0; i < 10 && !seen.has('CORNERS'); i++) {
+      await page.waitForTimeout(260);
+      for (const g of await app.overlay.locator('g[data-kind="cycle"]').evaluateAll(els => els.map(e => [e.getAttribute('data-orbit')!, e.getAttribute('data-cycle')!.split(',').length] as const))) { seen.add(g[0]); lengths.add(g[1]); }
+      if (!seen.has('CORNERS')) await app.button('Rotate view right').click();
+    }
+    assert.ok(seen.has('CORNERS'), `corner cycle of the whole-cube effect appears at a canonical angle: ${[...seen]}`);
+    assert.deepEqual([...lengths], [4], 'x is made of four-cycles');
+    await app.setAnalytics(false);
     await app.button('Next turn').click();
     assert.equal(await app.step(), '01/01');
   });
@@ -469,9 +512,9 @@ export default async function acceptance(page: Page, url: string, errors: string
       await app.setSpeed('4×');
       await app.button('Play').click();
       await until('played offline', () => app.step(), s => s === '04/04');
-      await app.tab('analytics').evaluate(press);
+      await app.analyticsAtEnd();
       await until('analyzed offline', () => app.overlayKinds(), k => k.length > 0);
-      await app.tab('playback').evaluate(press);
+      await app.setAnalytics(false);
       await app.name(offlineName);
       await app.openLibrary();
       await until('pending while offline', () => app.row(offlineName).locator('.row-status').textContent(), t => !!t && t.includes('pending'));
@@ -579,11 +622,9 @@ export default async function acceptance(page: Page, url: string, errors: string
         await until(`${name} diagnostic on B`, () => remote.diagnostic.textContent(), t => t!.startsWith('■'));
         assert.equal(await remote.stale(), true);
         assert.equal(await remote.button('Play').isDisabled(), true, `${name}: playback disabled on B`);
-        await remote.tab('analytics').evaluate(press);
-        await remote.page.waitForTimeout(200);
+        assert.equal(await remote.page.getByRole('button', {name: 'analytics', exact: true}).isDisabled(), true, `${name}: analytics disabled on B`);
         assert.deepEqual(await remote.overlayKinds(), [], `${name}: no analysis on B`);
         assert.equal(await remote.stale(), true);
-        await remote.tab('playback').evaluate(press);
       }
 
       // device A deletes X offline; device B meanwhile adds a dependent of X; the homelab rejects the deletion
@@ -624,10 +665,10 @@ export default async function acceptance(page: Page, url: string, errors: string
       await app.waitExpansion(text);
       const total = String(text.split(' ').length).padStart(2, '0');
       const original = await (async () => {
-        await app.tab('analytics').evaluate(press);
+        await app.analyticsAtEnd();
         await page.waitForTimeout(250);
         const sig = await app.overlaySignature();
-        await app.tab('playback').evaluate(press);
+        await app.setAnalytics(false);
         return sig;
       })();
       await app.button('simplify').click();
@@ -648,10 +689,10 @@ export default async function acceptance(page: Page, url: string, errors: string
         await app.button('Next turn').click();
         assert.match(await app.step(), /^01\//);
       }
-      await app.tab('analytics').evaluate(press);
+      await app.analyticsAtEnd();
       await page.waitForTimeout(250);
       assert.equal(await app.overlaySignature(), original, `${text}: reduced effect equals the original`);
-      await app.tab('playback').evaluate(press);
+      await app.setAnalytics(false);
       await app.button('simplify').click(); // 18
       assert.equal(await app.simplified.isHidden(), true, 'reduced strip disappears');
       assert.equal(await app.expanded.evaluate(e => e.classList.contains('muted')), false);

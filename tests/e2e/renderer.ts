@@ -1,5 +1,6 @@
 import {strict as assert} from 'node:assert';
 import type {Page} from 'playwright';
+import { NAV } from './kit.mts';
 import {analyzeEffect, applyMove, applyMoves, compileComposerText, CUBE_3X3_FAMILIES, SOLVED_3X3, type CubeState3x3} from '../../src/domain/index.ts';
 
 const state = (text: string): CubeState3x3 => {
@@ -24,7 +25,7 @@ async function renderer(): Promise<string> {
 }
 
 export default async function rendererSpec(page: Page, url: string, errors: string[]) {
-  await page.goto(url);
+  await page.goto(url, NAV);
   await page.waitForSelector('#app[data-ready="true"]');
   await page.addScriptTag({content: await renderer()});
 
@@ -99,7 +100,21 @@ export default async function rendererSpec(page: Page, url: string, errors: stri
   await page.mouse.move(340, 170, {steps: 6});
   await page.mouse.up();
   const afterDrag = await page.evaluate(() => ({camera: (window as any).cube.getCameraPosition(), state: JSON.parse(JSON.stringify((window as any).cube.getState())), events: (window as any).events.filter((e: unknown[]) => e[0] === 'select')}));
+  await page.waitForFunction(() => !(window as any).cube.isCameraMoving());
+  const snapped = await page.evaluate(() => { const c = (window as any).cube; const p = c.getCameraPosition(); const l = p.length(); return {p: [p.x / l, p.y / l, p.z / l], len: l}; });
+  const canonical = [[1, 1, 1], [1, 1, -1], [1, -1, 1], [1, -1, -1], [-1, 1, 1], [-1, 1, -1], [-1, -1, 1], [-1, -1, -1]].map(v => v.map(x => x / Math.sqrt(3)))
+    .concat([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]);
+  assert.ok(canonical.some(c => Math.hypot(c[0]! - snapped.p[0]!, c[1]! - snapped.p[1]!, c[2]! - snapped.p[2]!) < 1e-6), `drag release snaps to a canonical angle: ${snapped.p}`);
   assert.ok(Math.hypot(afterDrag.camera.x - cameraBefore.x, afterDrag.camera.y - cameraBefore.y, afterDrag.camera.z - cameraBefore.z) > 0.5, 'camera orbited');
+  // the d-pad steps between canonical angles without touching the puzzle
+  for (const step of ['right', 'up', 'left', 'down'])
+    await page.evaluate(async (step) => {
+      const c = (window as any).cube; c.stepCamera(step);
+      while (c.isCameraMoving()) await new Promise(r => setTimeout(r, 20));
+    }, step);
+  const afterPad = await page.evaluate(() => { const c = (window as any).cube; const p = c.getCameraPosition(); const l = p.length(); return {p: [p.x / l, p.y / l, p.z / l], state: JSON.parse(JSON.stringify(c.getState()))}; });
+  assert.ok(canonical.some(c => Math.hypot(c[0]! - afterPad.p[0]!, c[1]! - afterPad.p[1]!, c[2]! - afterPad.p[2]!) < 1e-6), 'd-pad lands on a canonical angle');
+  assert.deepEqual(afterPad.state, solved);
   assert.deepEqual(afterDrag.state, solved);
   assert.deepEqual(afterDrag.events, [], 'a drag never selects');
 
@@ -131,7 +146,7 @@ export default async function rendererSpec(page: Page, url: string, errors: stri
       cores: q('polyline[stroke="#4E6294"], polygon[fill="#4E6294"]').length,
       focusedCores: q('polyline[stroke="#1A1A2E"], polygon[fill="#1A1A2E"]').length,
       rotations: q('g[data-kind="rotation"]').map(g => g.getAttribute('data-arcs')),
-      pointers: q('g[data-kind="rotation"] polyline[data-pointer]').length,
+      pointers: q('polyline[data-pointer]').length,
     };
   });
   const top = await svg();
@@ -139,7 +154,7 @@ export default async function rendererSpec(page: Page, url: string, errors: stri
   assert.ok(top.dots === 16 && top.heads === 16 && top.halos === 8, JSON.stringify(top));
   assert.ok(top.cores > 0 && top.focusedCores === 0, 'dimmed by default');
   assert.deepEqual(top.rotations, ['1']);
-  assert.equal(top.pointers, 2, 'faint original and new pointer');
+  assert.equal(top.pointers, 0, 'the old straight pointers are gone');
 
   await page.evaluate(() => { const c = (window as any).cube; c.setCameraPosition(new (c.getCameraPosition().constructor)(0.5, -12, 3)); c.renderNow(); });
   const bottom = await svg();
@@ -173,8 +188,37 @@ export default async function rendererSpec(page: Page, url: string, errors: stri
   assert.deepEqual((await svg()).rotations, ['2']);
 
   // 6. labels and stale dimming
-  await page.evaluate(() => { const c = (window as any).cube; c.setPieceLabels({'CORNERS:0': 'α'}); c.setStale(true); c.renderNow(); });
-  assert.equal(await page.evaluate(() => (window as any).cube.overlay.querySelector('text[data-kind="label"]')?.textContent), 'α');
+  const labelled = await page.evaluate(({afterU}) => {
+    const c = (window as any).cube;
+    c.setSelectedPiece(null);
+    c.setState(afterU);
+    c.setStickerLabels({'CORNERS:0/U': 'α'});
+    c.renderNow();
+    const sticker = c.getStickerPose('CORNERS:0/U'), patch = c.getStickerPose('CORNERS:0/U', true);
+    return {sticker, patch, otherPatch: c.getStickerPose('CORNERS:0/R', true), texts: c.overlay.querySelectorAll('text').length};
+  }, {afterU});
+  assert.ok(labelled.patch, 'label is a 3D patch');
+  assert.equal(labelled.otherPatch, null, 'labels belong to a single sticker, not the piece');
+  assert.equal(labelled.texts, 0, 'no SVG label');
+  // fixed at the dead center of that sticker (in its plane), facing the same way
+  const rel = labelled.patch!.position.map((v: number, i: number) => v - labelled.sticker!.position[i]!);
+  const along = rel[0]! * labelled.sticker!.normal[0]! + rel[1]! * labelled.sticker!.normal[1]! + rel[2]! * labelled.sticker!.normal[2]!;
+  assert.ok(Math.abs(along) < 0.02 && Math.hypot(rel[0]!, rel[1]!, rel[2]!) - Math.abs(along) < 1e-6, `patch centered on its sticker: ${rel}`);
+  assert.deepEqual(labelled.patch!.normal.map((v: number) => Math.round(v)), labelled.sticker!.normal.map((v: number) => Math.round(v)));
+  // it follows the sticker through a turn: moves with the layer and rotates with it
+  const turned = await page.evaluate(({solved, R}) => {
+    const c = (window as any).cube;
+    c.setState(solved);
+    c.setStickerLabels({'CORNERS:0/R': 'β'});
+    const before = c.getStickerPose('CORNERS:0/R', true);
+    c.setTurn({from: solved, move: R, progress: 0.5});
+    c.renderNow();
+    return {before, sticker: c.getStickerPose('CORNERS:0/R'), patch: c.getStickerPose('CORNERS:0/R', true)};
+  }, {solved, R});
+  assert.ok(Math.abs(turned.patch!.position[1]! - turned.before!.position[1]!) > 0.1, 'patch moves with the turning layer');
+  assert.ok(Math.hypot(...turned.patch!.position.map((v: number, i: number) => v - turned.sticker!.position[i]!) as [number, number, number]) < 0.02 + 1e-6, 'patch stays on its sticker mid-turn');
+  assert.ok(turned.patch!.quaternion.every((v: number, i: number) => Math.abs(v - turned.sticker!.quaternion[i]!) < 1e-9), 'patch rotates with its sticker');
+  await page.evaluate(() => { const c = (window as any).cube; c.setTurn(null); c.setStickerLabels({}); c.setStale(true); c.renderNow(); });
   assert.equal(await page.evaluate(() => (window as any).cube.canvas.style.opacity), '0.38');
   assert.equal(await page.evaluate(() => (window as any).cube.canvas.getBoundingClientRect().height), 480);
 

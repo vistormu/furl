@@ -1,7 +1,8 @@
 import { strict as assert } from "node:assert";
 import type { Page } from "playwright";
+import { NAV } from './kit.mts';
 export default async function smoke(page: Page, url: string, errors: string[]) {
-  await page.goto(url);
+  await page.goto(url, NAV);
   await page.waitForSelector('#app[data-ready="true"]');
   assert.equal(
     await page.getByRole("region", { name: "sequences", exact: true }).count(),
@@ -19,7 +20,8 @@ export default async function smoke(page: Page, url: string, errors: string[]) {
   );
   await page.getByRole("button", { name: "Next turn", exact: true }).click();
   assert.equal(await page.getByTestId("step-counter").textContent(), "01/04");
-  await page.getByRole("tab", { name: "analytics", exact: true }).click();
+  await page.getByRole("button", { name: "analytics", exact: true }).click();
+  assert.equal(await page.getByTestId("step-counter").textContent(), "01/04");
   const cubeWell = page.getByTestId("cube-well");
   await cubeWell.scrollIntoViewIfNeeded();
   const wellBox = (await cubeWell.boundingBox())!;
@@ -29,17 +31,17 @@ export default async function smoke(page: Page, url: string, errors: string[]) {
       y: Math.round(wellBox.height * 0.5),
     },
   });
-  await page.getByTestId("piece-swatches").locator(".piece-swatch").first().waitFor();
+  await page.waitForSelector('[data-testid="piece-swatches"][data-sticker-id]');
   await page
-    .getByRole("textbox", { name: "Piece label", exact: true })
+    .getByRole("textbox", { name: "Sticker label", exact: true })
     .fill("alpha");
   assert.equal(
     await page
-      .getByRole("textbox", { name: "Piece label", exact: true })
+      .getByRole("textbox", { name: "Sticker label", exact: true })
       .inputValue(),
     "α",
   );
-  await page.getByRole("tab", { name: "playback", exact: true }).click();
+  await page.getByRole("button", { name: "analytics", exact: true }).click();
   assert.equal(await page.getByTestId("step-counter").textContent(), "01/04");
   await editor.fill("R R'");
   await page.getByRole("button", { name: "simplify", exact: true }).click();
@@ -55,7 +57,7 @@ export default async function smoke(page: Page, url: string, errors: string[]) {
     await page.getByTestId("cube-well").getAttribute("data-stale"),
     "true",
   );
-  await page.reload();
+  await page.reload(NAV);
   await page.waitForSelector('#app[data-ready="true"]');
   assert.equal(await editor.inputValue(), "(");
   assert.equal(
@@ -102,5 +104,24 @@ export default async function smoke(page: Page, url: string, errors: string[]) {
   await row.click();
   await page.getByRole("tab", { name: "Open library" }).click();
   assert.equal(await row.getAttribute("aria-selected"), "true");
+  // ?reset=1 starts from scratch: local storage and the furl-v1 database are wiped, and the flag leaves the URL
+  const before = await page.evaluate(() => localStorage.getItem("furl.tabs.v1"));
+  assert.ok(before && before.includes(entryName), "the open tab was recovered locally");
+  await page.goto(new URL("?reset=1", page.url()).href, NAV);
+  await page.waitForSelector('#app[data-ready="true"]');
+  assert.equal(new URL(page.url()).searchParams.has("reset"), false, "reset flag stripped from the URL");
+  assert.equal(await editor.inputValue(), "", "no recovered draft after reset");
+  assert.equal(await page.evaluate(() => localStorage.getItem("furl.tabs.v1")?.includes("ui invalid") ?? false), false);
+  // ?reset=1 must also finish while a second tab still holds the database open
+  const other = await page.context().newPage();
+  try {
+    await other.goto(page.url(), NAV);
+    await other.waitForSelector('#app[data-ready="true"]');
+    await page.goto(new URL("?reset=1", page.url()).href, NAV);
+    await page.waitForSelector('#app[data-ready="true"]', { timeout: 10000 });
+    assert.equal(new URL(page.url()).searchParams.has("reset"), false, "reset flag stripped with another tab open");
+  } finally {
+    await other.close();
+  }
   assert.deepEqual(errors, []);
 }

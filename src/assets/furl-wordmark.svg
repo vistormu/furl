@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="160" height="80" viewBox="86 6 160 80" fill="none">
+<g filter="url(#furl-wordmark-shadow)">
+<use xlink:href="#furl-wordmark-glyphs" fill="white"/>
+<mask id="furl-wordmark-outline" maskUnits="userSpaceOnUse" x="89" y="8.5" width="150" height="70" fill="black">
+<rect fill="white" x="89" y="8.5" width="150" height="70"/>
+<use xlink:href="#furl-wordmark-glyphs"/>
+</mask>
+<use xlink:href="#furl-wordmark-glyphs" stroke-width="10" stroke-linejoin="round" stroke="#0E1840" mask="url(#furl-wordmark-outline)"/>
+</g>
+<defs>
+<filter id="furl-wordmark-shadow" x="89.64" y="8.54" width="154.5" height="75.92" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+<feOffset dx="6" dy="6"/>
+<feColorMatrix type="matrix" values="0 0 0 0 0.941176 0 0 0 0 0.541176 0 0 0 0 0 0 0 0 1 0"/>
+<feBlend mode="normal" in2="BackgroundImageFix" result="shadow"/>
+<feBlend mode="normal" in="SourceGraphic" in2="shadow" result="shape"/>
+</filter>
+<path id="furl-wordmark-glyphs" d="M116 13.54C117.173 13.54 118.64 13.7 120.4 14.02C122.16 14.2867 123.573 14.6067 124.64 14.98V24.34H120.96C119.253 24.34 118.08 24.66 117.44 25.3C116.8 25.94 116.48 27.0333 116.48 28.58V30.26H124.64V41.06H116.48V72.5H100.56V41.06H94.64V30.26H100.56V28.5C100.56 23.06 101.893 19.22 104.56 16.98C107.227 14.6867 111.04 13.54 116 13.54ZM158.934 72.5L157.894 66.1C156.24 68.3933 154.054 70.2067 151.334 71.54C148.667 72.82 145.84 73.46 142.854 73.46C137.947 73.46 134.267 72.1 131.814 69.38C129.36 66.66 128.134 62.74 128.134 57.62V30.26H144.054V55.7C144.054 57.5133 144.507 58.98 145.414 60.1C146.374 61.1667 147.707 61.7 149.414 61.7C151.387 61.7 152.987 61.06 154.214 59.78C155.44 58.5 156.054 56.9267 156.054 55.06V30.26H171.974V72.5H158.934ZM205.733 29.22C206.96 29.22 208.053 29.38 209.013 29.7C209.973 29.9667 210.453 30.1267 210.453 30.18V43.54H205.333C202.026 43.54 199.626 44.3933 198.133 46.1C196.693 47.8067 195.973 50.34 195.973 53.7V72.5H180.053V30.26H193.093L194.133 36.66C195.093 34.2067 196.613 32.3667 198.693 31.14C200.773 29.86 203.12 29.22 205.733 29.22ZM217.216 72.5V14.5H233.136V72.5H217.216Z"/>
+</defs>
+</svg>

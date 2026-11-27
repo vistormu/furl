@@ -17,6 +17,9 @@ export async function until<T>(what: string, probe: () => Promise<T>, accept: (v
   }
 }
 
+/** The suite must not depend on the public internet: decorative webfonts may hang, so navigation waits for the document, not the load event. */
+export const NAV = {waitUntil: 'domcontentloaded'} as const;
+
 export class App {
   constructor(readonly page: Page, readonly url: string) {}
   get editor() { return this.page.getByRole('textbox', {name: 'Sequence notation'}); }
@@ -31,12 +34,12 @@ export class App {
   get overlay() { return this.page.locator('[data-furl="overlay"]'); }
 
   async open() {
-    await this.page.goto(this.url);
+    await this.page.goto(this.url, NAV);
     await this.page.waitForSelector('#app[data-ready="true"]');
     return this;
   }
   async reload() {
-    await this.page.reload();
+    await this.page.reload(NAV);
     await this.page.waitForSelector('#app[data-ready="true"]');
   }
   async type(text: string) {
@@ -71,16 +74,39 @@ export class App {
     await this.tab('New sequence').first().evaluate(press).catch(() => {});
     return n;
   }
+  /** Presses the analytics toggle until it matches `on`; the step is untouched. */
+  async setAnalytics(on: boolean) {
+    const toggle = this.page.getByRole('button', {name: 'analytics', exact: true});
+    if ((await toggle.getAttribute('aria-pressed')) !== String(on)) await toggle.evaluate(press);
+    await until(`analytics ${on ? 'on' : 'off'}`, () => toggle.getAttribute('aria-pressed'), v => v === String(on));
+  }
+  /** Steps to the last turn (analytics then covers the whole sequence). */
+  async gotoEnd() {
+    for (let i = 0; i < 80; i++) {
+      const [at, of] = (await this.step()).split('/');
+      if (at === of) return;
+      await this.button('Next turn').evaluate(press);
+    }
+    assert.fail('could not reach the end of the sequence');
+  }
+  async analyticsAtEnd() {
+    await this.gotoEnd();
+    await this.setAnalytics(true);
+  }
   async setSpeed(label: string) {
     const btn = this.page.getByRole('button', {name: 'Playback speed', exact: true});
     await btn.click();
     await this.page.locator('.speed-menu').getByRole('option', {name: label, exact: true}).click();
   }
-  async pickCubePiece(): Promise<string> {
+  /** Clicks the sticker at the given fraction of the well and returns its sticker id (`CORNERS:0/U`). */
+  async pickCubeSticker(fx = 0.5, fy = 0.5): Promise<string> {
     await this.cube.scrollIntoViewIfNeeded();
     const box = (await this.cube.boundingBox())!;
-    await this.cube.click({position: {x: Math.round(box.width * 0.5), y: Math.round(box.height * 0.5)}});
-    return (await until('piece selected', () => this.page.getByTestId('piece-swatches').getAttribute('data-piece-id'), Boolean))!;
+    await this.cube.click({position: {x: Math.round(box.width * fx), y: Math.round(box.height * fy)}});
+    return (await until('sticker selected', () => this.page.getByTestId('piece-swatches').getAttribute('data-sticker-id'), Boolean))!;
+  }
+  async pickCubePiece(): Promise<string> {
+    return (await this.pickCubeSticker()).split('/')[0]!;
   }
   /** Opens the library and starts a fresh sequence tab. */
   async newSequence() {

@@ -1,6 +1,6 @@
 # status
 
-v0.1 core implementation (T0 through T6) is complete on main and passes `bun run check` across all Bend proofs, strict typechecking, unit tests, Vite PWA/server builds and five-browser Playwright acceptance checks. homelab deployment wiring (tailnet/TLS routing, service supervisor and backup cron schedule) remains outside core app acceptance.
+v0.2 compliance (T7, through `cb7403f` specs and Figma `app` frames) and root `justfile` are complete on main and pass `bun run check` across all Bend proofs, strict typechecking, unit tests, Vite PWA/server builds and five-browser Playwright acceptance checks. homelab deployment wiring (tailnet/TLS routing, service supervisor and backup cron schedule) remains outside core app acceptance.
 
 - contracts: [product](product.md), [language](language.md), [acceptance](acceptance.md), [architecture](architecture.md), [storage](storage.md), [design](design.md) (all 13 desktop and mobile screens approved on figma `app`), [web stack](decisions/0001-web-stack.md) and [verification](verification.md).
 - workflow: [agent workflow](process.md) defines the lineup, batch limits, fresh-context reviews, worktree isolation, recovery and local guard.
