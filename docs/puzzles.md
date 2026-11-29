@@ -15,6 +15,8 @@ view-relative mapping must only conjugate through exact symmetries of the puzzle
 do not import 3d-printable stl or obj meshes; they model internal mechanisms rather than logical orbits and are too heavy for webgl. generate piece meshes mathematically from cutting planes or freeze generated polygons at build time.
 
 - cuboids (2x2x2, 3x3x2, 4x4x4, 3x3x4): use the shared cuboid visual builder with the puzzle's piece list, half-extents, layer coordinates and per-family turn angles.
+- circular-cut crazy cubes (super 3x3x3): generate inner circle wedges/petals and outer cutouts from the cutting circle radius, and anchor analytics overlays on the actual inner sticker centroids rather than full-cubie faces.
+- shape-shifting puzzles (mixup 3x3x3): derive piece poses from exact 3d slot frames, and compute analytics anchors, arc clearance and raycast occlusion against the current transformed piece bodies rather than a fixed bounding box.
 - flat-cut polyhedra (megaminx, pyraminx, skewb, helicopter cube, square-1): clip a base convex polyhedron against each turn axis's cutting planes (sutherland-hodgman half-space clipping) to produce exact convex piece hulls and outer sticker polygons, or extract them at build time from `cubing.js` `puzzle-geometry`.
 - curved-cut puzzles (curvy copter): subdivide the curved cut arc along the cylindrical or spherical cut surface around each edge axis to form the extra edge pieces alongside the corners and petal centers, then extrude into buffer geometries.
 
@@ -22,4 +24,6 @@ external references for cut depths, orbits and mechanics: `cubing.js` (`puzzle-g
 
 ## state-dependent legality
 
-puzzles with bandaging (square-1) or jumbling (curvy copter) have moves that are legal only in certain states. when adding one, extend the puzzle definition with a state-dependent move check returning a typed illegal-move error, and ensure algebraic simplification only rewrites subsequences that remain legal from the applicable starting states ([sequence reduction](audits/sequence-reduction.md)).
+puzzles with bandaging (super 3x3x3, mixup 3x3x3, square-1) or jumbling (curvy copter) have moves that are legal only in certain states. implement optional `checkMove(state, move)` on `PuzzleDefinition`; `validateMoves(puzzle, moves)` checks sequences step by step from `solvedState()`, and the workspace surfaces blocked turns as sequence errors while keeping inverse toggleable for recovery. `simplifyMoves` must validate candidate rewrites so every intermediate turn stays legal from the starting state ([sequence reduction](audits/sequence-reduction.md)).
+
+higher-order families (such as order-8 45-degree slices on the mixup 3x3x3) can expose multi-step legal moves (like `M = m × 2` and `M2 = m × 4`); `resolveWorkspaceMoves` and `formatPhysicalMove` map and format them automatically against the workspace's primitives.

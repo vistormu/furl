@@ -4,7 +4,7 @@ furl helps the owner derive solutions to twisty puzzles by composing sequences a
 
 ## organization
 
-the app is organized by puzzle and named workspace. each puzzle defines its own geometry, piece identities, orientation rules, legal moves and default primitives. users can create multiple named workspaces per puzzle, each with its own saved sequence library, background color, default view (which orients its primitive faces) and editable primitive table. the first version ships with the 3×3×3; later intended families include other ordinary cubes, cuboids, bandaged puzzles and crazy cubes.
+the app is organized by puzzle and named workspace. each puzzle defines its own geometry, piece identities, orientation rules, legal moves and default primitives. users can create multiple named workspaces per puzzle, each with its own saved sequence library, background color, default view (which orients its primitive faces) and editable primitive table. furl ships with the 3×3×3, 3×3×2 domino cube, super 3×3×3 (crazy 0:0) and mixup 3×3×3; later intended families include other ordinary cubes, cuboids, bandaged puzzles and crazy cubes.
 
 the 3×3×3 limits release content, not the app's puzzle model. piece types, orientation rules, notation, move legality and geometry belong to each puzzle definition rather than being assumed globally. implementing later puzzle families is outside the first version.
 
@@ -94,7 +94,7 @@ preview an inverse from the same starting state as any other sequence, without a
 
 preview remains accessible while creating or editing a sequence. valid changes pause playback, update the active sequence and analytics, and reset playback to the starting state without playing automatically. this also applies when a linked sequence changes.
 
-incomplete or invalid notation pauses preview and shows what needs fixing. keep the last valid cube visible, marked as out of date, and disable playback, stepping, analytics and simplify until the expression is valid. if there is no previous valid preview, retain the solved starting view. automatic draft recovery still preserves the invalid input, and named sequences still auto-save with their error shown on the library row.
+incomplete, invalid or state-blocked notation pauses preview and shows what needs fixing. keep the last valid cube visible, marked as out of date, and disable playback, stepping, analytics and simplify until the expression is valid (keeping inverse toggleable when active so a blocked inverse can be turned back off). if there is no previous valid preview, retain the solved starting view. automatic draft recovery still preserves the invalid input, and named sequences still auto-save with their error shown on the library row.
 
 the central task is finding useful effects on small sets of pieces and understanding how sequences combine. analytics shows the cumulative effect from the starting state up to the current playback step (so at the final step it shows the effect of the whole sequence). a piece restored by the current step is not part of the effect even if it moved earlier.
 
