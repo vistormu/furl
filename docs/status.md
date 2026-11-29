@@ -5,4 +5,4 @@ v0.2.1 ships the 2000s homepage with SQLite visitor counter, cross-device synced
 - contracts: [product](product.md), [language](language.md), [acceptance](acceptance.md), [architecture](architecture.md), [adding a puzzle](puzzles.md), [storage](storage.md), [design](design.md) (24 desktop and mobile screens approved on figma `app`, including home, puzzles, collection, setup and settings), [web stack](decisions/0001-web-stack.md), [3x3x3 is one puzzle](decisions/0003-3x3x3-is-one-puzzle.md) and [verification](verification.md).
 - workflow: [agent workflow](process.md) defines the lineup, batch limits, fresh-context reviews, worktree isolation, recovery and local guard.
 - evidence: [the parser/render experiment](audits/bend-parser-renderer.md) passes 106 laws and five browser configurations; [the storage experiment](audits/storage-sync.md) passes six domain laws and five browser configurations.
-- open issues: [0001](issues/0001-preview-3x3-algorithms.md), [0002](issues/0002-reuse-saved-macros.md).
+- open issues: [0001](issues/0001-preview-3x3-algorithms.md), [0002](issues/0002-reuse-saved-macros.md), [0013](issues/0013-generalize-puzzle-authoring.md).
