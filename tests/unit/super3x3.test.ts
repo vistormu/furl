@@ -67,7 +67,7 @@ describe('super 3×3×3', () => {
   test('is registered everywhere with its contract identity', () => {
     expect(getPuzzle('super-3x3x3')).toBe(P);
     expect(getBuiltinPuzzle('super-3x3x3')).toBe(P);
-    expect(PUZZLES.map(p => p.id)).toEqual(['3x3x3', '3x3x2', 'super-3x3x3']);
+    expect(PUZZLES.map(p => p.id)).toEqual(['3x3x3', '3x3x2', 'super-3x3x3', 'mixup-3x3x3']);
     expect(P).toMatchObject({
       id: 'super-3x3x3', name: 'super 3×3×3', defaultWorkspaceName: 'my super 3×3×3', defaultBackground: '#f3e8fa', defaultView: 'iso-ufr',
       views: CUBOID_VIEWS, thumbnailSequence: "U R2 U' R2", heroSequence: "U R2 U' R2",

@@ -31,3 +31,8 @@ export {
   PIECE_BY_ID_SUPER, PIECES_SUPER, registerSuperRenderer, simplifySuper, SOLVED_SUPER, SPLIT_EDGE_COUNT, statesEqualSuper, stickerFaces, SUPER_3X3X3, SUPER_FAMILIES,
   SUPER_FAMILY_INDEX, SUPER_ORBITS, SUPER_PIECE_COUNT, SUPER_SLOTS, SUPER_WIDTH, turnedSlots, unmapSuperMove,
 } from './puzzleSuper3x3.ts';
+export {
+  analyzeEffectMixup, applyMoveMixup, applyMovesMixup, checkMoveMixup, describeStickerMixup, IllegalMixupMoveError, mapMixupMove, MIDDLE_FRAMES, MIDDLE_SLOTS,
+  MIXUP_3X3X3, MIXUP_FAMILIES, MIXUP_FAMILY_INDEX, MIXUP_ORBITS, MIXUP_WIDTH, PIECE_BY_ID_MIXUP, PIECES_MIXUP, registerMixupRenderer, ridgeDirection,
+  simplifyMixup, SOLVED_MIXUP, statesEqualMixup, unmapMixupMove,
+} from './puzzleMixup3x3.ts';

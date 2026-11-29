@@ -263,6 +263,15 @@ export function formatPhysicalMove(puzzle: PuzzleDefinition, primitives: readonl
       const l = legalMove(puzzle, p.move);
       return l?.family === family && l.amount === baseAmount;
     });
+  // a family finer than a quarter turn (the 45° slices of the mixup cube) is named by its largest multiple primitive, as `M` for two steps and `M2` for four
+  if (order > 4) {
+    let multiple: {symbol: string; amount: number} | undefined;
+    for (const p of primitives) {
+      const l = legalMove(puzzle, p.move);
+      if (l?.family === named.family && l.amount > 1 && amount % l.amount === 0 && l.amount > (multiple?.amount ?? 0)) multiple = {symbol: p.symbol, amount: l.amount};
+    }
+    if (multiple) return `${multiple.symbol}${suffix(amount / multiple.amount)}`;
+  }
   const whole = find(named.family, 1);
   if (whole) return `${whole.symbol}${suffix(amount)}`;
   const half =
