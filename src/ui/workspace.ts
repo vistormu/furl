@@ -26,6 +26,7 @@ import {
   entrySource,
   entryText,
   escapeHtml as esc,
+  findLibraryEntryByAlias,
   greekLabel,
   referenceAlias,
 } from "./helpers.ts";
@@ -56,13 +57,16 @@ export async function mountWorkspace(
     library = (await storage.view()).library;
   let tabs: Tab[] = [],
     active = "",
-    libraryOpen = false;
+    libraryOpen = true;
   let selectedLibraryId: string | null = null;
   try {
     const saved = JSON.parse(localStorage.getItem("furl.tabs.v1") ?? "null");
     if (saved && Array.isArray(saved.tabs)) {
       tabs = saved.tabs;
-      active = saved.active;
+      active = saved.active ?? "";
+      if (typeof saved.libraryOpen === "boolean")
+        libraryOpen = saved.libraryOpen;
+      else libraryOpen = tabs.length === 0;
     }
   } catch {
     /* recovery may be unavailable */
@@ -76,10 +80,12 @@ export async function mountWorkspace(
     if (i < 0) {
       tabs.push(recovered);
       if (!active) active = recovered.entry.id;
+      libraryOpen = false;
     }
   }
-  if (!tabs.length) tabs = [fresh()];
-  if (!tabs.some((t) => t.entry.id === active)) active = tabs[0]!.entry.id;
+  if (!tabs.some((t) => t.entry.id === active))
+    active = tabs[0]?.entry.id ?? "";
+  if (!tabs.length) libraryOpen = true;
 
   let state = D.createPlaybackState(),
     expanded: D.Move[] = [],
@@ -196,7 +202,7 @@ export async function mountWorkspace(
     popupList = el(".completion-list"),
     speedBtn = el<HTMLButtonElement>(".speed-btn"),
     speedMenu = el(".speed-menu");
-  const current = () => tabs.find((t) => t.entry.id === active)!;
+  const current = (): Tab | undefined => tabs.find((t) => t.entry.id === active);
 
   function updateBreadcrumb() {
     el(".breadcrumb-current").textContent = libraryOpen
@@ -256,7 +262,10 @@ export async function mountWorkspace(
 
   function recover() {
     try {
-      localStorage.setItem("furl.tabs.v1", JSON.stringify({ tabs, active }));
+      localStorage.setItem(
+        "furl.tabs.v1",
+        JSON.stringify({ tabs, active, libraryOpen }),
+      );
     } catch (e) {
       fail(e);
     }
@@ -264,6 +273,28 @@ export async function mountWorkspace(
 
   function serialize(tab: Tab) {
     const parsed = D.parseComposerText(tab.text);
+    const localNames = new Set(parsed.definitions.map((d) => d.name));
+    const refNames = new Set(
+      D.tokenizeForHighlight(tab.text)
+        .filter((t) => t.kind === "reference")
+        .map((t) => tab.text.slice(t.start + 1, t.end)),
+    );
+    const savedBindings = tab.entry.bindings.filter(
+      (b) =>
+        b.kind === "saved" && refNames.has(b.name) && !localNames.has(b.name),
+    );
+    for (const name of refNames) {
+      if (localNames.has(name) || savedBindings.some((b) => b.name === name))
+        continue;
+      const match = findLibraryEntryByAlias(library, name);
+      if (match) {
+        savedBindings.push({
+          kind: "saved",
+          name,
+          targetId: match.id,
+        });
+      }
+    }
     tab.entry = {
       ...tab.entry,
       expression: parsed.expression.trim(),
@@ -273,7 +304,7 @@ export async function mountWorkspace(
           name: d.name,
           expression: d.expression.trim(),
         })),
-        ...tab.entry.bindings.filter((b) => b.kind === "saved"),
+        ...savedBindings,
       ],
     };
     return structuredClone(tab.entry);
@@ -281,7 +312,9 @@ export async function mountWorkspace(
 
   function persist() {
     recover();
-    const entry = serialize(current());
+    const tab = current();
+    if (!tab) return;
+    const entry = serialize(tab);
     saving = saving
       .then(async () => {
         await storage.saveDraft(entry);
@@ -302,6 +335,15 @@ export async function mountWorkspace(
     animation++;
     renderer.setState(renderer.getState());
     const tab = current();
+    if (!tab) {
+      error = undefined;
+      expanded = [];
+      moves = [];
+      state = D.editValid(state, 0);
+      paint();
+      highlight();
+      return;
+    }
     serialize(tab);
     const result = D.compileLibrary(
       [
@@ -328,6 +370,7 @@ export async function mountWorkspace(
 
   function highlight() {
     const text = editor.value;
+    const cur = current();
     let out = "",
       at = 0,
       markedInvalid = false;
@@ -336,7 +379,7 @@ export async function mountWorkspace(
       let kind: string = t.kind;
       if (kind === "reference") {
         const alias = text.slice(t.start + 1, t.end);
-        kind = current().entry.bindings.some(
+        kind = cur?.entry.bindings.some(
           (b) => b.kind === "saved" && b.name === alias,
         )
           ? "linked"
@@ -463,22 +506,50 @@ export async function mountWorkspace(
     input.style.width = `${Math.max(4, label.length + 1)}ch`;
   }
 
-  function showTabs() {
+  function showTabs(forceRebuild = false) {
     const bar = el(".sequence-tabs");
-    const wasNaming =
-      document.activeElement?.classList.contains("tab-name-input") ?? false;
-    const selStart = wasNaming
-      ? (document.activeElement as HTMLInputElement).selectionStart
-      : null;
-    const selEnd = wasNaming
-      ? (document.activeElement as HTMLInputElement).selectionEnd
-      : null;
+    const activeInput =
+      document.activeElement instanceof HTMLInputElement &&
+      document.activeElement.classList.contains("tab-name-input") &&
+      bar.contains(document.activeElement)
+        ? document.activeElement
+        : null;
+    if (!forceRebuild && activeInput && !libraryOpen) {
+      const renderedIds = [
+        ...bar.querySelectorAll<HTMLElement>(".seq-tab[data-tab-id]"),
+      ].map((w) => w.dataset.tabId);
+      const renderedActiveId =
+        bar.querySelector<HTMLElement>(".seq-tab.is-active")?.dataset.tabId ??
+        null;
+      if (
+        renderedActiveId === active &&
+        renderedIds.length === tabs.length &&
+        renderedIds.every((id, i) => id === tabs[i]!.entry.id)
+      ) {
+        // Keep the focused name input mounted so mobile keyboards and composition stay undisturbed.
+        tabs.forEach((t, i) => {
+          if (t.entry.id === active) return;
+          const wrap = bar.children[i] as HTMLElement | undefined;
+          const title = t.entry.name || "New sequence";
+          const btn = wrap?.querySelector<HTMLButtonElement>(".seq-tab-btn");
+          if (btn && btn.textContent !== title) btn.textContent = title;
+          const closeBtn =
+            wrap?.querySelector<HTMLButtonElement>(".seq-tab-close");
+          if (closeBtn) closeBtn.ariaLabel = `Close ${title}`;
+        });
+        return;
+      }
+    }
+    const wasNaming = activeInput !== null;
+    const selStart = activeInput?.selectionStart ?? null;
+    const selEnd = activeInput?.selectionEnd ?? null;
     bar.replaceChildren();
     for (const t of tabs) {
       const isCurrent = t.entry.id === active && !libraryOpen;
       const tabTitle = t.entry.name || "New sequence";
       const wrap = document.createElement("div");
       wrap.className = isCurrent ? "seq-tab is-active" : "seq-tab";
+      wrap.dataset.tabId = t.entry.id;
       if (isCurrent) {
         const span = document.createElement("span");
         span.className = "seq-tab-label";
@@ -499,6 +570,13 @@ export async function mountWorkspace(
           close.ariaLabel = `Close ${nextTitle}`;
           sizeNameInput(input);
           persist();
+        };
+        input.onblur = () => {
+          const normalized = t.entry.name ?? "";
+          if (input.value !== normalized) {
+            input.value = normalized;
+            sizeNameInput(input);
+          }
         };
         span.append(input);
         wrap.append(span);
@@ -523,8 +601,8 @@ export async function mountWorkspace(
       close.ariaLabel = `Close ${tabTitle}`;
       close.onclick = () => {
         tabs = tabs.filter((x) => x !== t);
-        if (!tabs.length) tabs.push(fresh());
-        if (active === t.entry.id) active = tabs[0]!.entry.id;
+        if (active === t.entry.id) active = tabs[0]?.entry.id ?? "";
+        if (!tabs.length) libraryOpen = true;
         load();
       };
       wrap.append(close);
@@ -539,16 +617,19 @@ export async function mountWorkspace(
       libBtn.role = "tab";
       libBtn.textContent = "library";
       libBtn.setAttribute("aria-selected", "true");
-      const libClose = document.createElement("button");
-      libClose.type = "button";
-      libClose.className = "seq-tab-close";
-      libClose.textContent = "×";
-      libClose.ariaLabel = "Close library";
-      libClose.onclick = () => {
-        libraryOpen = false;
-        load();
-      };
-      libWrap.append(libBtn, libClose);
+      libWrap.append(libBtn);
+      if (tabs.length > 0) {
+        const libClose = document.createElement("button");
+        libClose.type = "button";
+        libClose.className = "seq-tab-close";
+        libClose.textContent = "×";
+        libClose.ariaLabel = "Close library";
+        libClose.onclick = () => {
+          libraryOpen = false;
+          load();
+        };
+        libWrap.append(libClose);
+      }
       bar.append(libWrap);
     }
     const plus = document.createElement("button");
@@ -563,10 +644,11 @@ export async function mountWorkspace(
       libraryOpen = true;
       state = D.pause(state);
       stopAndPaint();
-      showTabs();
+      showTabs(true);
       renderLibrary();
       el(".composer").hidden = true;
       el(".library").hidden = false;
+      recover();
       updateBreadcrumb();
     };
     bar.append(plus);
@@ -581,12 +663,15 @@ export async function mountWorkspace(
   }
 
   function load() {
+    const tab = current();
+    if (!tab) libraryOpen = true;
     el(".composer").hidden = libraryOpen;
     el(".library").hidden = !libraryOpen;
-    editor.value = current().text;
+    editor.value = tab?.text ?? "";
     inverse = false;
     popup.hidden = true;
-    showTabs();
+    showTabs(true);
+    if (libraryOpen) renderLibrary();
     compile();
     recover();
     updateBreadcrumb();
@@ -685,8 +770,8 @@ export async function mountWorkspace(
           .deleteEntry(e.id)
           .then(() => {
             tabs = tabs.filter((t) => t.entry.id !== e.id);
-            if (!tabs.length) tabs.push(fresh());
-            active = tabs[0]!.entry.id;
+            active = tabs[0]?.entry.id ?? "";
+            if (!tabs.length) libraryOpen = true;
             recover();
             return refresh(false);
           })
@@ -738,8 +823,14 @@ export async function mountWorkspace(
       tabs = tabs.filter(
         (t) => !changedRecords.some((r) => r.id === t.entry.id && r.deleted),
       );
-      if (!tabs.length) tabs.push(fresh());
-      if (!tabs.some((t) => t.entry.id === active)) active = tabs[0]!.entry.id;
+      if (!tabs.some((t) => t.entry.id === active))
+        active = tabs[0]?.entry.id ?? "";
+      if (!tabs.length) {
+        libraryOpen = true;
+        el(".composer").hidden = true;
+        el(".library").hidden = false;
+      }
+      let activeReplacedRemotely = false;
       for (const t of tabs) {
         const incoming = library.find((e) => e.id === t.entry.id);
         if (
@@ -755,14 +846,17 @@ export async function mountWorkspace(
         ) {
           t.entry = structuredClone(incoming);
           t.text = entryText(incoming);
+          if (t.entry.id === active) activeReplacedRemotely = true;
         }
       }
       if (!libraryOpen) {
-        editor.value = current().text;
+        const cur = current();
+        if (cur && activeReplacedRemotely) editor.value = cur.text;
         compile();
       }
-      showTabs();
+      showTabs(activeReplacedRemotely);
       recover();
+      updateBreadcrumb();
     }
     if (libraryOpen && (changed || outboxChanged)) renderLibrary();
   }
@@ -805,9 +899,10 @@ export async function mountWorkspace(
     popupList.append(localBtn);
 
     const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 27;
+    const charWidth = (parseFloat(getComputedStyle(editor).fontSize) || 13) * 0.6;
     const lines = before.split("\n");
     popup.style.top = `${6 + lines.length * lineHeight - editor.scrollTop}px`;
-    popup.style.left = `${Math.min(10 + (lines.at(-1)!.length - match[0].length) * 7.8, Math.max(8, editor.clientWidth - 260))}px`;
+    popup.style.left = `${Math.min(10 + (lines.at(-1)!.length - match[0].length) * charWidth, Math.max(8, editor.clientWidth - 260))}px`;
     popup.hidden = false;
   }
 
@@ -816,13 +911,13 @@ export async function mountWorkspace(
   }
 
   function acceptChoice(e: Entry | undefined) {
+    const tab = current();
+    if (!tab) return;
     const end = editor.selectionStart;
-    const alias = popupQuery || referenceAlias(e?.name ?? "name");
+    const alias = e ? referenceAlias(e.name ?? "name") : popupQuery || "name";
     if (e) {
-      current().entry.bindings = current().entry.bindings.filter(
-        (b) => b.name !== alias,
-      );
-      current().entry.bindings.push({
+      tab.entry.bindings = tab.entry.bindings.filter((b) => b.name !== alias);
+      tab.entry.bindings.push({
         kind: "saved",
         name: alias,
         targetId: e.id,
@@ -836,7 +931,7 @@ export async function mountWorkspace(
       editor.value = `$${alias} = \n${rest}`;
       editor.setSelectionRange(alias.length + 4, alias.length + 4);
     }
-    current().text = editor.value;
+    tab.text = editor.value;
     popup.hidden = true;
     dismissed = true;
     compile();
@@ -845,10 +940,12 @@ export async function mountWorkspace(
   }
 
   editor.oninput = () => {
+    const tab = current();
+    if (!tab) return;
     dismissed = false;
     popupIndex = 0;
     inverse = false;
-    current().text = editor.value;
+    tab.text = editor.value;
     compile();
     persist();
     completions();
@@ -857,6 +954,12 @@ export async function mountWorkspace(
     if (!["Escape", "Enter", "Tab", "ArrowUp", "ArrowDown"].includes(e.key))
       completions();
   };
+  editor.addEventListener("beforeinput", (e) => {
+    if (!popup.hidden && e.inputType === "insertLineBreak") {
+      e.preventDefault();
+      accept(popupIndex);
+    }
+  });
   editor.onkeydown = (e) => {
     if (popup.hidden) return;
     const count = completionEntries(library, popupQuery).length + 1;

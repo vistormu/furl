@@ -12,7 +12,10 @@ export default async function smoke(page: Page, url: string, errors: string[]) {
     await page.getByRole("region", { name: "cube view", exact: true }).count(),
     1,
   );
+  await page.locator(".library").waitFor({ state: "visible" });
+  await page.getByRole("button", { name: "new sequence", exact: true }).click();
   const editor = page.getByRole("textbox", { name: "Sequence notation" });
+  await editor.waitFor({ state: "visible" });
   await editor.fill("R U R' U'");
   assert.equal(
     await page.getByTestId("expanded-turns").getByRole("button").count(),
@@ -110,7 +113,8 @@ export default async function smoke(page: Page, url: string, errors: string[]) {
   await page.goto(new URL("?reset=1", page.url()).href, NAV);
   await page.waitForSelector('#app[data-ready="true"]');
   assert.equal(new URL(page.url()).searchParams.has("reset"), false, "reset flag stripped from the URL");
-  assert.equal(await editor.inputValue(), "", "no recovered draft after reset");
+  await page.locator(".library").waitFor({ state: "visible" });
+  assert.equal(await editor.isHidden(), true, "reset returns to the library view");
   assert.equal(await page.evaluate(() => localStorage.getItem("furl.tabs.v1")?.includes("ui invalid") ?? false), false);
   // ?reset=1 must also finish while a second tab still holds the database open
   const other = await page.context().newPage();

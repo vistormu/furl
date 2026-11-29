@@ -21,6 +21,15 @@ export function completionEntries(
     e.name?.toLocaleLowerCase().includes(query.toLocaleLowerCase()),
   );
 }
+export function findLibraryEntryByAlias(
+  entries: readonly Entry[],
+  alias: string,
+): Entry | undefined {
+  return (
+    entries.find((e) => e.name === alias) ??
+    entries.find((e) => e.name != null && referenceAlias(e.name) === alias)
+  );
+}
 export function entryText(entry: Entry): string {
   return [
     ...entry.bindings

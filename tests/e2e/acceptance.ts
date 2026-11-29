@@ -29,15 +29,18 @@ const reset = async (app: App) => { // a clean untitled tab with no leftovers fr
 export default async function acceptance(page: Page, url: string, errors: string[]) {
   const app = await new App(page, url).open();
 
-  await section('1 opens solved, composer available', async () => {
-    assert.equal(await app.editor.isVisible(), true);
-    assert.equal(await app.editor.inputValue(), '');
+  await section('1 opens solved in library, composer available via new sequence', async () => {
+    assert.equal(await page.locator('.library').isVisible(), true);
+    assert.equal(await app.editor.isVisible(), false);
     assert.equal(await app.step(), '00/00');
     assert.equal(await app.stale(), false);
-    assert.equal(await app.expanded.getByRole('button').count(), 0);
     assert.equal(await app.cube.locator('canvas').count(), 1);
     assert.equal(await page.getByText('add to library', {exact: false}).count(), 0);
     assert.equal(await page.getByRole('button', {name: /^save|^discard/i}).count(), 0);
+    await app.button('new sequence').click();
+    await app.editor.waitFor({state: 'visible'});
+    assert.equal(await app.editor.inputValue(), '');
+    assert.equal(await app.expanded.getByRole('button').count(), 0);
   });
 
   const baseline = await app.rowCount();
@@ -218,20 +221,29 @@ export default async function acceptance(page: Page, url: string, errors: string
   });
 
   const lookalike = uniqueName('xl');
-  const caller = uniqueName('cl');
-  await section('6 undefined names stay unresolved; local plus selected link resolve consistently', async () => {
+  await section('6 undefined names stay unresolved; exact library name resolves without Enter; completion autocompletes and binds by identity', async () => {
     await reset(app);
     await app.name(lookalike, 'B');
     await app.newSequence();
-    await app.type(`$${lookalike}`);
+    const missing = uniqueName('ms');
+    await app.type(`$${missing}`);
     await until('undefined diagnostic', () => app.diagnostic.textContent(), t => t!.startsWith('■'));
     assert.equal(await app.stale(), true);
     assert.equal(await app.button('Play').isDisabled(), true);
     await app.editor.press('Escape');
+    // typing the exact saved library name without pressing Enter resolves it directly
+    await app.type(`$${lookalike}`);
+    await app.waitExpansion('B');
+    assert.equal(await app.stale(), false);
+    assert.equal(await app.diagnostic.textContent(), '');
+    // typing a prefix and pressing Enter autocompletes the saved name and binds by identity
     await app.type('$Y = R U\n$Y ');
-    await app.typeAtEnd('$X');
-    await page.getByRole('option', {name: lookalike, exact: true}).click();
+    await app.typeAtEnd(`$${lookalike.slice(0, 6)}`);
+    await page.getByRole('option', {name: lookalike, exact: true}).waitFor();
+    await app.editor.press('Enter');
+    await until('completion closed', () => page.locator('.completion').isHidden());
     await app.typeAtEnd(" $Y'");
+    assert.equal(await app.editor.inputValue(), `$Y = R U\n$Y $${lookalike} $Y'`);
     await app.waitExpansion("R U B U' R'");
     await app.tab(lookalike).evaluate(press);
     const renamed = lookalike + 'z';
@@ -239,7 +251,7 @@ export default async function acceptance(page: Page, url: string, errors: string
     await app.tab(renamed).waitFor();
     await app.settle(renamed);
     await app.tab('New sequence').last().evaluate(press);
-    assert.equal(await app.editor.inputValue(), "$Y = R U\n$Y $X $Y'");
+    assert.equal(await app.editor.inputValue(), `$Y = R U\n$Y $${lookalike} $Y'`);
     await app.waitExpansion("R U B U' R'");
   });
 
@@ -470,6 +482,15 @@ export default async function acceptance(page: Page, url: string, errors: string
     await app.tab(renamed).evaluate(press);
     await app.nameField.fill(A);
     await app.settle(A);
+    // sequential typing with spaces in sequence name keeps the same focused input node without dropping characters
+    await app.newSequence();
+    const typedName = `${uniqueName('nm')} two`;
+    await app.nameField.click();
+    await page.evaluate(() => { (window as any).__nameInput = document.activeElement; });
+    await app.nameField.pressSequentially(typedName, {delay: 25});
+    assert.equal(await app.nameField.inputValue(), typedName, 'sequential typing preserves spaces and every character');
+    assert.equal(await page.evaluate(() => document.activeElement === (window as any).__nameInput), true, 'name input node stays mounted and focused while saving');
+    await app.settle(typedName);
   });
 
   await section('12 editing A updates B; an error in A still saves and shows on its row', async () => {

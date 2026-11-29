@@ -2,6 +2,7 @@ import { describe, test, expect } from "bun:test";
 import {
   greekLabel,
   completionEntries,
+  findLibraryEntryByAlias,
   entryText,
   entrySource,
   referenceAlias,
@@ -51,6 +52,12 @@ describe("workspace helpers", () => {
   });
   test("makes display names usable as aliases", () => {
     expect(referenceAlias("3×3 setup")).toBe("sequence_3_3_setup");
+  });
+  test("resolves library entries by exact name or sanitized alias", () => {
+    const spaced: Entry = { ...entry, id: "spaced", name: "T perm" };
+    expect(findLibraryEntryByAlias([entry, spaced], "Setup")).toEqual(entry);
+    expect(findLibraryEntryByAlias([entry, spaced], "T_perm")).toEqual(spaced);
+    expect(findLibraryEntryByAlias([entry, spaced], "Set")).toBeUndefined();
   });
   test("escapes user text", () => {
     expect(escapeHtml("<a>&")).toBe("&lt;a&gt;&amp;");

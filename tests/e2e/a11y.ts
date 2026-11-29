@@ -7,6 +7,9 @@ const overflow = (page: Page) => page.evaluate(() => document.documentElement.sc
 
 export default async function a11y(page: Page, url: string, errors: string[]) {
   const app = await new App(page, url).open();
+  await page.locator('.library').waitFor({state: 'visible'});
+  await app.button('new sequence').click();
+  await app.editor.waitFor({state: 'visible'});
   const touch = await page.evaluate(() => navigator.maxTouchPoints > 0);
   const tabKey = (await page.evaluate(() => /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Firefox/.test(navigator.userAgent))) ? 'Alt+Tab' : 'Tab'; // WebKit only tabs to buttons with Option held
   const press = (locator: ReturnType<Page['locator']>) => (touch ? locator.tap() : locator.click());
@@ -172,7 +175,7 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
   assert.equal(await options.evaluateAll(els => { const sel = els.find(e => e.getAttribute('aria-selected') === 'true'); return sel?.getAttribute('aria-label') ?? sel?.textContent; }), two);
   await page.keyboard.press('Enter');
   await until('bound by identity', () => app.expansion(), t => t === 'L');
-  assert.equal(await app.editor.inputValue(), `$${one}`, 'alias is what was typed; identity is the selected entry');
+  assert.equal(await app.editor.inputValue(), `$${two}`, 'Enter autocompletes the selected library sequence name');
 
   // --- library rows by keyboard -------------------------------------------------------------------------
   await app.openLibrary();
@@ -220,6 +223,14 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
     assert.ok(await overflow(page) <= 0, `390px reference width: no horizontal overflow (${await overflow(page)}px)`);
     await app.tab('New sequence').last().click().catch(() => {});
     await app.type("R U R' U'");
+    const mobileFontSizes = await page.evaluate(() =>
+      ['.tab-name-input', 'textarea', '#piece-label'].map(sel => {
+        const el = document.querySelector<HTMLElement>(sel);
+        return {sel, size: el ? parseFloat(getComputedStyle(el).fontSize) : 0};
+      }),
+    );
+    for (const {sel, size} of mobileFontSizes)
+      assert.ok(size >= 16, `mobile ${sel} font-size >= 16px to prevent zoom-on-focus (got ${size}px)`);
     for (const name of ['Reset to start', 'Previous turn', 'Play', 'Next turn', 'analytics']) {
       const box = (await app.button(name).boundingBox())!;
       assert.ok(box.height >= 28 && box.width >= 23, `${name} tappable: ${box.width}x${box.height}`);

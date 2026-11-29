@@ -38,7 +38,7 @@ temporary sequences support the same composition, inversion, repetition, conjuga
 
 compositions support scoped local names for temporary expressions. defining local operands Y and X permits expressions such as `$Y $X $Y'` without saving either operand to the library. changing a local definition updates all its uses, including inverted uses. local definitions belong to the composition and are preserved when it is saved; they are not independent library entries. saved-library references remain distinct and linked.
 
-undefined names are marked inline with an explanation. typing `$` opens a cursor-anchored completion list to bind a saved library sequence by identity, as specified in [design](design.md). resolve the name consistently throughout its scope, including inverted uses; selecting a library entry binds its stable identity rather than relying on its display name. do not silently bind undefined names to library entries by matching names.
+undefined names are marked inline with an explanation. typing `$` opens a cursor-anchored completion list to autocomplete a saved library sequence name and bind it by identity, as specified in [design](design.md). typing an exact saved library sequence name without pressing enter also resolves and binds it to that library entry by stable identity; once bound, renaming the target keeps the link intact. resolve the name consistently throughout its scope, including inverted uses.
 
 local definitions are written in the same text field as the expression, one per line, as `$name = expression`.
 
