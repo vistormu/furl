@@ -25,20 +25,23 @@ function serviceWorker(): Plugin {
   };
 }
 
+const proxyToApi = () => ({
+  target: process.env.FURL_API ?? 'http://127.0.0.1:3001',
+  changeOrigin: true,
+  configure: (proxy: any, options: any) => {
+    proxy.on('proxyReq', (proxyReq: any) => {
+      if (proxyReq.getHeader('origin')) proxyReq.setHeader('origin', String(options.target).replace(/\/$/, ''));
+    });
+  },
+});
+
 export default defineConfig({
   // `just dev` runs the Bun sync server beside Vite; /sync goes to it
   // the proxy rewrites Origin to the target so the sync server's same-origin CSRF check stays strict
   server: {
     proxy: {
-      '/sync': {
-        target: process.env.FURL_API ?? 'http://127.0.0.1:3001',
-        changeOrigin: true,
-        configure: (proxy, options) => {
-          proxy.on('proxyReq', (proxyReq) => {
-            if (proxyReq.getHeader('origin')) proxyReq.setHeader('origin', String(options.target).replace(/\/$/, ''));
-          });
-        },
-      },
+      '/sync': proxyToApi(),
+      '/api': proxyToApi(),
     },
   },
   build: {outDir: 'dist', emptyOutDir: true, target: 'es2022'},

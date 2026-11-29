@@ -1,6 +1,3 @@
-import furlCubeSvg from "../assets/furl-cube.svg?raw";
-import furlWordmarkSvg from "../assets/furl-wordmark.svg?raw";
-import homeIconSvg from "../assets/home-icon.svg?raw";
 import * as D from "../domain/index.ts";
 
 /** Cassette transport icons: one 16x16 box, solid fills, so every glyph shares the same weight and optical size. */
@@ -13,14 +10,8 @@ const TRANSPORT_ICONS = {
   pause: icon('<rect x="3" y="3" width="3.5" height="10"/><rect x="9.5" y="3" width="3.5" height="10"/>'),
   next: icon('<rect x="2" y="3" width="2.5" height="10"/><path d="M5 3v10l9-5z"/>'),
 };
-import {
-  CubeRenderer,
-  parseSticker,
-  STICKER_COLORS,
-  type CameraStep,
-  type StickerId,
-} from "../renderer/index.ts";
-import { StorageClient, type Entry } from "../storage/index.ts";
+import type { CameraStep } from "../renderer/index.ts";
+import { StorageClient, getWorkspace, setTabState, loadWorkspaces, workspaceLibraryKey, type Entry, type Workspace } from "../storage/index.ts";
 import {
   completionEntries,
   entrySource,
@@ -30,14 +21,15 @@ import {
   greekLabel,
   referenceAlias,
 } from "./helpers.ts";
+import type { NoticeBanner } from "./undo.ts";
 
 type Tab = { entry: Entry; text: string };
 
-const fresh = (): Tab => ({
+const fresh = (puzzleKey: string): Tab => ({
   entry: {
     version: 1,
     id: crypto.randomUUID(),
-    puzzle: "3x3x3",
+    puzzle: puzzleKey,
     notation: 1,
     name: null,
     expression: "",
@@ -46,21 +38,41 @@ const fresh = (): Tab => ({
   text: "",
 });
 
-const faceHex = (face: string) =>
-  `#${(STICKER_COLORS[face] ?? 0xcccccc).toString(16).padStart(6, "0")}`;
+export type WorkspaceHooks = { setCrumb(text: string): void };
 
+/** Mounts the composer and cube view of one saved workspace into `root`; resolves to a disposer for route changes. */
 export async function mountWorkspace(
   root: HTMLElement,
   storage: StorageClient,
-) {
+  workspace: Workspace,
+  hooks: WorkspaceHooks,
+  banner: NoticeBanner,
+): Promise<() => void> {
+  const puzzle = D.getPuzzle(workspace.puzzleId)!;
+  const catalog = D.buildCatalog(puzzle, workspace.primitives);
+  /** every sequence of this workspace carries this key, so two workspaces of one puzzle never share a library */
+  const workspaceKey = workspaceLibraryKey(workspace);
+  const scoped = (entries: readonly Entry[]) => entries.filter((e) => e.puzzle === workspaceKey);
+  const label = (m: D.Move) => D.formatWorkspaceMove(workspace.primitives, m);
+  const disposers: (() => void)[] = [];
+  const listen = <K extends keyof DocumentEventMap>(type: K, fn: (e: DocumentEventMap[K]) => void) => {
+    document.addEventListener(type, fn);
+    disposers.push(() => document.removeEventListener(type, fn));
+  };
+  const listenWindow = (type: string, fn: () => void) => {
+    window.addEventListener(type, fn);
+    disposers.push(() => window.removeEventListener(type, fn));
+  };
   let local = await storage.read(),
-    library = (await storage.view()).library;
+    library = scoped((await storage.view()).library);
   let tabs: Tab[] = [],
     active = "",
     libraryOpen = true;
   let selectedLibraryId: string | null = null;
   try {
-    const saved = JSON.parse(localStorage.getItem("furl.tabs.v1") ?? "null");
+    const saved = getWorkspace(workspace.id)?.tabState as
+      | { tabs?: Tab[]; active?: string; libraryOpen?: boolean }
+      | undefined;
     if (saved && Array.isArray(saved.tabs)) {
       tabs = saved.tabs;
       active = saved.active ?? "";
@@ -71,7 +83,12 @@ export async function mountWorkspace(
   } catch {
     /* recovery may be unavailable */
   }
-  if (local.draft) {
+  // a draft belongs to the workspace that has it open; a draft no workspace has open is recovered here
+  const draftOwned = (id: string) =>
+    loadWorkspaces().some((w) =>
+      ((w.tabState as { tabs?: Tab[] } | undefined)?.tabs ?? []).some((t) => t.entry.id === id),
+    );
+  if (local.draft && local.draft.entry.puzzle === workspaceKey && !draftOwned(local.draft.entry.id)) {
     const recovered = {
       entry: local.draft.entry,
       text: entryText(local.draft.entry),
@@ -88,12 +105,14 @@ export async function mountWorkspace(
   if (!tabs.length) libraryOpen = true;
 
   let state = D.createPlaybackState(),
-    expanded: D.Move[] = [],
-    moves: D.Move[] = [],
+    expanded: D.Move[] = [], // physical moves of the whole expansion
+    expandedLabels: string[] = [], // the same turns in the workspace's own primitive symbols
+    moves: D.Move[] = [], // physical moves played (the simplified list when simplify is on)
+    moveLabels: string[] = [],
     inverse = false,
     error: D.SequenceError | undefined;
-  let selected: StickerId | null = null,
-    labels = new Map<StickerId, string>(),
+  let selected: string | null = null,
+    labels = new Map<string, string>(),
     popupChoices: Entry[] = [],
     popupIndex = 0,
     popupStart = -1,
@@ -102,98 +121,60 @@ export async function mountWorkspace(
   let saving = Promise.resolve(),
     animation = 0;
 
-  root.innerHTML = `<div class="shell">
-    <div class="site-band"><strong>Welcome to furl!</strong><span class="sep">|</span>v0.1<span class="hide-mobile"><span class="sep">|</span>best viewed in any browser</span></div>
-    <div class="page">
-      <header class="banner">
-        <div class="wordmark-wrap">
-          <div class="brand">
-            <span class="brand-cube" role="img" aria-label="furl cube">${furlCubeSvg}</span>
-            <span class="brand-text" role="img" aria-label="furl">${furlWordmarkSvg}</span>
+  root.innerHTML = `    <section class="box sequences" aria-label="sequences">
+      <h2>sequences</h2>
+      <div class="box-body">
+        <div class="tabs sequence-tabs" role="tablist" aria-label="Open sequences"></div>
+        <div class="composer">
+          <div class="editor-wrap">
+            <pre class="highlight" aria-hidden="true"></pre>
+            <textarea spellcheck="false" aria-label="Sequence notation" data-testid="sequence-editor"></textarea>
+            <span id="sequence-diagnostic" class="diagnostic" role="status"></span>
+            <div class="completion" role="listbox" aria-label="Sequence completion" hidden><div class="completion-list"></div></div>
           </div>
-          <p class="tagline">twisty puzzle algorithms, tried on screen before your hands</p>
+          <div class="actions">
+            <button type="button" data-action="invert">invert</button>
+            <button type="button" data-action="simplify" aria-pressed="false">simplify</button>
+          </div>
+          <div class="turns" aria-label="Expanded turns" data-testid="expanded-turns"></div>
+          <div class="simplified turns" aria-label="Simplified turns" data-testid="simplified-turns" hidden></div>
         </div>
-      </header>
-      <div class="stickers" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
-      <nav class="nav-bar" aria-label="Main navigation">
-        <a href="#" class="nav-item" aria-current="page"><span class="nav-icon" aria-hidden="true">${homeIconSvg}</span><span>home</span></a>
-      </nav>
-      <div class="breadcrumb" aria-label="Breadcrumb">
-        <span>you are here:</span>
-        <span class="breadcrumb-link">furl</span>
-        <span>»</span>
-        <span class="breadcrumb-link is-puzzle">3×3×3</span>
-        <span>»</span>
-        <span class="breadcrumb-current">composer</span>
+        <div class="library" hidden>
+          <div class="list-well" role="table" aria-label="Sequence library"></div>
+          <button type="button" class="primary" data-action="new">new sequence</button>
+        </div>
       </div>
-      <main>
-        <section class="box sequences" aria-label="sequences">
-          <h2>sequences</h2>
-          <div class="box-body">
-            <div class="tabs sequence-tabs" role="tablist" aria-label="Open sequences"></div>
-            <div class="composer">
-              <div class="editor-wrap">
-                <pre class="highlight" aria-hidden="true"></pre>
-                <textarea spellcheck="false" aria-label="Sequence notation" data-testid="sequence-editor"></textarea>
-                <span id="sequence-diagnostic" class="diagnostic" role="status"></span>
-                <div class="completion" role="listbox" aria-label="Sequence completion" hidden><div class="completion-list"></div></div>
-              </div>
-              <div class="actions">
-                <button type="button" data-action="invert">invert</button>
-                <button type="button" data-action="simplify" aria-pressed="false">simplify</button>
-              </div>
-              <div class="turns" aria-label="Expanded turns" data-testid="expanded-turns"></div>
-              <div class="simplified turns" aria-label="Simplified turns" data-testid="simplified-turns" hidden></div>
-            </div>
-            <div class="library" hidden>
-              <div class="list-well" role="table" aria-label="Sequence library"></div>
-              <button type="button" class="primary" data-action="new">new sequence</button>
-              <p class="library-message" role="status"></p>
-            </div>
-            <p class="storage-error" role="status" hidden></p>
+    </section>
+    <section class="box cube" aria-label="cube view">
+      <h2>cube view</h2>
+      <div class="box-body">
+        <div class="cube-well" data-testid="cube-well" aria-label="Interactive cube">
+          <div class="dpad" role="group" aria-label="Rotate view">
+            <button type="button" class="dpad-up" data-step="up" aria-label="Rotate view up">▲</button>
+            <button type="button" class="dpad-left" data-step="left" aria-label="Rotate view left">◄</button>
+            <button type="button" class="dpad-right" data-step="right" aria-label="Rotate view right">►</button>
+            <button type="button" class="dpad-down" data-step="down" aria-label="Rotate view down">▼</button>
           </div>
-        </section>
-        <section class="box cube" aria-label="cube view">
-          <h2>cube view</h2>
-          <div class="box-body">
-            <div class="cube-well" data-testid="cube-well" aria-label="Interactive cube">
-              <div class="dpad" role="group" aria-label="Rotate view">
-                <button type="button" class="dpad-up" data-step="up" aria-label="Rotate view up">▲</button>
-                <button type="button" class="dpad-left" data-step="left" aria-label="Rotate view left">◄</button>
-                <button type="button" class="dpad-right" data-step="right" aria-label="Rotate view right">►</button>
-                <button type="button" class="dpad-down" data-step="down" aria-label="Rotate view down">▼</button>
-              </div>
-            </div>
-            <div class="controls">
-              <button type="button" class="icon" data-action="reset" aria-label="Reset to start">${TRANSPORT_ICONS.reset}</button>
-              <button type="button" class="icon" data-action="previous" aria-label="Previous turn">${TRANSPORT_ICONS.previous}</button>
-              <button type="button" class="icon" data-action="play" aria-label="Play">${TRANSPORT_ICONS.play}</button>
-              <button type="button" class="icon" data-action="next" aria-label="Next turn">${TRANSPORT_ICONS.next}</button>
-              <output aria-label="Playback step" data-testid="step-counter">00/00</output>
-              <div class="speed-control">
-                <button type="button" class="speed-btn" aria-label="Playback speed" aria-haspopup="listbox" aria-expanded="false"><span class="speed-val">1×</span><span aria-hidden="true">▾</span></button>
-                <div class="speed-menu" role="listbox" aria-label="Playback speed options" hidden>
-                  <div class="speed-menu-list">${D.PLAYBACK_SPEEDS.map((s, i) => `<button type="button" role="option" data-speed-index="${i}" aria-selected="${i === state.speedIndex}">${s}×</button>`).join("")}</div>
-                </div>
-              </div>
-              <span class="spacer"></span>
-              <span class="sticker-swatch" data-testid="piece-swatches" role="img" aria-label="No sticker selected"></span>
-              <input id="piece-label" aria-label="Sticker label" autocomplete="off" disabled />
-              <button type="button" class="analytics-toggle" data-action="analytics" aria-pressed="false">analytics</button>
-            </div>
-          </div>
-        </section>
-      </main>
-      <footer class="page-footer">
-        <div class="badges" aria-hidden="true">
-          <div class="badge badge-furl"><span class="badge-top">furl</span><span class="badge-sub">3×3×3 ready</span></div>
-          <div class="badge badge-any"><span class="badge-top">any</span><span class="badge-sub">BROWSER OK</span></div>
-          <div class="badge badge-free"><span class="badge-top">free</span><span class="badge-sub">NO ADS, EVER</span></div>
         </div>
-      </footer>
-    </div>
-    <div class="site-band site-band-bottom"><strong>furl v0.1</strong><span class="sep">|</span>powered by Bend &amp; Three.js<span class="sep">|</span>no ads, ever</div>
-  </div>`;
+        <div class="controls">
+          <button type="button" class="icon" data-action="reset" aria-label="Reset to start">${TRANSPORT_ICONS.reset}</button>
+          <button type="button" class="icon" data-action="previous" aria-label="Previous turn">${TRANSPORT_ICONS.previous}</button>
+          <button type="button" class="icon" data-action="play" aria-label="Play">${TRANSPORT_ICONS.play}</button>
+          <button type="button" class="icon" data-action="next" aria-label="Next turn">${TRANSPORT_ICONS.next}</button>
+          <output aria-label="Playback step" data-testid="step-counter">00/00</output>
+          <div class="speed-control">
+            <button type="button" class="speed-btn" aria-label="Playback speed" aria-haspopup="listbox" aria-expanded="false"><span class="speed-val">1×</span><span aria-hidden="true">▾</span></button>
+            <div class="speed-menu" role="listbox" aria-label="Playback speed options" hidden>
+              <div class="speed-menu-list">${D.PLAYBACK_SPEEDS.map((s, i) => `<button type="button" role="option" data-speed-index="${i}" aria-selected="${i === state.speedIndex}">${s}×</button>`).join("")}</div>
+            </div>
+          </div>
+          <span class="spacer"></span>
+          <span class="sticker-swatch" data-testid="piece-swatches" role="img" aria-label="No sticker selected"></span>
+          <input id="piece-label" aria-label="Sticker label" autocomplete="off" disabled />
+          <button type="button" class="analytics-toggle" data-action="analytics" aria-pressed="false">analytics</button>
+        </div>
+      </div>
+    </section>`;
 
   const el = <T extends HTMLElement = HTMLElement>(s: string) =>
     root.querySelector<T>(s)!;
@@ -205,27 +186,24 @@ export async function mountWorkspace(
   const current = (): Tab | undefined => tabs.find((t) => t.entry.id === active);
 
   function updateBreadcrumb() {
-    el(".breadcrumb-current").textContent = libraryOpen
-      ? "library"
-      : state.tab === "analytics"
-        ? "analytics"
-        : "composer";
+    hooks.setCrumb(
+      libraryOpen ? "library" : state.tab === "analytics" ? "analytics" : "composer",
+    );
   }
 
-  function selectSticker(id: StickerId | null) {
+  function selectSticker(id: string | null) {
     selected = id;
     renderer.setSelectedSticker(id);
     const input = el<HTMLInputElement>("#piece-label");
     const swatch = el(".sticker-swatch");
     input.disabled = !id;
     input.value = id ? (labels.get(id) ?? "") : "";
-    const parsed = id ? parseSticker(id) : null;
-    if (id && parsed) {
-      const info = D.PIECE_BY_ID.get(parsed.piece)!;
-      swatch.dataset.pieceId = parsed.piece;
+    const meta = id ? puzzle.describeSticker(id) : null;
+    if (id && meta) {
+      swatch.dataset.pieceId = meta.pieceId;
       swatch.dataset.stickerId = id;
-      swatch.style.background = faceHex(parsed.face);
-      swatch.setAttribute("aria-label", `${parsed.face} sticker of ${info.faces}`);
+      swatch.style.background = meta.colorHex;
+      swatch.setAttribute("aria-label", meta.ariaLabel);
     } else {
       delete swatch.dataset.pieceId;
       delete swatch.dataset.stickerId;
@@ -234,10 +212,13 @@ export async function mountWorkspace(
     }
   }
 
-  const renderer = new CubeRenderer({
+  const renderer = puzzle.createRenderer({
     container: el(".cube-well"),
     onSelectSticker: selectSticker,
   });
+  el(".cube-well").style.background = workspace.background;
+  el(".cube-well").dataset.view = workspace.defaultView;
+  renderer.setCameraView(D.getView(puzzle, workspace.defaultView).direction);
   void document.fonts?.ready.then(() => renderer.refreshPatches());
 
   el<HTMLInputElement>("#piece-label").oninput = (e) => {
@@ -254,18 +235,15 @@ export async function mountWorkspace(
     (b) => (b.onclick = () => renderer.stepCamera(b.dataset.step as CameraStep)),
   );
 
+  let disposed = false;
   function fail(e: unknown) {
-    const p = el(".storage-error");
-    p.hidden = false;
-    p.textContent = String(e);
+    if (disposed) return;
+    banner.error(e instanceof Error ? e.message : String(e));
   }
 
   function recover() {
     try {
-      localStorage.setItem(
-        "furl.tabs.v1",
-        JSON.stringify({ tabs, active, libraryOpen }),
-      );
+      setTabState(workspace.id, { tabs, active, libraryOpen });
     } catch (e) {
       fail(e);
     }
@@ -331,6 +309,14 @@ export async function mountWorkspace(
     ];
   }
 
+  /** The played list: the expansion, or its simplification named back in the workspace's own primitives. */
+  function chooseMoves(simplified: boolean) {
+    moves = simplified ? puzzle.simplifyMoves(expanded) : expanded;
+    moveLabels = simplified
+      ? moves.map((m) => D.formatPhysicalMove(puzzle, workspace.primitives, workspace.defaultView, m))
+      : expandedLabels;
+  }
+
   function compile() {
     animation++;
     renderer.setState(renderer.getState());
@@ -357,11 +343,14 @@ export async function mountWorkspace(
         ),
       ],
       tab.entry.id,
+      { catalog },
     );
     error = result.ok ? undefined : result.errors[0];
     if (result.ok) {
-      expanded = inverse ? D.invertMoves(result.moves) : result.moves;
-      moves = state.simplified ? D.simplifyMoves(expanded) : expanded;
+      const own = inverse ? D.invertMoves(result.moves) : result.moves;
+      expandedLabels = own.map(label);
+      expanded = D.resolveWorkspaceMoves(puzzle, workspace.primitives, workspace.defaultView, own);
+      chooseMoves(state.simplified);
       state = D.editValid(state, moves.length);
     } else state = D.editInvalid(state);
     paint();
@@ -374,7 +363,7 @@ export async function mountWorkspace(
     let out = "",
       at = 0,
       markedInvalid = false;
-    for (const t of D.tokenizeForHighlight(text)) {
+    for (const t of D.tokenizeForHighlight(text, catalog)) {
       out += esc(text.slice(at, t.start));
       let kind: string = t.kind;
       if (kind === "reference") {
@@ -412,14 +401,14 @@ export async function mountWorkspace(
     else editor.removeAttribute("aria-describedby");
   }
 
-  function strip(selector: string, list: readonly D.Move[], dim: boolean) {
+  function strip(selector: string, list: readonly string[], dim: boolean) {
     const container = el(selector);
     container.classList.toggle("muted", dim);
     container.replaceChildren();
     list.forEach((m, i) => {
       const b = document.createElement("button");
       b.type = "button";
-      b.textContent = D.formatMove(m);
+      b.textContent = m;
       b.ariaLabel = `Turn ${i + 1}: ${b.textContent}`;
       b.disabled = !state.valid;
       if (i + 1 === state.cursor) b.className = "active";
@@ -446,16 +435,16 @@ export async function mountWorkspace(
     renderer.setStale(!state.valid);
     if (state.valid) {
       // analytics shows the cumulative effect of the prefix up to the current step
-      const shown = D.applyMoves(D.SOLVED_3X3, moves.slice(0, state.cursor));
+      const shown = puzzle.applyMoves(puzzle.solvedState(), moves.slice(0, state.cursor));
       renderer.setState(shown);
       renderer.setPlaying(state.playing);
       renderer.setAnalytics(
-        state.tab === "analytics" ? { analysis: D.analyzeEffect(shown) } : null,
+        state.tab === "analytics" ? { analysis: puzzle.analyzeEffect(shown) } : null,
       );
     }
-    strip(".turns", expanded, state.simplified || !state.valid);
+    strip(".turns", expandedLabels, state.simplified || !state.valid);
     el(".simplified").hidden = !state.simplified;
-    if (state.simplified) strip(".simplified", moves, !state.valid);
+    if (state.simplified) strip(".simplified", moveLabels, !state.valid);
     for (const a of ["invert", "simplify", "reset", "previous", "play", "next", "analytics"])
       el<HTMLButtonElement>(`[data-action="${a}"]`).disabled = !state.valid;
     el('[data-action="simplify"]').setAttribute(
@@ -491,7 +480,7 @@ export async function mountWorkspace(
       const version = state.editVersion,
         next = state.cursor + 1;
       const done = await renderer.animateTurn(
-        D.applyMoves(D.SOLVED_3X3, moves.slice(0, state.cursor)),
+        puzzle.applyMoves(puzzle.solvedState(), moves.slice(0, state.cursor)),
         moves[state.cursor]!,
         300 / D.PLAYBACK_SPEEDS[state.speedIndex]!,
       );
@@ -684,7 +673,7 @@ export async function mountWorkspace(
     const rejected = local.outbox
       .filter((o) => o.status === "rejected" && o.operation.kind === "put")
       .map((o) => (o.operation.kind === "put" ? o.operation.entry : null))
-      .filter((e): e is Entry => !!e);
+      .filter((e): e is Entry => !!e && e.puzzle === workspaceKey);
     const rows = [
       ...library,
       ...rejected.filter((e) => !library.some((l) => l.id === e.id)),
@@ -710,7 +699,7 @@ export async function mountWorkspace(
       row.setAttribute("aria-selected", String(e.id === selectedLibraryId));
       row.role = "row";
       row.tabIndex = 0;
-      const result = D.compileLibrary(sources(e), e.id);
+      const result = D.compileLibrary(sources(e), e.id, { catalog });
       const pending = local.outbox
         .filter(
           (o) => o.operation.kind === "put" && o.operation.entry.id === e.id,
@@ -767,21 +756,29 @@ export async function mountWorkspace(
       del.onclick = (event) => {
         event.stopPropagation();
         void storage
-          .deleteEntry(e.id)
+          .deleteEntry(e.id, e.puzzle)
           .then(() => {
             tabs = tabs.filter((t) => t.entry.id !== e.id);
             active = tabs[0]?.entry.id ?? "";
             if (!tabs.length) libraryOpen = true;
             recover();
+            banner.undo(`sequence "${e.name ?? "New sequence"}" deleted`, () => {
+              void storage
+                .saveEntry(e)
+                .then(() => refresh(false))
+                .catch(fail);
+            });
             return refresh(false);
           })
           .catch((err) => {
             const dependents = library.filter((x) =>
               x.bindings.some((b) => b.kind === "saved" && b.targetId === e.id),
             );
-            el(".library-message").textContent = dependents.length
-              ? `used by ${dependents.map((x) => x.name).join(", ")}`
-              : String(err);
+            banner.error(
+              dependents.length
+                ? `cannot delete "${e.name ?? "sequence"}": used by ${dependents.map((x) => x.name).join(", ")}`
+                : err instanceof Error ? err.message : String(err),
+            );
           });
       };
       row.append(del);
@@ -806,9 +803,12 @@ export async function mountWorkspace(
   }
 
   async function refresh(remote: boolean) {
+    if (disposed) return;
     if (remote) await storage.sync();
+    if (disposed) return;
     const next = await storage.read();
-    const nextLibrary = (await storage.view()).library;
+    const nextLibrary = scoped((await storage.view()).library);
+    if (disposed) return;
     const changed = JSON.stringify(nextLibrary) !== JSON.stringify(library);
     const changedRecords = next.records.filter(
       (r) =>
@@ -867,7 +867,7 @@ export async function mountWorkspace(
       return;
     }
     const before = editor.value.slice(0, editor.selectionStart);
-    const match = /\$([\p{L}\p{Nd}_]*)$/u.exec(before);
+    const match = /\$([\p{L}\p{Nd}_-]*)$/u.exec(before);
     if (!match) {
       popup.hidden = true;
       return;
@@ -989,7 +989,7 @@ export async function mountWorkspace(
       (b.onclick = () => {
         switch (b.dataset.action) {
           case "new":
-            tabs.push(fresh());
+            tabs.push(fresh(workspaceKey));
             active = tabs.at(-1)!.entry.id;
             libraryOpen = false;
             load();
@@ -1000,7 +1000,7 @@ export async function mountWorkspace(
             compile();
             return;
           case "simplify":
-            moves = state.simplified ? expanded : D.simplifyMoves(expanded);
+            chooseMoves(!state.simplified);
             state = D.setSimplified(state, !state.simplified, moves.length);
             break;
           case "reset":
@@ -1048,22 +1048,29 @@ export async function mountWorkspace(
     };
   });
 
-  document.addEventListener("click", (e) => {
+  listen("click", (e) => {
     if (!speedMenu.hidden && !el(".speed-control").contains(e.target as Node))
       closeSpeedMenu();
   });
 
-  document.addEventListener("keydown", (e) => {
+  listen("keydown", (e) => {
     if (e.key === "Escape" && !speedMenu.hidden) {
       closeSpeedMenu();
       speedBtn.focus();
     }
   });
 
-  window.addEventListener("online", () => void refresh(true).catch(fail));
-  window.addEventListener("focus", () => void refresh(true).catch(fail));
-  setInterval(() => void refresh(false).catch(fail), 1500);
+  listenWindow("online", () => void refresh(true).catch(fail));
+  listenWindow("focus", () => void refresh(true).catch(fail));
+  const poll = setInterval(() => void refresh(false).catch(fail), 1500);
   load();
   void refresh(true).catch(fail);
-  root.dataset.ready = "true";
+  return () => {
+    disposed = true;
+    clearInterval(poll);
+    animation++;
+    disposers.forEach((d) => d());
+    renderer.dispose();
+    root.replaceChildren();
+  };
 }

@@ -1,0 +1,211 @@
+import furlCubeSvg from '../assets/furl-cube.svg?raw';
+import furlWordmarkSvg from '../assets/furl-wordmark.svg?raw';
+import {StorageClient, ensureLegacyWorkspaces, getWorkspace} from '../storage/index.ts';
+import * as D from '../domain/index.ts';
+import {NAV_ICONS} from './icons.ts';
+import {GITHUB_URL} from './links.ts';
+import {mountHome, mountPuzzles, mountCollection, mountNotFound} from './pages.ts';
+import {mountSettings} from './settings.ts';
+import {createBanner, type NoticeBanner} from './undo.ts';
+import {mountWorkspace} from './workspace.ts';
+
+
+export type Crumb = {text: string; href?: string};
+export type PageContext = {
+  /** the `<main>` the page owns */
+  readonly root: HTMLElement;
+  readonly storage: StorageClient;
+  navigate(path: string): void;
+  /** re-renders the current route, e.g. after an undo restored data */
+  refresh(): void;
+  setCrumbs(trail: readonly Crumb[], right?: Crumb): void;
+  /** rewrites the last crumb in place (the workspace tab name) */
+  setCurrent(text: string): void;
+  readonly banner: NoticeBanner;
+  readonly undo: NoticeBanner;
+};
+/** A mounted page; `dispose` runs when the route changes. */
+export type Page = {dispose(): void} | (() => void) | void;
+
+type Route =
+  | {name: 'home'} | {name: 'puzzles'} | {name: 'collection'}
+  | {name: 'setup'; puzzleId: string} | {name: 'workspace'; id: string} | {name: 'settings'; id: string}
+  | {name: 'missing'};
+
+export function parseRoute(path: string): Route {
+  const parts = path.replace(/\/+$/, '').split('/').slice(1).map(decodeURIComponent);
+  const [a, b, c] = parts;
+  if (parts.length === 0) return {name: 'home'};
+  if (a === 'puzzles' && parts.length === 1) return {name: 'puzzles'};
+  if (a === 'puzzles' && c === 'setup' && parts.length === 3) return {name: 'setup', puzzleId: b!};
+  if (a === 'collection' && parts.length === 1) return {name: 'collection'};
+  if (a === 'workspace' && b && parts.length === 2) return {name: 'workspace', id: b};
+  if (a === 'workspace' && b && c === 'settings' && parts.length === 3) return {name: 'settings', id: b};
+  return {name: 'missing'};
+}
+
+const TABS = [
+  {id: 'home', label: 'home', href: '/'},
+  {id: 'puzzles', label: 'puzzles', href: '/puzzles'},
+  {id: 'collection', label: 'collection', href: '/collection'},
+] as const;
+const activeTab = (route: Route) =>
+  route.name === 'home' ? 'home' : route.name === 'puzzles' || route.name === 'setup' ? 'puzzles'
+  : route.name === 'collection' || route.name === 'workspace' || route.name === 'settings' ? 'collection' : '';
+
+const esc = (text: string) => text.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!);
+
+export async function mountApp(root: HTMLElement, storage: StorageClient) {
+  root.innerHTML = `<div class="shell">
+    <div class="site-band"><strong>Welcome to furl!</strong><span class="sep">|</span>v0.2.0<span class="hide-mobile"><span class="sep">|</span>best viewed in any browser</span></div>
+    <div class="page">
+      <header class="banner">
+        <div class="wordmark-wrap">
+          <div class="brand">
+            <span class="brand-cube" role="img" aria-label="furl cube">${furlCubeSvg}</span>
+            <span class="brand-text" role="img" aria-label="furl">${furlWordmarkSvg}</span>
+          </div>
+          <p class="tagline">twisty puzzle algorithms, tried on screen before your hands</p>
+        </div>
+      </header>
+      <div class="stickers" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <nav class="nav-bar" aria-label="Main navigation">
+        ${TABS.map(t => `<a href="${t.href}" class="nav-item" data-link data-tab="${t.id}"><span class="nav-icon" aria-hidden="true">${NAV_ICONS[t.id]}</span><span>${t.label}</span></a>`).join('')}
+        <a href="${GITHUB_URL}" class="nav-item" target="_blank" rel="noopener noreferrer"><span class="nav-icon" aria-hidden="true">${NAV_ICONS.github}</span><span>github</span></a>
+      </nav>
+      <div class="breadcrumb" aria-label="Breadcrumb"></div>
+      <main id="view"></main>
+      <footer class="page-footer">
+        <div class="badges" aria-hidden="true">
+          <div class="badge badge-furl"><span class="badge-top">furl</span><span class="badge-sub">TWISTY PUZZLES</span></div>
+          <div class="badge badge-any"><span class="badge-top">any</span><span class="badge-sub">BROWSER OK</span></div>
+          <div class="badge badge-free"><span class="badge-top">free</span><span class="badge-sub">NO ADS, EVER</span></div>
+        </div>
+      </footer>
+    </div>
+    <div class="site-band site-band-bottom"><strong>furl v0.2.0</strong><span class="sep">|</span>powered by Bend &amp; Three.js<span class="sep">|</span>no ads, ever</div>
+    <div class="undo-slot notice-slot"></div>
+  </div>`;
+
+  const main = root.querySelector<HTMLElement>('#view')!;
+  const crumbBar = root.querySelector<HTMLElement>('.breadcrumb')!;
+  const banner = createBanner(root.querySelector<HTMLElement>('.notice-slot')!);
+  let dispose: (() => void) | undefined;
+  let renderId = 0;
+
+  const setCrumbs = (trail: readonly Crumb[], right?: Crumb) => {
+    crumbBar.classList.toggle('trail-long', trail.length >= 4);
+    const link = (c: Crumb) => `<a class="breadcrumb-link" href="${esc(c.href!)}" data-link>${esc(c.text)}</a>`;
+    crumbBar.innerHTML =
+      `<span class="crumb-lead">you are here:</span>` +
+      trail.map((c, i) => {
+        const last = i === trail.length - 1;
+        const node = c.href ? link(c) : `<span class="${last ? 'breadcrumb-current' : 'breadcrumb-plain'}">${esc(c.text)}</span>`;
+        return (i ? '<span class="crumb-sep">»</span>' : '') + `<span class="crumb${i === 0 ? ' crumb-root' : ''}">${node}</span>`;
+      }).join('') +
+      (right ? `<span class="crumb-right">${link(right)}</span>` : '');
+  };
+  const setCurrent = (text: string) => {
+    const current = crumbBar.querySelector('.breadcrumb-current');
+    if (current) current.textContent = text;
+  };
+
+  const ctx: PageContext = {
+    root: main, storage, banner, undo: banner, setCrumbs, setCurrent,
+    navigate: path => go(path),
+    refresh: () => void render(),
+  };
+
+  async function render() {
+    const id = ++renderId;
+    dispose?.();
+    dispose = undefined;
+    banner.clearNotices();
+    main.replaceChildren();
+    root.dataset.ready = 'false';
+    const route = parseRoute(location.pathname);
+    // sequences that arrive later (a first sync of v0.1.0 data) create the migrated workspace without delaying this page
+    if (route.name === 'home' || route.name === 'collection')
+      void ensureLegacyWorkspaces(storage).then(created => { if (created.length && id === renderId) void render(); });
+    for (const tab of root.querySelectorAll<HTMLAnchorElement>('[data-tab]')) {
+      if (tab.dataset.tab === activeTab(route)) tab.setAttribute('aria-current', 'page');
+      else tab.removeAttribute('aria-current');
+    }
+    let page: Page;
+    const furl: Crumb = {text: 'furl', href: '/'};
+    try {
+    switch (route.name) {
+      case 'home':
+        setCrumbs([furl, {text: 'home'}]);
+        page = await mountHome(ctx);
+        break;
+      case 'puzzles':
+        setCrumbs([furl, {text: 'puzzles'}]);
+        page = await mountPuzzles(ctx);
+        break;
+      case 'collection':
+        setCrumbs([furl, {text: 'collection'}]);
+        page = await mountCollection(ctx);
+        break;
+      case 'setup': {
+        const puzzle = D.getPuzzle(route.puzzleId);
+        if (!puzzle) {
+          setCrumbs([furl, {text: 'puzzles', href: '/puzzles'}, {text: 'not found'}]);
+          page = mountNotFound(ctx);
+          break;
+        }
+        setCrumbs([furl, {text: 'puzzles', href: '/puzzles'}, {text: puzzle.name, href: undefined}, {text: 'setup'}]);
+        page = mountSettings(ctx, {mode: 'setup', puzzle});
+        break;
+      }
+      case 'settings':
+      case 'workspace': {
+        const workspace = getWorkspace(route.id);
+        if (!workspace) {
+          setCrumbs([furl, {text: 'collection', href: '/collection'}, {text: 'not found'}]);
+          page = mountNotFound(ctx);
+          break;
+        }
+        const trail: Crumb[] = [furl, {text: 'collection', href: '/collection'}, {text: workspace.name, href: route.name === 'settings' ? `/workspace/${workspace.id}` : undefined}];
+        if (route.name === 'settings') {
+          setCrumbs([...trail, {text: 'settings'}], {text: '« workspace', href: `/workspace/${workspace.id}`});
+          page = mountSettings(ctx, {mode: 'settings', workspace});
+        } else {
+          setCrumbs([...trail, {text: 'composer'}], {text: 'settings', href: `/workspace/${workspace.id}/settings`});
+          page = await mountWorkspace(main, storage, workspace, {setCrumb: setCurrent}, banner);
+        }
+        break;
+      }
+      default:
+        setCrumbs([furl, {text: 'not found'}]);
+        page = mountNotFound(ctx);
+    }
+    } catch (error) {
+      // e.g. saved workspaces written by a newer version: say so in the banner, and leave them untouched
+      setCrumbs([furl, {text: 'error'}]);
+      banner.error(error instanceof Error ? error.message : String(error));
+      page = mountNotFound(ctx);
+    }
+    const stop = typeof page === 'function' ? page : page ? () => page.dispose() : undefined;
+    if (id !== renderId) { stop?.(); return; } // a newer navigation superseded this one while it mounted
+    dispose = stop;
+    document.title = route.name === 'home' ? 'furl' : `furl: ${route.name}`;
+    root.dataset.ready = 'true';
+  }
+
+  function go(path: string) {
+    if (path === location.pathname + location.search) return;
+    history.pushState(null, '', path);
+    void render().then(() => window.scrollTo(0, 0));
+  }
+
+  root.addEventListener('click', event => {
+    const a = (event.target as Element).closest<HTMLAnchorElement>('a[data-link]');
+    if (!a || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    go(new URL(a.href).pathname);
+  });
+  window.addEventListener('popstate', () => void render());
+  await ensureLegacyWorkspaces(storage);
+  await render();
+}

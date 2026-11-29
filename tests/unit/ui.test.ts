@@ -8,6 +8,7 @@ import {
   referenceAlias,
   escapeHtml,
 } from "../../src/ui/helpers.ts";
+import { createBanner } from "../../src/ui/undo.ts";
 import type { Entry } from "../../src/storage/index.ts";
 const entry: Entry = {
   version: 1,
@@ -52,14 +53,82 @@ describe("workspace helpers", () => {
   });
   test("makes display names usable as aliases", () => {
     expect(referenceAlias("3×3 setup")).toBe("sequence_3_3_setup");
+    expect(referenceAlias("sune-left")).toBe("sune-left");
   });
   test("resolves library entries by exact name or sanitized alias", () => {
     const spaced: Entry = { ...entry, id: "spaced", name: "T perm" };
-    expect(findLibraryEntryByAlias([entry, spaced], "Setup")).toEqual(entry);
-    expect(findLibraryEntryByAlias([entry, spaced], "T_perm")).toEqual(spaced);
-    expect(findLibraryEntryByAlias([entry, spaced], "Set")).toBeUndefined();
+    const kebab: Entry = { ...entry, id: "kebab", name: "sune-left" };
+    expect(findLibraryEntryByAlias([entry, spaced, kebab], "Setup")).toEqual(entry);
+    expect(findLibraryEntryByAlias([entry, spaced, kebab], "T_perm")).toEqual(spaced);
+    expect(findLibraryEntryByAlias([entry, spaced, kebab], "sune-left")).toEqual(kebab);
+    expect(findLibraryEntryByAlias([entry, spaced, kebab], "Set")).toBeUndefined();
   });
   test("escapes user text", () => {
     expect(escapeHtml("<a>&")).toBe("&lt;a&gt;&amp;");
+  });
+});
+
+describe("generic notice banner", () => {
+  function fakeSlot() {
+    const makeEl = (tag: string) => {
+      const attrs = new Map<string, string>();
+      const el: any = {
+        tagName: tag.toUpperCase(),
+        className: "",
+        dataset: {} as Record<string, string>,
+        textContent: "",
+        children: [] as any[],
+        onclick: null as (() => void) | null,
+        setAttribute(k: string, v: string) { attrs.set(k, v); },
+        getAttribute(k: string) { return attrs.get(k) ?? null; },
+        append(...nodes: any[]) { this.children.push(...nodes); },
+        replaceChildren(...nodes: any[]) { this.children = [...nodes]; },
+      };
+      return el;
+    };
+    const prevDoc = (globalThis as any).document;
+    const prevWin = (globalThis as any).window;
+    (globalThis as any).document = { createElement: makeEl };
+    (globalThis as any).window = { setTimeout: globalThis.setTimeout };
+    return {
+      slot: makeEl("div"),
+      restore() {
+        (globalThis as any).document = prevDoc;
+        (globalThis as any).window = prevWin;
+      },
+    };
+  }
+
+  test("renders error, warn, and undo banners with proper roles, prefixes, dismiss, and clearNotices", () => {
+    const { slot, restore } = fakeSlot();
+    try {
+      const banner = createBanner(slot);
+      banner.error("something broke");
+      expect(slot.children).toHaveLength(1);
+      expect(slot.children[0].dataset.kind).toBe("error");
+      expect(slot.children[0].getAttribute("role")).toBe("alert");
+      expect(slot.children[0].children[0].textContent).toBe("■ something broke");
+      // dismiss button clears the error
+      slot.children[0].children[1].onclick();
+      expect(slot.children).toHaveLength(0);
+
+      banner.warn("careful");
+      expect(slot.children[0].dataset.kind).toBe("warn");
+      expect(slot.children[0].children[0].textContent).toBe("▲ careful");
+      banner.clearNotices();
+      expect(slot.children).toHaveLength(0);
+
+      let undone = false;
+      banner.undo("workspace deleted", () => { undone = true; });
+      expect(slot.children[0].dataset.kind).toBe("undo");
+      // clearNotices preserves active undo banners across navigation
+      banner.clearNotices();
+      expect(slot.children).toHaveLength(1);
+      slot.children[0].children[1].onclick();
+      expect(undone).toBe(true);
+      expect(slot.children).toHaveLength(0);
+    } finally {
+      restore();
+    }
   });
 });

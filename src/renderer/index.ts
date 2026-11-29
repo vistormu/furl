@@ -1,4 +1,42 @@
+import * as THREE from 'three';
+import {CUBOID_STICKER_COLORS} from '../domain/cuboid.ts';
+import {
+  applyMove3x3x2, DOMINO_FAMILIES, PIECE_BY_ID_3X3X2, PIECES_3X3X2, registerDominoRenderer, SOLVED_3X3X2,
+} from '../domain/puzzle3x3x2.ts';
+import {registerPuzzleRenderer} from '../domain/puzzles.ts';
+import {CubeRenderer as CubeRendererClass} from './renderer.ts';
+import {createCuboidVisualSpec, PuzzleSceneRenderer} from './scene.ts';
+
+registerPuzzleRenderer('3x3x3', options => new CubeRendererClass(options as never) as never);
+
+const dominoVisualSpec = createCuboidVisualSpec({
+  pieces: PIECES_3X3X2,
+  pieceById: PIECE_BY_ID_3X3X2,
+  colors: CUBOID_STICKER_COLORS,
+  halfExtents: [1.5, 1.0, 1.5],
+  solvedState: () => SOLVED_3X3X2,
+  applyMove: applyMove3x3x2,
+  turnDef: family => {
+    const spec = DOMINO_FAMILIES[family];
+    if (!spec) return undefined;
+    return {
+      axis: new THREE.Vector3(...spec.axisVec),
+      layers: spec.layers,
+      sign: spec.sign,
+      stepAngle: (2 * Math.PI) / spec.order,
+    };
+  },
+  viewHalf: 2.55,
+});
+
+const createDominoRenderer = (options: Parameters<typeof registerDominoRenderer>[0] extends (o: infer O) => unknown ? O : never) =>
+  new PuzzleSceneRenderer(dominoVisualSpec, options);
+
+registerDominoRenderer(createDominoRenderer);
+registerPuzzleRenderer('3x3x2', createDominoRenderer);
+
 export {CubeRenderer, createCubeRenderer, STICKER_COLORS, type CubeRendererOptions, type TurnAnimation} from './renderer.ts';
+export {createCuboidVisualSpec, PuzzleSceneRenderer, type CuboidTurnDef, type CuboidVisualConfig, type PieceVisual, type PuzzleVisualSpec} from './scene.ts';
 export {CAMERA_DISTANCE, CANONICAL_DIRECTIONS, canonicalUp, nearestCanonical, nearestCanonicalPose, stepCanonical, stepPose, type CameraPose, type CameraStep} from './camera.ts';
 export {ALL_STICKERS, parseSticker, stickerId, type StickerId} from './stickers.ts';
 export {computePiecePoses, restingPoses, TURN_GEOMETRY, type Pose, type TurnPose} from './poses.ts';

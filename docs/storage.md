@@ -10,7 +10,7 @@ sequence, device and operation identities are independent UUIDs generated before
 
 a saved entry carries schema version, puzzle identity, notation version, optional display name, expression text and an ordered binding list. local bindings preserve their names and expression text. library bindings preserve an alias and the target sequence identity. source text is retained; generated ASTs, research numeric IDs and rendered transforms are not the persistence format.
 
-versions start at one. the reference codec supports only schema/notation one and the initial `3x3x3` puzzle. unknown versions are rejected without overwriting the original data. each future migration must be explicit and tested; a failed decode must never silently start a fresh library. stable stored identities are mapped to temporary puzzle/compiler IDs only at the domain boundary.
+versions start at one. the reference codec supports only schema/notation one and registered puzzles (`3x3x3`, or `3x3x3:<workspaceUuid>` for one workspace's library). unknown versions are rejected without overwriting the original data. each future migration must be explicit and tested; a failed decode must never silently start a fresh library. stable stored identities are mapped to temporary puzzle/compiler IDs only at the domain boundary.
 
 ## browser state
 
@@ -23,6 +23,14 @@ the logical browser record contains the device identity, last confirmed server r
 5. terminally rejected saves remain in recovery state with their payload and reason. they are not treated as confirmed entries or silently reapplied to dependents. editing starts a local draft; an explicit retry creates a new operation identity and revalidates against current server state.
 
 transport retries reuse the original operation identity and identical payload. rejected-intent retries use a new identity because they are a new request for validation after circumstances may have changed.
+
+### workspaces and the visitor counter
+
+saved named workspaces live outside the synced library and never touch the frozen v1 sequence codec. the browser keeps them in `localStorage` under `furl.workspaces.v1`: `{version: 1, workspaces: [...]}`, each with `id`, `puzzleId`, `name`, `background` (`#rrggbb`), `defaultView`, the ordered `primitives` (`symbol` plus legal-move id) and its own open-tab state (`tabState`: tabs, active tab, library open). `?reset=1` clears it with the rest of local storage and returns to `/`. each workspace has its own sequence library: its entries carry `puzzle: "<puzzleId>:<workspaceUuid>"` (the codec also still accepts a bare puzzle id: v0.1.0 sequences, drafts and `furl.tabs.v1` tabs with the bare key move on first visit into one migrated workspace whose `libraryKey` is that bare id, and every new workspace gets its own key), so same-puzzle workspaces never share sequences and a saved reference cannot cross libraries. a draft recovered from IndexedDB opens only in a workspace that does not already have it open.
+
+workspace primitives map letter-only symbols to puzzle legal-move ids (symbols are letters only because the lexer reads trailing digits as counts). the sequence compiler indexes each workspace's primitive table directly so expanded turns keep the workspace's own symbols, and resolves each index into its view-relative physical move at the puzzle-engine and renderer boundary.
+
+the home page's visitor counter is one SQLite row (`visitors`, `id = 1`) beside the library tables: `GET /api/visitors` returns `{count}`, same-origin `POST /api/visitors` increments it and returns the new value. the browser posts once per session (`sessionStorage`), then only reads; offline it shows the last count it saw. `/api/*` is never cached by the service worker, and unknown paths without a file extension get the app shell so client routes survive a reload.
 
 ## server transaction
 

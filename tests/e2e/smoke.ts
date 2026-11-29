@@ -2,8 +2,15 @@ import { strict as assert } from "node:assert";
 import type { Page } from "playwright";
 import { NAV } from './kit.mts';
 export default async function smoke(page: Page, url: string, errors: string[]) {
+  // the site opens on the home page; a workspace is created from the puzzles grid
   await page.goto(url, NAV);
   await page.waitForSelector('#app[data-ready="true"]');
+  assert.equal(await page.getByRole("heading", { level: 1 }).count(), 1);
+  await page.getByRole("link", { name: "open puzzles »", exact: true }).click();
+  await page.getByRole("link", { name: "3×3×3", exact: true }).click();
+  await page.getByRole("button", { name: "create workspace »", exact: true }).click();
+  await page.locator(".sequences").waitFor();
+  assert.match(new URL(page.url()).pathname, /^\/workspace\/[0-9a-f-]{36}$/);
   assert.equal(
     await page.getByRole("region", { name: "sequences", exact: true }).count(),
     1,
@@ -108,14 +115,15 @@ export default async function smoke(page: Page, url: string, errors: string[]) {
   await page.getByRole("tab", { name: "Open library" }).click();
   assert.equal(await row.getAttribute("aria-selected"), "true");
   // ?reset=1 starts from scratch: local storage and the furl-v1 database are wiped, and the flag leaves the URL
-  const before = await page.evaluate(() => localStorage.getItem("furl.tabs.v1"));
-  assert.ok(before && before.includes(entryName), "the open tab was recovered locally");
+  const before = await page.evaluate(() => localStorage.getItem("furl.workspaces.v1"));
+  assert.ok(before && before.includes(entryName), "the open tab was recovered locally, inside its workspace");
   await page.goto(new URL("?reset=1", page.url()).href, NAV);
   await page.waitForSelector('#app[data-ready="true"]');
   assert.equal(new URL(page.url()).searchParams.has("reset"), false, "reset flag stripped from the URL");
-  await page.locator(".library").waitFor({ state: "visible" });
-  assert.equal(await editor.isHidden(), true, "reset returns to the library view");
-  assert.equal(await page.evaluate(() => localStorage.getItem("furl.tabs.v1")?.includes("ui invalid") ?? false), false);
+  assert.equal(new URL(page.url()).pathname, "/", "reset returns to the home page");
+  assert.equal(await page.getByRole("heading", { level: 1 }).count(), 1);
+  assert.equal(await page.evaluate(() => localStorage.getItem("furl.workspaces.v1")), null, "reset wipes saved workspaces");
+  assert.equal(await page.evaluate(() => localStorage.getItem("furl.tabs.v1")), null);
   // ?reset=1 must also finish while a second tab still holds the database open
   const other = await page.context().newPage();
   try {

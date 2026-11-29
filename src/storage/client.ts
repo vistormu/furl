@@ -1,4 +1,4 @@
-import {decodeEntry,decodeOperation,decodeReceipt,decodeSnapshot,canonical,uuid,type Entry,type Operation,type Receipt,type Snapshot,type Draft,type RecordValue} from './codec';
+import {decodeEntry,decodeOperation,decodeReceipt,decodeSnapshot,canonical,uuid,puzzleKey,type Entry,type Operation,type Receipt,type Snapshot,type Draft,type RecordValue} from './codec';
 import {decide,validate,incomingDraft,checkpoint} from './domain';
 export type Outgoing={operation:Operation;status:'pending'|'acknowledged'|'rejected';receipt?:Receipt;error?:string};
 export type LocalState={version:1;deviceId:string;revision:number;records:RecordValue[];outbox:Outgoing[];draft:Draft|null;activeId:string|null};
@@ -35,7 +35,7 @@ export class StorageClient{
     const operation:Operation={version:1,id:crypto.randomUUID(),deviceId:state.deviceId,kind:'put',entry:decoded};const decision=decide(projection(state).library,operation);if(!decision.accepted)throw new Error(decision.reason);
     state.outbox.push({operation,status:'pending'});state.activeId=decoded.id;if(state.draft?.entry.id===entry.id&&canonical(state.draft.entry)===canonical(decoded))state.draft=null;return operation.id;
   });}
-  async deleteEntry(id:string){uuid(id);return this.queued(state=>{const operation:Operation={version:1,id:crypto.randomUUID(),deviceId:state.deviceId,kind:'delete',entryId:id,puzzle:'3x3x3'};const decision=decide(projection(state).library,operation);if(!decision.accepted)throw new Error(`${decision.reason}: ${decision.dependents.join(',')}`);state.outbox.push({operation,status:'pending'});return operation.id;});}
+  async deleteEntry(id:string,puzzle='3x3x3'){uuid(id);puzzleKey(puzzle);return this.queued(state=>{const operation:Operation={version:1,id:crypto.randomUUID(),deviceId:state.deviceId,kind:'delete',entryId:id,puzzle};const decision=decide(projection(state).library,operation);if(!decision.accepted)throw new Error(`${decision.reason}: ${decision.dependents.join(',')}`);state.outbox.push({operation,status:'pending'});return operation.id;});}
   async retryRejected(operationId:string){return this.queued(state=>{const at=state.outbox.findIndex(row=>row.operation.id===operationId);if(at<0)throw new Error('missing recovery');const old=state.outbox[at]!;if(old.status!=='rejected')return old.operation.id;const operation={...old.operation,id:crypto.randomUUID()};const decision=decide(projection(state).library,operation);if(!decision.accepted)throw new Error(decision.reason);state.outbox.splice(at,1);state.outbox.push({operation,status:'pending'});return operation.id;});}
   async apply(raw:unknown){const snapshot=decodeSnapshot(raw),integrity=validate(snapshot.records.filter(r=>!r.deleted).map(r=>r.entry!));if(!integrity.valid)throw new Error('invalid remote library');
     return this.change(state=>{

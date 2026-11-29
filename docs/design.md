@@ -12,7 +12,9 @@ the `foundation` page is agreed: six interface colors (ink, paper, shade, white,
 
 the logo is the cube after `F U R L` from solved (yellow up, blue front, red right) to the left of the "furl" wordmark; the cube alone is the favicon. both are components in `foundation`, and both the cube and the "furl" wordmark are exported svg artwork from figma rather than css-stroked text.
 
-the outer viewport uses the tiled blue-square background, and the centered 860px column sits on a solid `navy` band narrower than the viewport so the top and bottom plain-text site info strips sit on solid `navy` (top: `Welcome to furl! | v0.1 | best viewed in any browser`; bottom: `furl v0.1 | powered by Bend & Three.js | no ads, ever`). the outer page frame uses `A5`'s 2px white top-left bevel, 3px dark bottom-right bevel and 8px hard drop shadow. inside the top of the page sit the banner with the logo, the sticker strip, the `A4`-style navy-gradient nav bar (only `home` active for now), and the warm-tinted breadcrumb strip indicating the active puzzle (`you are here: furl » 3×3×3 » ...`).
+the outer viewport uses the tiled blue-square background, and the centered 860px column sits on a solid `navy` band narrower than the viewport so the top and bottom plain-text site info strips sit on solid `navy` (top: `Welcome to furl! | v0.2.0 | best viewed in any browser`; bottom: `furl v0.2.0 | powered by Bend & Three.js | no ads, ever`). the outer page frame uses `A5`'s 2px white top-left bevel, 3px dark bottom-right bevel and 8px hard drop shadow. inside the top of the page sit the banner with the logo, the sticker strip, the `A4`-style navy-gradient nav bar (`home`, `puzzles`, `collection`, `github`, each with its own vector icon and a yellow active tab), and the warm-tinted breadcrumb strip (`you are here: furl » ...`, with a right-aligned `settings` or `« workspace` link inside a puzzle workspace).
+
+the site has four top-level views sharing that chrome: `home` (a classic 2000s portal with a full-width hero and static 3d analytics preview, a left sidebar with `news`, `specs` and `visitors`, and a right main column with `what furl does` and `sequence notation`, stacking main content before sidebar on phone), `puzzles` (a 3-column desktop / 2-column phone grid of available puzzle definitions showing only a sunken thumbnail well and puzzle name with no filler text), `collection` (a grid of the user's saved named puzzle workspaces, each reflecting its chosen well background color and puzzle-type tag, plus `+ new puzzle`), and the unified `setup` / `workspace settings` screen. both `setup` and `workspace settings` share one layout: a `workspace` box (`name` field, `background` color trigger opening an `A5` 2000s color picker with a sunken 2d saturation/value square, vertical hue slider, live swatch and 4×2 presets, `default view` selector that also orients the workspace's primitive faces, and a bottom right-aligned action row with `create workspace »` on setup or `reset defaults` and `delete workspace` on settings) above a puzzle-agnostic `primitives` box (3d preview well with d-pad and `►` playback readout on the left that animates and holds the moved state, sunken 2-column `symbol` / `move` table preloaded with that puzzle's sane defaults where every row can be edited inline or removed, and an inline `symbol` + `select legal move` + `+ add` bar on the right). destructive actions (deleting a sequence, removing a primitive, resetting defaults, deleting a workspace) execute immediately and show a navy, yellow-bordered undo banner for ~5 s with an ink-on-paper `undo` button ([web](/Users/vistor/piwa/hall/rulebooks/web.md)).
 
 the workspace has no page title and no save or discard buttons. it consists of two boxed sections: `sequences` (blue header) and `cube view` (green header). interface text says only what the user needs: no subtitles, counts or status lines that restate what is visible.
 
@@ -50,3 +52,14 @@ approved frames on `app` (`https://www.figma.com/design/4LiMuy5krWmmXFkplwKqfh/f
 - `workspace · mobile`: `?node-id=114-84432`
 - `workspace · mobile · analytics`: `?node-id=114-84604`
 - `workspace · mobile · library`: `?node-id=114-84813`
+- `home · desktop`: `?node-id=137-84622`
+- `home · mobile`: `?node-id=138-91403`
+- `puzzles · desktop`: `?node-id=142-91456`
+- `puzzles · mobile`: `?node-id=142-99260`
+- `collection · desktop`: `?node-id=142-99542`
+- `collection · mobile`: `?node-id=142-107417`
+- `setup · desktop`: `?node-id=144-105052`
+- `setup · mobile`: `?node-id=144-106040`
+- `workspace · settings · desktop`: `?node-id=145-111874`
+- `workspace · settings · mobile`: `?node-id=145-112842`
+- `workspace · settings · color picker`: `?node-id=149-118712`

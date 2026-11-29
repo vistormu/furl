@@ -1,6 +1,7 @@
 import { StorageClient } from "./storage/index.ts";
-import { mountWorkspace } from "./ui/workspace.ts";
+import { mountApp } from "./ui/app.ts";
 import "./styles/workspace.css";
+import "./styles/pages.css";
 
 const DATABASE = "furl-v1";
 
@@ -24,12 +25,13 @@ async function resetLocalState() {
     for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister();
   if ("caches" in globalThis) for (const key of await caches.keys()) await caches.delete(key);
   url.searchParams.delete("reset");
-  history.replaceState(null, "", url.pathname + url.search + url.hash);
+  // saved workspaces are gone, so no workspace route can still be valid: start at home
+  history.replaceState(null, "", "/");
 }
 
 await resetLocalState();
 const app = document.getElementById("app")!;
 const storage = await new StorageClient(DATABASE).open();
-await mountWorkspace(app, storage);
+await mountApp(app, storage);
 if ("serviceWorker" in navigator)
   void navigator.serviceWorker.register("/sw.js").catch(() => {});

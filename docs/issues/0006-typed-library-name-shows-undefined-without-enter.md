@@ -1,6 +1,6 @@
 # typing a full library sequence name without pressing enter shows undefined
 
-status: open
+status: done in v0.1.0
 
 typing the full name of a saved sequence from the library without pressing enter displays it as undefined instead of resolving the sequence.
 

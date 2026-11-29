@@ -4,7 +4,7 @@ furl helps the owner derive solutions to twisty puzzles by composing sequences a
 
 ## organization
 
-the app is organized by puzzle. each puzzle has its own move rules, piece identities and saved sequences. the first version supports only the 3×3×3. later intended families include other ordinary cubes, cuboids, bandaged puzzles and crazy cubes; exact variants remain open.
+the app is organized by puzzle and named workspace. each puzzle defines its own geometry, piece identities, orientation rules, legal moves and default primitives. users can create multiple named workspaces per puzzle, each with its own saved sequence library, background color, default view (which orients its primitive faces) and editable primitive table. the first version ships with the 3×3×3; later intended families include other ordinary cubes, cuboids, bandaged puzzles and crazy cubes.
 
 the 3×3×3 limits release content, not the app's puzzle model. piece types, orientation rules, notation, move legality and geometry belong to each puzzle definition rather than being assumed globally. implementing later puzzle families is outside the first version.
 
@@ -126,4 +126,4 @@ search-based sequence optimization may be considered later; it has no defined im
 
 analytics may later focus on one piece type at a time (for example only edges, while the rest of the puzzle may scramble), using the piece types each puzzle defines rather than a 3×3×3 list.
 
-user-defined puzzle notation and turn aliases (binding bare move symbols to specific geometric cuts, axes, deep layers or compound turns, e.g. for puzzles without established standard notation like curvy copters or pitcher insanity, or custom shorthands on cubes) may be added with later puzzle families; in the first version, `$name` covers custom shorthands on the 3×3×3 while the puzzle-owned primitive catalog keeps the boundary clean for user-editable notation tables later.
+each workspace's primitive table maps custom letter-only symbols to the puzzle's legal moves; expanded turn strips keep the workspace's own symbols and resolve them relative to the workspace's default view at execution and rendering time.

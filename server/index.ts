@@ -12,6 +12,23 @@ export function createServer(distDir:string, options:{dbPath?:string;port?:numbe
     if(path==='/healthz'&&(request.method==='GET'||request.method==='HEAD')){
       return new Response(request.method==='HEAD'?null:'ok\n',{status:200,headers:{'cache-control':'no-store','content-type':'text/plain'}});
     }
+    const sameOrigin=()=>{
+      const proto=request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
+      const host=request.headers.get('x-forwarded-host')?.split(',')[0]?.trim()??url.host;
+      return !request.headers.has('origin')||request.headers.get('origin')===(proto?`${proto}://${host}`:url.origin);
+    };
+    if(path==='/api'||path.startsWith('/api/')){
+      const headers={'cache-control':'no-store'};
+      if(path==='/api/visitors'){
+        if(request.method==='GET')return Response.json({count:store.getVisitors()},{headers});
+        if(request.method==='POST'){
+          if(!sameOrigin())return new Response('origin rejected',{status:403,headers});
+          return Response.json({count:store.recordVisit()},{headers});
+        }
+        return new Response(null,{status:405,headers});
+      }
+      return new Response('not found',{status:404,headers});
+    }
     if(path.startsWith('/sync/')) {
       const headers={'cache-control':'no-store'};
       try {
@@ -28,7 +45,9 @@ export function createServer(distDir:string, options:{dbPath?:string;port?:numbe
       }catch(error){return Response.json({error:String(error)},{status:400,headers});}
     }
     if(request.method!=='GET'&&request.method!=='HEAD')return new Response(null,{status:405});
-    const target=resolve(root,`.${decodeURIComponent(path==='/'?'/index.html':path)}`);
+    // client-side routes (no file extension, not an asset path) get the app shell; missing assets stay 404
+    const isRoute=path==='/'||(!path.startsWith('/assets/')&&!/\.[^/]+$/.test(path));
+    const target=resolve(root,`.${isRoute?'/index.html':decodeURIComponent(path)}`);
     if(!target.startsWith(root+sep))return new Response(null,{status:403});
     const file=Bun.file(target);if(!await file.exists())return new Response('not found',{status:404});
     const headers:Record<string,string>={};

@@ -1,6 +1,6 @@
 # focusing any text field on a phone zooms the viewport
 
-status: open
+status: done in v0.1.0
 
 tapping any text field on a phone focuses it and triggers automatic browser viewport zoom.
 

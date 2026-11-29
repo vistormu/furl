@@ -7,7 +7,7 @@ export type HighlightKind =
 export type HighlightToken = {readonly kind: HighlightKind; readonly start: number; readonly end: number};
 
 const isLetter = (c: string) => /^[\p{L}_]$/u.test(c);
-const isNameChar = (c: string) => /^[\p{L}\p{Nd}_]$/u.test(c);
+const isNameChar = (c: string) => /^[\p{L}\p{Nd}_-]$/u.test(c);
 const isDigit = (c: string) => c >= '0' && c <= '9';
 
 /**

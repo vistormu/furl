@@ -104,8 +104,17 @@ describe('diagnostics use half-open UTF-16 ranges', () => {
 });
 
 describe('unicode identifiers', () => {
-  test.each(['setup', 'A2', '_temp', 'α', '变量٣', '𐐀a', 'Ünï'])('%s', name => {
+  test.each(['setup', 'A2', '_temp', 'sune-left', 'a-1-b', 'α', '变量٣', '𐐀a', 'Ünï'])('%s', name => {
     expect(text(`$${name} = R\n$${name} U`)).toBe('R U');
+  });
+  test('kebab-case names work in definitions, references, and highlighting while negative counts stay rejected', () => {
+    expect(text("$sune-left = R U R' U'\n$sune-left F $sune-left'")).toBe("R U R' U' F U R U' R'");
+    expect(firstError('(R U)-1').code).toBe('bad-character');
+    expect(firstError('$-leading = R').code).toBe('expected-name');
+    const input = '$sune-left = R U\n$sune-left';
+    expect(tokenizeForHighlight(input).map(t => `${t.kind}:${input.slice(t.start, t.end)}`)).toEqual([
+      'definition:$sune-left', 'assign:=', 'move:R', 'move:U', 'reference:$sune-left',
+    ]);
   });
   test('names are case sensitive', () => {
     expect(firstError('$Setup = R\n$setup').code).toBe('unresolved-name');

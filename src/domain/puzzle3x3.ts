@@ -141,6 +141,8 @@ export type PieceCycle = readonly number[];
 export type CycleAnalysis = {
   /** true when the state equals solved */
   readonly identity: boolean;
+  /** all non-trivial cycles across all orbits (used by puzzle-agnostic analytics) */
+  readonly cycles: ReadonlyArray<{readonly orbit: Orbit; readonly cycle: PieceCycle}>;
   readonly corners: readonly PieceCycle[];
   readonly edges: readonly PieceCycle[];
   readonly centers: readonly PieceCycle[];
@@ -178,6 +180,11 @@ export function analyzeEffect(state: CubeState3x3): CycleAnalysis {
   const affected = [...corners.affected, ...edges.affected, ...centers.affected];
   return {
     identity: affected.length === 0,
+    cycles: [
+      ...corners.cycles.map(cycle => ({orbit: 'CORNERS' as const, cycle})),
+      ...edges.cycles.map(cycle => ({orbit: 'EDGES' as const, cycle})),
+      ...centers.cycles.map(cycle => ({orbit: 'CENTERS' as const, cycle})),
+    ],
     corners: corners.cycles,
     edges: edges.cycles,
     centers: centers.cycles,

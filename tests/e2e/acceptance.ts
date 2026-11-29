@@ -15,7 +15,8 @@ const seed = (page: Page, entries: object[]) => page.evaluate(async (list) => {
   for (const entry of list)
     if (!(await (await fetch('/sync/mutations', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({version: 1, id: crypto.randomUUID(), deviceId: crypto.randomUUID(), kind: 'put', entry})})).json()).status.startsWith('accepted')) throw Error('seed rejected');
 }, entries);
-const entryOf = (name: string, expression: string, bindings: object[] = []) => ({version: 1, id: crypto.randomUUID(), puzzle: '3x3x3', notation: 1, name, expression, bindings});
+let libraryKey = '3x3x3'; // the open workspace's own library, set once the app is open
+const entryOf = (name: string, expression: string, bindings: object[] = []) => ({version: 1, id: crypto.randomUUID(), puzzle: libraryKey, notation: 1, name, expression, bindings});
 
 const section = async (label: string, run: () => Promise<void>) => {
   try { await run(); } catch (e) { (e as Error).message = `[${label}] ${(e as Error).message}`; throw e; }
@@ -28,6 +29,7 @@ const reset = async (app: App) => { // a clean untitled tab with no leftovers fr
 
 export default async function acceptance(page: Page, url: string, errors: string[]) {
   const app = await new App(page, url).open();
+  libraryKey = app.libraryKey;
 
   await section('1 opens solved in library, composer available via new sequence', async () => {
     assert.equal(await page.locator('.library').isVisible(), true);
@@ -516,7 +518,7 @@ export default async function acceptance(page: Page, url: string, errors: string
   await section('13 deletion of a referenced sequence is blocked; cycles are ordinary errors', async () => {
     await app.openLibrary();
     await app.row(A).getByRole('button', {name: `Delete ${A}`, exact: true}).click();
-    await until('blocked with the dependent named', () => page.locator('.library-message').textContent(), t => !!t && t.includes(B));
+    await until('blocked with the dependent named', () => page.locator('.notice-banner[data-kind="error"]').textContent(), t => !!t && t.includes(B));
     assert.equal(await app.row(A).count(), 1);
     await app.tab(A).evaluate(press);
     await app.type('');
@@ -589,7 +591,7 @@ export default async function acceptance(page: Page, url: string, errors: string
     const browser = page.context().browser() as Browser;
     const other = await browser.newContext({viewport: {width: 1280, height: 900}});
     try {
-      const remote = await new App(await other.newPage(), url).open();
+      const remote = await new App(await other.newPage(), url).open(app);
       const shared = uniqueName('cf');
       await reset(app);
       await app.name(shared, 'R');
@@ -651,7 +653,7 @@ export default async function acceptance(page: Page, url: string, errors: string
     const browser = page.context().browser() as Browser;
     const other = await browser.newContext({viewport: {width: 1280, height: 900}});
     try {
-      const remote = await new App(await other.newPage(), url).open();
+      const remote = await new App(await other.newPage(), url).open(app);
       const syntax = uniqueName('se'), undef = uniqueName('ue'), loopA = uniqueName('ca'), loopB = uniqueName('cb');
       await reset(app);
       await app.name(syntax, 'R (');
@@ -701,7 +703,7 @@ export default async function acceptance(page: Page, url: string, errors: string
       await page.evaluate(() => window.dispatchEvent(new Event('online')));
       await app.openLibrary();
       await until('X restored after the rejection', () => app.row(x).count(), n => n === 1, 15000);
-      const text = await until('explanation shown', () => page.locator('.library, .storage-error').allInnerTexts().then(t => t.join(' ')), t => /reject|used by|depend|protect/i.test(t), 15000);
+      const text = await until('explanation shown', () => page.locator('.library, .notice-banner').allInnerTexts().then(t => t.join(' ')), t => /reject|used by|depend|protect/i.test(t), 15000);
       assert.ok(text.includes(dep) || /reject|used by|depend|protect/i.test(text), 'the app explains why');
       const server = await page.evaluate(async (n: string) => (await (await fetch('/sync/snapshot')).json()).records.find((r: any) => r.entry?.name === n), x);
       assert.equal(server?.deleted ?? false, false, 'X stays intact on the homelab');
@@ -819,12 +821,12 @@ export default async function acceptance(page: Page, url: string, errors: string
     await app.type('R U');
     // keep the shared server small: delete dependents before their targets (chain head to tail, caller before its links)
     const doomed = [caller, ...targets, ...[...links].reverse()] as ReturnType<typeof entryOf>[];
-    await page.evaluate(async (ids) => {
+    await page.evaluate(async ({ids, key}) => {
       for (const entryId of ids) {
-        const r = await (await fetch('/sync/mutations', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({version: 1, id: crypto.randomUUID(), deviceId: crypto.randomUUID(), kind: 'delete', entryId, puzzle: '3x3x3'})})).json();
+        const r = await (await fetch('/sync/mutations', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({version: 1, id: crypto.randomUUID(), deviceId: crypto.randomUUID(), kind: 'delete', entryId, puzzle: key})})).json();
         if (r.status !== 'accepted') throw Error(`cleanup rejected: ${JSON.stringify(r)}`);
       }
-    }, doomed.map(e => e.id));
+    }, {ids: doomed.map(e => e.id), key: libraryKey});
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   });
 

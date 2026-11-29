@@ -20,6 +20,8 @@ export async function until<T>(what: string, probe: () => Promise<T>, accept: (v
 /** The suite must not depend on the public internet: decorative webfonts may hang, so navigation waits for the document, not the load event. */
 export const NAV = {waitUntil: 'domcontentloaded'} as const;
 
+export const ready = (page: Page) => page.waitForSelector('#app[data-ready="true"]');
+
 export class App {
   constructor(readonly page: Page, readonly url: string) {}
   get editor() { return this.page.getByRole('textbox', {name: 'Sequence notation'}); }
@@ -33,14 +35,42 @@ export class App {
   tab(name: string) { return this.page.getByRole('tab', {name, exact: true}); }
   get overlay() { return this.page.locator('[data-furl="overlay"]'); }
 
-  async open() {
-    await this.page.goto(this.url, NAV);
-    await this.page.waitForSelector('#app[data-ready="true"]');
+  /** Opens the first saved workspace of this browser context, creating one with the default setup when there is none. */
+  async open(like?: App) {
+    if (like) return this.mirror(like);
+    await this.page.goto(new URL('collection', this.url).href, NAV);
+    await ready(this.page);
+    const tile = this.page.locator('.tile').first();
+    if (!(await tile.count())) {
+      await this.page.goto(new URL('puzzles/3x3x3/setup', this.url).href, NAV);
+      await ready(this.page);
+      await this.page.getByRole('button', {name: 'create workspace »', exact: true}).click();
+    } else await tile.click();
+    await this.page.locator('.sequences').waitFor();
+    await ready(this.page);
     return this;
   }
+  /**
+   * Opens, on this device, the very workspace `source` has open. Workspaces live in each browser's localStorage and only their
+   * sequences sync, so a second device needs the same workspace id to see the same library; its tabs stay its own.
+   */
+  async mirror(source: App) {
+    const path = new URL(source.page.url()).pathname;
+    const stored = await source.page.evaluate(() => localStorage.getItem('furl.workspaces.v1'));
+    const envelope = JSON.parse(stored!) as {workspaces: {id: string; tabState?: unknown}[]};
+    for (const w of envelope.workspaces) delete w.tabState;
+    await this.page.goto(new URL('collection', this.url).href, NAV);
+    await this.page.evaluate(value => localStorage.setItem('furl.workspaces.v1', value), JSON.stringify(envelope));
+    await this.page.goto(new URL(path.slice(1), this.url).href, NAV);
+    await ready(this.page);
+    await this.page.locator('.sequences').waitFor();
+    return this;
+  }
+  /** The library key every sequence of the open workspace carries. */
+  get libraryKey() { return `3x3x3:${new URL(this.page.url()).pathname.split('/')[2]}`; }
   async reload() {
     await this.page.reload(NAV);
-    await this.page.waitForSelector('#app[data-ready="true"]');
+    await ready(this.page);
   }
   async type(text: string) {
     await this.editor.fill(text);

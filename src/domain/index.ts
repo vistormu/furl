@@ -13,7 +13,16 @@ export {
   type PieceId, type PieceInfo, type PieceKind,
 } from './puzzle3x3.ts';
 export {simplifyMoves} from './simplify.ts';
+export {mapCubeMove, unmapCubeMove} from './orientation.ts';
 export {
   completeStep, createPlaybackState, editInvalid, editValid, pause, play, PLAYBACK_SPEEDS, reset, scrub, setSimplified, setSpeed, stepNext, stepPrev,
   switchTab, togglePlay, type PlaybackState, type PlaybackTab,
 } from './playback.ts';
+export {
+  buildCatalog, CUBE_3X3X3, formatPhysicalMove, formatWorkspaceMove, resolveWorkspaceMoves, registerPuzzle, registerPuzzleRenderer, type PuzzleAnalysis, type PuzzleCycle, type PuzzlePieceEffect, type PuzzleRenderer, type PuzzleRendererOptions, type PuzzleState, type StickerMeta, defaultCatalog, expandVirtualMoves, getPuzzle, getView, isPrimitiveSymbol, legalMove, PUZZLES,
+  type LegalMove, type Primitive, type PuzzleDefinition, type PuzzleView,
+} from './puzzles.ts';
+export {
+  analyzeEffect3x3x2, applyMove3x3x2, applyMoves3x3x2, CUBOID_3X3X2, DOMINO_FAMILIES, DOMINO_ORBITS, mapDominoMove, PIECE_BY_ID_3X3X2, PIECES_3X3X2, registerDominoRenderer, simplifyMoves3x3x2, SOLVED_3X3X2, unmapDominoMove,
+} from './puzzle3x3x2.ts';
+export {simplifyWithSpec, type SimplifySpec} from './simplify-generic.ts';

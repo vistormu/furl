@@ -1,0 +1,367 @@
+import * as D from '../domain/index.ts';
+import type {CameraStep} from '../renderer/index.ts';
+import {createWorkspace, deleteWorkspace, putWorkspace, type Workspace} from '../storage/index.ts';
+import type {Page, PageContext} from './app.ts';
+import {hexToHsv, hsvToHex, isHex, PRESET_BACKGROUNDS, type Hsv} from './colors.ts';
+
+export type SettingsMode = {mode: 'setup'; puzzle: D.PuzzleDefinition} | {mode: 'settings'; workspace: Workspace};
+
+const esc = (text: string) => text.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!);
+const MAX_PRIMITIVES = 40;
+
+/** Setup (a draft that `create workspace »` saves) and workspace settings (every change saves) share one layout. */
+export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
+  const settings = options.mode === 'settings';
+  const puzzle = settings ? D.getPuzzle(options.workspace.puzzleId)! : options.puzzle;
+  const draft: Workspace = settings
+    ? structuredClone(options.workspace)
+    : {
+        id: '', puzzleId: puzzle.id, name: puzzle.defaultWorkspaceName, background: puzzle.defaultBackground,
+        defaultView: puzzle.defaultView, primitives: structuredClone([...puzzle.defaultPrimitives]),
+      };
+  let selected = draft.primitives.find(p => p.symbol === 'R')?.symbol ?? draft.primitives[0]?.symbol ?? '';
+  const defaults = new Map(puzzle.defaultPrimitives.map(p => [p.symbol, p.move]));
+  const isCustom = (p: D.Primitive) => defaults.get(p.symbol) !== p.move;
+  const save = () => { if (settings) putWorkspace(draft); };
+
+  ctx.root.innerHTML = `
+    <section class="box workspace-box" aria-label="workspace">
+      <h2>workspace</h2>
+      <div class="box-body">
+        <div class="field-row"><label class="field-label" for="ws-name">name</label><input id="ws-name" class="grow" autocomplete="off" spellcheck="false" maxlength="60" /></div>
+        <div class="field-row">
+          <span class="field-label" id="bg-label"><span class="long">background</span><span class="short">bg</span></span>
+          <button type="button" class="color-trigger" aria-labelledby="bg-label" aria-haspopup="dialog" aria-expanded="false" data-testid="color-trigger"><span class="swatch"></span><span class="caret" aria-hidden="true">▾</span></button>
+          <span class="row-break" aria-hidden="true"></span>
+          <label class="field-label view-label" for="ws-view"><span class="long">default view</span><span class="short">view</span></label>
+          <select id="ws-view" class="select grow-mobile">${puzzle.views.map(v => `<option value="${v.id}">${esc(v.label)}</option>`).join('')}</select>
+        </div>
+        <div class="picker" role="dialog" aria-label="background color" hidden>
+          <div class="picker-head"><span>background color</span><button type="button" class="picker-close" aria-label="Close color picker">×</button></div>
+          <div class="picker-body">
+            <div class="sv" tabindex="0" role="slider" aria-label="saturation and brightness" aria-valuemin="0" aria-valuemax="100"><i class="sv-dot"></i></div>
+            <div class="hue" tabindex="0" role="slider" aria-label="hue" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="359"><i class="hue-handle"></i></div>
+            <div class="picker-side">
+              <output class="picker-swatch" aria-label="selected color"></output>
+              <span class="picker-presets-label">presets</span>
+              <div class="presets">${PRESET_BACKGROUNDS.map(c => `<button type="button" class="preset" style="background:${c}" data-color="${c}" aria-label="preset ${c}"></button>`).join('')}</div>
+            </div>
+          </div>
+        </div>
+        <div class="action-row"></div>
+      </div>
+    </section>
+    <section class="box primitives-box" aria-label="primitives">
+      <h2>primitives</h2>
+      <div class="box-body prim-body">
+        <div class="prim-preview">
+          <div class="cube-well prim-well" data-testid="primitive-preview">
+            <div class="dpad" role="group" aria-label="Rotate view">
+              <button type="button" class="dpad-up" data-step="up" aria-label="Rotate view up">▲</button>
+              <button type="button" class="dpad-left" data-step="left" aria-label="Rotate view left">◄</button>
+              <button type="button" class="dpad-right" data-step="right" aria-label="Rotate view right">►</button>
+              <button type="button" class="dpad-down" data-step="down" aria-label="Rotate view down">▼</button>
+            </div>
+          </div>
+          <div class="prim-play"><button type="button" class="icon play" aria-label="Play primitive">►</button><output class="readout" data-testid="primitive-readout"></output></div>
+        </div>
+        <div class="prim-table">
+          <div class="prim-tablewell">
+            <div class="prim-head" aria-hidden="true"><span>symbol</span><span>move</span></div>
+            <div class="prim-list" role="listbox" aria-label="Primitives"></div>
+          </div>
+          <div class="prim-add">
+            <input class="symbol-input" aria-label="Primitive symbol" placeholder="symbol" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="8" />
+            <select class="select" aria-label="Legal move"><option value="">select legal move</option>${puzzle.legalMoves.map(m => `<option value="${m.id}">${esc(m.id)}: ${esc(m.description)}</option>`).join('')}</select>
+            <button type="button" class="add-btn"><span class="long">+ add</span><span class="short">+ add primitive</span></button>
+            <button type="button" class="cancel-btn" hidden>cancel</button>
+          </div>
+        </div>
+      </div>
+    </section>`;
+
+  const q = <T extends HTMLElement>(s: string) => ctx.root.querySelector<T>(s)!;
+  const nameInput = q<HTMLInputElement>('#ws-name'), viewSelect = q<HTMLSelectElement>('#ws-view');
+  const trigger = q<HTMLButtonElement>('.color-trigger'), picker = q('.picker'), well = q('.prim-well');
+  nameInput.value = draft.name;
+  viewSelect.value = draft.defaultView;
+
+  // ---- action row -------------------------------------------------------
+  const actions = q('.action-row');
+  const button = (label: string, className = '') => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    if (className) b.className = className;
+    return b;
+  };
+  if (!settings) {
+    const create = button('create workspace »', 'primary');
+    create.onclick = () => {
+      draft.name = draft.name.trim() || puzzle.defaultWorkspaceName;
+      const {id: _id, tabState: _tab, ...rest} = draft;
+      const workspace = createWorkspace(rest);
+      ctx.navigate(`/workspace/${workspace.id}`);
+    };
+    actions.append(create);
+  } else {
+    const reset = button('reset defaults');
+    reset.onclick = () => {
+      const before = structuredClone(draft.primitives);
+      draft.primitives = structuredClone([...puzzle.defaultPrimitives]);
+      selected = draft.primitives[0]?.symbol ?? '';
+      save();
+      renderList();
+      ctx.undo.show('primitives reset to defaults', () => {
+        draft.primitives = before;
+        selected = before[0]?.symbol ?? '';
+        save();
+        renderList();
+      });
+    };
+    const del = button('delete workspace', 'danger');
+    del.onclick = () => {
+      const removed = deleteWorkspace(draft.id);
+      ctx.navigate('/collection');
+      if (removed)
+        ctx.undo.show('workspace deleted', () => {
+          putWorkspace(removed.workspace, removed.index);
+          ctx.refresh();
+        });
+    };
+    actions.append(reset, del);
+  }
+
+  // ---- name and view ----------------------------------------------------
+  nameInput.oninput = () => { draft.name = nameInput.value; if (nameInput.value.trim()) save(); };
+  nameInput.onblur = () => {
+    if (!nameInput.value.trim()) { nameInput.value = draft.name = puzzle.defaultWorkspaceName; save(); }
+  };
+  viewSelect.onchange = () => {
+    draft.defaultView = viewSelect.value;
+    save();
+    resetPreview();
+    renderer.setCameraView(D.getView(puzzle, draft.defaultView).direction, true);
+  };
+
+  // ---- preview ----------------------------------------------------------
+  const renderer = puzzle.createRenderer({container: well});
+  renderer.setCameraView(D.getView(puzzle, draft.defaultView).direction);
+  const applyBackground = () => {
+    trigger.querySelector<HTMLElement>('.swatch')!.style.background = draft.background;
+    well.style.background = draft.background;
+  };
+  applyBackground();
+  ctx.root.querySelectorAll<HTMLElement>('[data-step]').forEach(b => (b.onclick = () => renderer.stepCamera(b.dataset.step as CameraStep)));
+  const readout = q('.readout');
+  const selectedMove = () => {
+    const p = draft.primitives.find(x => x.symbol === selected);
+    return p ? D.legalMove(puzzle, p.move) : undefined;
+  };
+  const playBtn = q<HTMLButtonElement>('.play');
+  let playing = 0;
+  /** back to the solved puzzle, ready to play (a different primitive, or a different default view, starts clean) */
+  const resetPreview = () => { playing++; renderer.setState(puzzle.solvedState()); };
+  playBtn.onclick = async () => {
+    const legal = selectedMove();
+    if (!legal) return;
+    const token = ++playing;
+    const solved = puzzle.solvedState();
+    renderer.setState(solved);
+    // the primitive is read relative to the default view, and the cube stays in the moved state afterwards
+    const [real] = D.expandVirtualMoves(puzzle, [{family: legal.family, amount: legal.amount, reversed: false}]);
+    const physical = puzzle.mapMoveForView(draft.defaultView, real!);
+    await renderer.animateTurn(solved, physical, 500);
+    if (token === playing) renderer.setState(puzzle.applyMoves(solved, [physical]));
+  };
+
+  // ---- primitives table -------------------------------------------------
+  const list = q('.prim-list');
+  function renderList() {
+    if (!draft.primitives.some(p => p.symbol === selected)) selected = draft.primitives[0]?.symbol ?? '';
+    list.replaceChildren();
+    for (const p of draft.primitives) {
+      const legal = D.legalMove(puzzle, p.move);
+      const row = document.createElement('div');
+      row.className = 'prim-row' + (p.symbol === selected ? ' is-selected' : '') + (isCustom(p) ? ' is-custom' : '');
+      row.role = 'option';
+      row.tabIndex = 0;
+      row.dataset.symbol = p.symbol;
+      row.setAttribute('aria-selected', String(p.symbol === selected));
+      row.innerHTML = `<span class="sym">${esc(p.symbol)}</span><span class="mv">${esc(legal?.description ?? p.move)}</span>`;
+      const pick = () => { if (selected !== p.symbol) resetPreview(); selected = p.symbol; renderList(); (list.querySelector<HTMLElement>(`[data-symbol="${CSS.escape(p.symbol)}"]`))?.focus(); };
+      row.onclick = pick;
+      row.onkeydown = e => {
+        if (e.target !== row) return;
+        const i = draft.primitives.indexOf(p);
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); }
+        else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          const next = draft.primitives[Math.max(0, Math.min(draft.primitives.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]!;
+          if (selected !== next.symbol) resetPreview();
+          selected = next.symbol;
+          renderList();
+          list.querySelector<HTMLElement>(`[data-symbol="${CSS.escape(next.symbol)}"]`)?.focus();
+        }
+      };
+      const actions = document.createElement('span');
+      actions.className = 'row-actions';
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'row-edit';
+      edit.textContent = '✎';
+      edit.ariaLabel = `Edit primitive ${p.symbol}`;
+      edit.onclick = e => { e.stopPropagation(); startEdit(p); };
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'row-remove';
+      remove.textContent = '×';
+      remove.ariaLabel = `Remove primitive ${p.symbol}`;
+      remove.onclick = e => {
+        e.stopPropagation();
+        const index = draft.primitives.indexOf(p);
+        draft.primitives.splice(index, 1);
+        if (editing === p.symbol) stopEdit();
+        if (selected === p.symbol) resetPreview();
+        save();
+        renderList();
+        ctx.undo.show(`primitive "${p.symbol}" removed`, () => {
+          if (draft.primitives.some(x => x.symbol === p.symbol)) return;
+          draft.primitives.splice(Math.min(index, draft.primitives.length), 0, p);
+          selected = p.symbol;
+          save();
+          renderList();
+        });
+      };
+      actions.append(edit, remove);
+      row.append(actions);
+      list.append(row);
+    }
+    const legal = selectedMove();
+    readout.textContent = legal ? `${selected}: ${legal.description}` : '';
+    playBtn.disabled = !legal;
+  }
+  renderList();
+
+  const symbolInput = q<HTMLInputElement>('.symbol-input'), moveSelect = q<HTMLSelectElement>('.prim-add select');
+  const addBtn = q<HTMLButtonElement>('.add-btn'), cancelBtn = q<HTMLButtonElement>('.cancel-btn');
+  /** the symbol of the primitive loaded into the bottom bar, or null while the bar adds a new one */
+  let editing: string | null = null;
+  const stopEdit = () => {
+    editing = null;
+    symbolInput.value = '';
+    moveSelect.value = '';
+    ctx.banner.clearNotices();
+    addBtn.innerHTML = '<span class="long">+ add</span><span class="short">+ add primitive</span>';
+    cancelBtn.hidden = true;
+  };
+  function startEdit(p: D.Primitive) {
+    editing = p.symbol;
+    symbolInput.value = p.symbol;
+    moveSelect.value = p.move;
+    ctx.banner.clearNotices();
+    addBtn.textContent = 'save';
+    cancelBtn.hidden = false;
+    symbolInput.focus();
+  }
+  const add = () => {
+    const symbol = symbolInput.value.trim();
+    const problem = !D.isPrimitiveSymbol(symbol) ? 'a symbol is letters only'
+      : draft.primitives.some(p => p.symbol === symbol && p.symbol !== editing) ? `${symbol} is already a primitive`
+      : !moveSelect.value ? 'select a legal move'
+      : editing === null && draft.primitives.length >= MAX_PRIMITIVES ? `at most ${MAX_PRIMITIVES} primitives`
+      : '';
+    if (problem) {
+      ctx.banner.error(problem);
+      return;
+    }
+    ctx.banner.clearNotices();
+    const at = editing === null ? -1 : draft.primitives.findIndex(p => p.symbol === editing);
+    if (at >= 0) draft.primitives[at] = {symbol, move: moveSelect.value};
+    else draft.primitives.push({symbol, move: moveSelect.value});
+    resetPreview();
+    selected = symbol;
+    stopEdit();
+    save();
+    renderList();
+  };
+  addBtn.onclick = add;
+  cancelBtn.onclick = stopEdit;
+  const onBarKey = (e: KeyboardEvent) => {
+    if (e.key === 'Enter' && e.target === symbolInput) { e.preventDefault(); add(); }
+    else if (e.key === 'Escape' && editing !== null) { e.preventDefault(); stopEdit(); }
+  };
+  symbolInput.onkeydown = moveSelect.onkeydown = onBarKey;
+
+  // ---- colour picker ----------------------------------------------------
+  const sv = q('.sv'), hue = q('.hue'), swatch = q('.picker-swatch');
+  let hsv: Hsv = hexToHsv(draft.background);
+  const paintPicker = () => {
+    const color = hsvToHex(hsv);
+    sv.style.background = `linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(${hsv.h} 100% 50%))`;
+    q('.sv-dot').style.cssText = `left:${hsv.s * 100}%;top:${(1 - hsv.v) * 100}%`;
+    q('.hue-handle').style.top = `${(hsv.h / 360) * 100}%`;
+    swatch.style.background = color;
+    swatch.textContent = '';
+    sv.setAttribute('aria-valuetext', `${Math.round(hsv.s * 100)}% saturation, ${Math.round(hsv.v * 100)}% brightness`);
+    sv.setAttribute('aria-valuenow', String(Math.round(hsv.v * 100)));
+    hue.setAttribute('aria-valuenow', String(Math.round(hsv.h) % 360));
+    swatch.dataset.color = color;
+  };
+  const setColor = (next: Hsv) => {
+    hsv = next;
+    draft.background = hsvToHex(hsv);
+    applyBackground();
+    paintPicker();
+    save();
+  };
+  const drag = (el: HTMLElement, move: (x: number, y: number) => void) => {
+    const at = (e: PointerEvent) => {
+      const r = el.getBoundingClientRect();
+      move(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)));
+    };
+    el.onpointerdown = e => { el.setPointerCapture(e.pointerId); at(e); el.onpointermove = at; };
+    el.onpointerup = el.onpointercancel = () => { el.onpointermove = null; };
+  };
+  drag(sv, (x, y) => setColor({h: hsv.h, s: x, v: 1 - y}));
+  drag(hue, (_x, y) => setColor({...hsv, h: Math.min(359.9, y * 360)}));
+  sv.onkeydown = e => {
+    const step = e.shiftKey ? 0.1 : 0.02;
+    const d = {ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, step], ArrowDown: [0, -step]}[e.key];
+    if (!d) return;
+    e.preventDefault();
+    setColor({h: hsv.h, s: Math.min(1, Math.max(0, hsv.s + d[0]!)), v: Math.min(1, Math.max(0, hsv.v + d[1]!))});
+  };
+  hue.onkeydown = e => {
+    const d = {ArrowUp: -(e.shiftKey ? 20 : 4), ArrowDown: e.shiftKey ? 20 : 4}[e.key];
+    if (!d) return;
+    e.preventDefault();
+    setColor({...hsv, h: Math.min(359.9, Math.max(0, hsv.h + d))});
+  };
+  ctx.root.querySelectorAll<HTMLButtonElement>('.preset').forEach(b => (b.onclick = () => {
+    const color = b.dataset.color!;
+    if (isHex(color)) setColor(hexToHsv(color));
+  }));
+  const closePicker = () => { picker.hidden = true; trigger.setAttribute('aria-expanded', 'false'); };
+  trigger.onclick = () => {
+    const open = picker.hidden;
+    picker.hidden = !open;
+    trigger.setAttribute('aria-expanded', String(open));
+    if (open) {
+      hsv = hexToHsv(draft.background);
+      paintPicker();
+      const body = picker.parentElement!;
+      picker.style.top = `${trigger.offsetTop + trigger.offsetHeight + 4}px`;
+      picker.style.left = `${Math.max(0, Math.min(trigger.offsetLeft, body.clientWidth - picker.offsetWidth))}px`;
+    }
+  };
+  q('.picker-close').onclick = () => { closePicker(); trigger.focus(); };
+  const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !picker.hidden) { closePicker(); trigger.focus(); } };
+  document.addEventListener('keydown', onKey);
+
+  return () => {
+    playing++;
+    document.removeEventListener('keydown', onKey);
+    renderer.dispose();
+  };
+}

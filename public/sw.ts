@@ -11,8 +11,10 @@ self.addEventListener('install',(event:any)=>event.waitUntil((async()=>{
 self.addEventListener('activate',(event:any)=>event.waitUntil(self.clients.claim()));
 self.addEventListener('fetch',(event:any)=>{
   const request=event.request,url=new URL(request.url);
-  if(request.method!=='GET'||url.origin!==self.location.origin||url.pathname.startsWith('/sync/'))return;
+  if(request.method!=='GET'||url.origin!==self.location.origin||url.pathname.startsWith('/sync/')||url.pathname.startsWith('/api/'))return;
   event.respondWith((async()=>{const cache=await caches.open(CACHE),hit=await cache.match(request);if(hit)return hit;
-    const response=await fetch(request);if(response.ok)await cache.put(request,response.clone());return response;
+    // client-side routes are one shell: serve the cached `/` when a navigation is offline
+    try{const response=await fetch(request);if(response.ok&&request.mode!=='navigate')await cache.put(request,response.clone());return response;}
+    catch(error){if(request.mode==='navigate'){const shell=await cache.match('/');if(shell)return shell;}throw error;}
   })());
 });

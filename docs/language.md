@@ -28,7 +28,7 @@ variables live only inside their sequence definition. each definition has one bi
 
 `$name` refers to a binding in that composition, which may be a local expression or an explicitly selected saved sequence. a linked binding retains the library entry's stable identity independently of its displayed name. typing an unresolved reference offers the agreed local-definition or library-selection actions, without silently matching library names.
 
-names are case-sensitive, begin with a letter or underscore, and continue with letters, digits or underscores. letters may be unicode. duplicate names in one binding scope are rejected. display names of saved library entries need not follow this identifier grammar because references use explicit aliases and stored identities.
+names are case-sensitive, begin with a letter or underscore, and continue with letters, digits, underscores or hyphens. letters may be unicode. duplicate names in one binding scope are rejected. display names of saved library entries need not follow this identifier grammar because references use explicit aliases and stored identities.
 
 ordinary text copying preserves `$name` as text. after pasting into another sequence definition, it uses that definition's binding or remains unresolved. text copying does not carry the source sequence's binding table or library identities.
 
@@ -38,7 +38,7 @@ use whitespace between adjacent letter-only primitive tokens; structural punctua
 
 primitive amounts stay attached to their turn: `R2` is one half-turn, while `(R)2` is two turns. the canonical inverse-half-turn spelling is `R2'`. amounts are interpreted by the selected puzzle; shared sequence logic does not reduce them modulo four.
 
-identifier letters and digits use unicode letter and decimal-digit classes, with underscore allowed; repetition counts use ASCII digits. identifier comparison is case-sensitive and preserves code points. source diagnostics use half-open UTF-16 ranges, matching browser text selection.
+identifier letters and digits use unicode letter and decimal-digit classes, with underscore and hyphen allowed; repetition counts use ASCII digits. identifier comparison is case-sensitive and preserves code points. source diagnostics use half-open UTF-16 ranges, matching browser text selection.
 
 unfinished groups and an unfinished `$` at end of input are incomplete. unexpected characters/delimiters, malformed counts and unknown primitives are invalid. unresolved names are binding diagnostics in the owning sequence definition, not automatically selected library entries. invalid or incomplete input follows [the product's preview behavior](product.md).
 

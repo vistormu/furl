@@ -93,6 +93,7 @@ export class CubeRenderer {
   private readonly patchTextures = new Map<string, THREE.CanvasTexture>();
   private cameraTween: {start: number; from: THREE.Quaternion; to: THREE.Quaternion; toPose: CameraPose} | null = null;
   private stale = false;
+  private zoom = 1;
   private width = 1;
   private height = 1;
   private frame = 0;
@@ -172,6 +173,12 @@ export class CubeRenderer {
       this.resizeObserver.observe(this.container);
     }
     this.resize();
+    this.publishState();
+  }
+
+  /** The shown state as `data-cube` on the container, at rest only (read by tests and assistive tooling, never by the app). */
+  private publishState() {
+    this.container.dataset.cube = JSON.stringify(this.state);
   }
 
   // ---- state and animation ------------------------------------------------
@@ -181,6 +188,7 @@ export class CubeRenderer {
     this.endAnimation(false);
     this.state = state;
     this.turn = null;
+    this.publishState();
     this.invalidate();
   }
   getState(): CubeState3x3 { return this.state; }
@@ -196,6 +204,7 @@ export class CubeRenderer {
   animateTurn(from: CubeState3x3, move: Move, durationMs = 300): Promise<boolean> {
     this.endAnimation(false);
     this.state = from;
+    this.publishState();
     return new Promise(resolve => {
       this.animation = {start: performance.now(), duration: Math.max(0, durationMs), move, from, done: resolve};
       this.turn = {from, move, progress: 0};
@@ -287,6 +296,13 @@ export class CubeRenderer {
   /** Glides the camera to the canonical pose nearest its current frame (or to `direction`, keeping the rolled `up` where it fits). */
   snapCamera(direction?: THREE.Vector3, animate = true): void {
     this.tweenCamera(nearestCanonicalPose(direction ?? this.camera.position, this.camera.up), animate);
+  }
+  /** Scales the whole view (below 1 shows the cube smaller, leaving room for overlay arrows). */
+  setZoom(zoom: number): void { this.zoom = Math.max(0.2, zoom); this.resize(); }
+  /** Moves the camera to the canonical pose looking from `direction` (cube centre toward camera), without animation unless asked. */
+  setCameraView(direction: readonly [number, number, number], animate = false): void {
+    const d = new THREE.Vector3(...direction).normalize();
+    this.tweenCamera(nearestCanonicalPose(d, canonicalUp(d)), animate);
   }
   /** d-pad: steps from the current canonical pose to the neighbouring canonical pose, carrying the rolled `up` along. */
   stepCamera(step: CameraStep): void {
@@ -392,7 +408,8 @@ export class CubeRenderer {
     this.width = w; this.height = h;
     this.renderer.setSize(w, h, false);
     // keep the whole cube in view on narrow viewports
-    const half = w >= h ? {x: VIEW_HALF * w / h, y: VIEW_HALF} : {x: VIEW_HALF, y: VIEW_HALF * h / w};
+    const view = VIEW_HALF / this.zoom;
+    const half = w >= h ? {x: view * w / h, y: view} : {x: view, y: view * h / w};
     this.camera.left = -half.x; this.camera.right = half.x; this.camera.top = half.y; this.camera.bottom = -half.y;
     this.camera.updateProjectionMatrix();
     this.overlay.setAttribute('viewBox', `0 0 ${w} ${h}`);
@@ -414,6 +431,7 @@ export class CubeRenderer {
         this.animation = null;
         this.state = applyMove(a.from, a.move);
         this.turn = null;
+        this.publishState();
         this.renderNow();
         a.done(true);
         return;
