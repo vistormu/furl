@@ -42,6 +42,8 @@ export type PieceVisual = {
   /** outward normal of a sticker in the piece's local frame */
   readonly stickerNormal: (face: string) => THREE.Vector3;
   patches: THREE.Mesh[];
+  /** optional paper-label scale per sticker face (small arc-bounded stickers take a smaller label) */
+  readonly patchScale?: ReadonlyMap<string, number>;
 };
 
 export type PuzzleVisualSpec = {
@@ -231,6 +233,7 @@ export class PuzzleSceneRenderer {
       const patch = new THREE.Mesh(this.patchGeometry, material);
       patch.position.copy(sticker.position).addScaledVector(view.stickerNormal(parsed.face), 0.004);
       patch.quaternion.copy(sticker.quaternion);
+      patch.scale.setScalar(view.patchScale?.get(parsed.face) ?? 1);
       patch.userData = {patch: id};
       view.group.add(patch);
       view.patches.push(patch);
@@ -476,6 +479,7 @@ export class PuzzleSceneRenderer {
     if (plane) {
       plane.updateWorldMatrix(true, false);
       plane.matrixWorld.decompose(this.stickerOutline.position, this.stickerOutline.quaternion, this.stickerOutline.scale);
+      this.stickerOutline.scale.multiplyScalar((plane.userData.outlineScale as number | undefined) ?? 1);
       this.stickerOutline.translateZ(0.006);
     }
 
@@ -591,7 +595,7 @@ export type CuboidVisualConfig = {
 const basis = (a: THREE.Vector3, b: THREE.Vector3) =>
   new THREE.Matrix4().makeBasis(a, b, new THREE.Vector3().crossVectors(a, b));
 
-const facing = (normal: THREE.Vector3, point: THREE.Vector3, camera: THREE.Vector3) =>
+export const facing = (normal: THREE.Vector3, point: THREE.Vector3, camera: THREE.Vector3) =>
   normal.dot(new THREE.Vector3().subVectors(camera, point));
 
 const FACE_LETTERS = ['U', 'D', 'R', 'L', 'F', 'B'] as const;
@@ -602,7 +606,7 @@ function cuboidStickerAxes(normal: THREE.Vector3): {u: THREE.Vector3; t: THREE.V
   return {u, t: new THREE.Vector3().crossVectors(u, normal)};
 }
 
-function isBoxOccluded(point: THREE.Vector3, camera: THREE.Vector3, halfExtents: readonly [number, number, number]): boolean {
+export function isBoxOccluded(point: THREE.Vector3, camera: THREE.Vector3, halfExtents: readonly [number, number, number]): boolean {
   const d = new THREE.Vector3().subVectors(point, camera);
   let enter = 0;
   let exit = 1;
@@ -622,7 +626,7 @@ function isBoxOccluded(point: THREE.Vector3, camera: THREE.Vector3, halfExtents:
   return enter < exit && enter < 1 - 1e-6;
 }
 
-function boxArcPath(
+export function boxArcPath(
   a: {point: THREE.Vector3; normal: THREE.Vector3},
   b: {point: THREE.Vector3; normal: THREE.Vector3},
   halfExtents: readonly [number, number, number],
@@ -643,7 +647,7 @@ function boxArcPath(
   });
 }
 
-const sweep = (center: THREE.Vector3, u: THREE.Vector3, t: THREE.Vector3, radius: number, from: number, to: number, samples = 20) =>
+export const sweep = (center: THREE.Vector3, u: THREE.Vector3, t: THREE.Vector3, radius: number, from: number, to: number, samples = 20) =>
   Array.from({length: samples + 1}, (_, i) => {
     const angle = ((from + ((to - from) * i) / samples) * Math.PI) / 180;
     return center.clone().addScaledVector(u, radius * Math.cos(angle)).addScaledVector(t, radius * Math.sin(angle));

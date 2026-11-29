@@ -348,10 +348,26 @@ export async function mountWorkspace(
     error = result.ok ? undefined : result.errors[0];
     if (result.ok) {
       const own = inverse ? D.invertMoves(result.moves) : result.moves;
-      expandedLabels = own.map(label);
-      expanded = D.resolveWorkspaceMoves(puzzle, workspace.primitives, workspace.defaultView, own);
-      chooseMoves(state.simplified);
-      state = D.editValid(state, moves.length);
+      const resolved = D.resolveWorkspaceMoves(puzzle, workspace.primitives, workspace.defaultView, own);
+      // a puzzle with bandaging blocks some turns depending on the state: check the whole sequence from solved
+      const blocked = D.validateMoves(puzzle, resolved);
+      if (blocked.ok) {
+        expandedLabels = own.map(label);
+        expanded = resolved;
+        chooseMoves(state.simplified);
+        state = D.editValid(state, moves.length);
+      } else {
+        error = {
+          code: "blocked-move" as D.SequenceError["code"],
+          category: "syntax",
+          message: `move ${label(own[blocked.index]!)} at step ${blocked.index + 1} is blocked: ${blocked.reason}`,
+          owner: tab.entry.id,
+          start: 0,
+          end: 0,
+          incomplete: false,
+        };
+        state = D.editInvalid(state);
+      }
     } else state = D.editInvalid(state);
     paint();
     highlight();
@@ -447,6 +463,8 @@ export async function mountWorkspace(
     if (state.simplified) strip(".simplified", moveLabels, !state.valid);
     for (const a of ["invert", "simplify", "reset", "previous", "play", "next", "analytics"])
       el<HTMLButtonElement>(`[data-action="${a}"]`).disabled = !state.valid;
+    // a blocked inverse must stay undoable: the toggle is the only way back to the valid forward sequence
+    if (inverse) el<HTMLButtonElement>('[data-action="invert"]').disabled = false;
     el('[data-action="simplify"]').setAttribute(
       "aria-pressed",
       String(state.simplified),

@@ -4,8 +4,10 @@ import {
   applyMove3x3x2, DOMINO_FAMILIES, PIECE_BY_ID_3X3X2, PIECES_3X3X2, registerDominoRenderer, SOLVED_3X3X2,
 } from '../domain/puzzle3x3x2.ts';
 import {registerPuzzleRenderer} from '../domain/puzzles.ts';
+import {registerSuperRenderer} from '../domain/puzzleSuper3x3.ts';
 import {CubeRenderer as CubeRendererClass} from './renderer.ts';
 import {createCuboidVisualSpec, PuzzleSceneRenderer} from './scene.ts';
+import {createSuperVisualSpec} from './super3x3.ts';
 
 registerPuzzleRenderer('3x3x3', options => new CubeRendererClass(options as never) as never);
 
@@ -35,6 +37,13 @@ const createDominoRenderer = (options: Parameters<typeof registerDominoRenderer>
 registerDominoRenderer(createDominoRenderer);
 registerPuzzleRenderer('3x3x2', createDominoRenderer);
 
+const superVisualSpec = createSuperVisualSpec();
+const createSuperRenderer = (options: Parameters<typeof registerSuperRenderer>[0] extends (o: infer O) => unknown ? O : never) =>
+  new PuzzleSceneRenderer(superVisualSpec, options);
+
+registerSuperRenderer(createSuperRenderer);
+registerPuzzleRenderer('super-3x3x3', createSuperRenderer);
+
 export {CubeRenderer, createCubeRenderer, STICKER_COLORS, type CubeRendererOptions, type TurnAnimation} from './renderer.ts';
 export {createCuboidVisualSpec, PuzzleSceneRenderer, type CuboidTurnDef, type CuboidVisualConfig, type PieceVisual, type PuzzleVisualSpec} from './scene.ts';
 export {CAMERA_DISTANCE, CANONICAL_DIRECTIONS, canonicalUp, nearestCanonical, nearestCanonicalPose, stepCanonical, stepPose, type CameraPose, type CameraStep} from './camera.ts';
@@ -44,3 +53,4 @@ export {
   activeFocusId, arcPath, COLOR_DIM, COLOR_FOCUS, COLOR_HALO, computeOverlay, cycleAnchors, fadeOpacity, FADE_OPACITY, focusSet, isCycleVisible, isOccluded, overlayVisible, slotAnchor,
   type AnalyticsOverlayState, type CycleAnchor, type OverlayItem, type SlotAnchor,
 } from './analytics.ts';
+export {CIRCLE_RADIUS, createSuperVisualSpec, insetPolygon, splitSquare} from './super3x3.ts';

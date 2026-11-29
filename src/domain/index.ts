@@ -19,10 +19,15 @@ export {
   switchTab, togglePlay, type PlaybackState, type PlaybackTab,
 } from './playback.ts';
 export {
-  buildCatalog, CUBE_3X3X3, formatPhysicalMove, formatWorkspaceMove, resolveWorkspaceMoves, registerPuzzle, registerPuzzleRenderer, type PuzzleAnalysis, type PuzzleCycle, type PuzzlePieceEffect, type PuzzleRenderer, type PuzzleRendererOptions, type PuzzleState, type StickerMeta, defaultCatalog, expandVirtualMoves, getPuzzle, getView, isPrimitiveSymbol, legalMove, PUZZLES,
+  validateMoves, type MoveCheck, type MovesValidation, buildCatalog, CUBE_3X3X3, formatPhysicalMove, formatWorkspaceMove, resolveWorkspaceMoves, registerPuzzle, registerPuzzleRenderer, type PuzzleAnalysis, type PuzzleCycle, type PuzzlePieceEffect, type PuzzleRenderer, type PuzzleRendererOptions, type PuzzleState, type StickerMeta, defaultCatalog, expandVirtualMoves, getPuzzle, getView, isPrimitiveSymbol, legalMove, PUZZLES,
   type LegalMove, type Primitive, type PuzzleDefinition, type PuzzleView,
 } from './puzzles.ts';
 export {
   analyzeEffect3x3x2, applyMove3x3x2, applyMoves3x3x2, CUBOID_3X3X2, DOMINO_FAMILIES, DOMINO_ORBITS, mapDominoMove, PIECE_BY_ID_3X3X2, PIECES_3X3X2, registerDominoRenderer, simplifyMoves3x3x2, SOLVED_3X3X2, unmapDominoMove,
 } from './puzzle3x3x2.ts';
 export {simplifyWithSpec, type SimplifySpec} from './simplify-generic.ts';
+export {
+  analyzeEffectSuper, applyMoveSuper, applyMovesSuper, checkMoveSuper, circleFault, describeStickerSuper, IllegalSuperMoveError, isInnerOrbit, mapSuperMove,
+  PIECE_BY_ID_SUPER, PIECES_SUPER, registerSuperRenderer, simplifySuper, SOLVED_SUPER, SPLIT_EDGE_COUNT, statesEqualSuper, stickerFaces, SUPER_3X3X3, SUPER_FAMILIES,
+  SUPER_FAMILY_INDEX, SUPER_ORBITS, SUPER_PIECE_COUNT, SUPER_SLOTS, SUPER_WIDTH, turnedSlots, unmapSuperMove,
+} from './puzzleSuper3x3.ts';

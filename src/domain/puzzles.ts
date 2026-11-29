@@ -86,6 +86,9 @@ export type PuzzleView = {
   readonly direction: readonly [number, number, number];
 };
 
+/** Whether a turn can be made in a given state: puzzles with bandaging or jumbling block some turns. */
+export type MoveCheck = {readonly ok: true} | {readonly ok: false; readonly reason: string};
+
 export type PuzzleDefinition = {
   readonly id: string;
   readonly name: string;
@@ -103,6 +106,8 @@ export type PuzzleDefinition = {
   readonly applyMoves: (state: PuzzleState, moves: readonly Move[]) => PuzzleState;
   readonly analyzeEffect: (state: PuzzleState) => PuzzleAnalysis;
   readonly simplifyMoves: (moves: readonly Move[]) => Move[];
+  /** optional state-dependent legality of one turn; absent means every turn is always legal. `applyMoves` throws on a blocked turn. */
+  readonly checkMove?: (state: PuzzleState, move: Move) => MoveCheck;
   /** move order of a physical family (e.g. 4 for 90° turns, 2 for 180° turns, 5 for pentagonal turns) */
   readonly familyOrder: (family: number) => number;
   /** metadata for a sticker id (`ORBIT:index/face`), or null if not a sticker of this puzzle */
@@ -179,6 +184,22 @@ export function registerPuzzle(puzzle: PuzzleDefinition): void {
 
 /** Registered puzzles in display order. */
 export const PUZZLES: readonly PuzzleDefinition[] = registeredPuzzles;
+
+export type MovesValidation = {readonly ok: true} | {readonly ok: false; readonly index: number; readonly move: Move; readonly reason: string};
+
+/** Plays `moves` from `start` (default: solved) and reports the first turn the puzzle blocks, if any. */
+export function validateMoves(puzzle: PuzzleDefinition, moves: readonly Move[], start: PuzzleState = puzzle.solvedState()): MovesValidation {
+  const {checkMove} = puzzle;
+  if (!checkMove) return {ok: true};
+  let state = start;
+  for (let index = 0; index < moves.length; index++) {
+    const move = moves[index]!;
+    const check = checkMove(state, move);
+    if (!check.ok) return {ok: false, index, move, reason: check.reason};
+    state = puzzle.applyMoves(state, [move]);
+  }
+  return {ok: true};
+}
 
 export const getPuzzle = (id: string): PuzzleDefinition | undefined => PUZZLES.find(p => p.id === id);
 export const getView = (puzzle: PuzzleDefinition, id: string): PuzzleView =>
