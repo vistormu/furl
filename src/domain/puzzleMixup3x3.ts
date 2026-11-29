@@ -11,11 +11,18 @@
 import {analyzeOrbits, CUBOID_STICKER_COLORS, CUBOID_VIEWS, hexColor, type GenericPieceInfo, type OrbitDescriptor} from './cuboid.ts';
 import type {OrbitState} from './puzzle3x3.ts';
 import {
+  applyOrbitSteps, coordinatesOfFaces, cross, deriveOrbitStep, dot, FACE_NORMALS, FACE_UPS, frameQuarterDelta, identityPermutation, normalize, repeatStep, rotateVec,
+  stickerShift, turnAngle, turnCount, inLayers, type OrbitStep, type Vec3,
+} from './rigid.ts';
+import {createLegalSimplifier} from './simplify-legal.ts';
+import {createViewMapper} from './symmetry.ts';
+import {
   registerPuzzle, type LegalMove, type MoveCheck, type Primitive, type PuzzleAnalysis, type PuzzleDefinition, type PuzzleRenderer,
   type PuzzleRendererOptions, type PuzzleState, type StickerMeta,
 } from './puzzles.ts';
 import type {Move} from './sequence-types.ts';
-import {simplifyWithSpec} from './simplify-generic.ts';
+
+export {rotateVec, type Vec3};
 
 export type MixupOrbit = 'CORNERS' | 'MIDDLES';
 export const MIXUP_ORBITS: readonly MixupOrbit[] = ['CORNERS', 'MIDDLES'];
@@ -24,11 +31,8 @@ export const MIXUP_WIDTH: Readonly<Record<MixupOrbit, number>> = {CORNERS: 3, MI
 /** Pieces 0..5 of MIDDLES are the centres, 6..17 the edges. */
 export const CENTER_COUNT = 6;
 
-export type Vec3 = readonly [number, number, number];
-const NORMAL: Readonly<Record<string, Vec3>> = {
-  U: [0, 1, 0], D: [0, -1, 0], R: [1, 0, 0], L: [-1, 0, 0], F: [0, 0, 1], B: [0, 0, -1],
-};
-const CENTER_TANGENT: Readonly<Record<string, Vec3>> = {U: [0, 0, -1], D: [0, 0, 1], L: [0, 1, 0], F: [0, 1, 0], R: [0, 1, 0], B: [0, 1, 0]};
+const NORMAL = FACE_NORMALS;
+const CENTER_TANGENT = FACE_UPS;
 
 export const CORNER_SLOTS: readonly string[] = ['UFR', 'URB', 'UBL', 'ULF', 'DRF', 'DFL', 'DLB', 'DBR'];
 export const CENTER_SLOTS: readonly string[] = ['U', 'L', 'F', 'R', 'B', 'D'];
@@ -37,25 +41,7 @@ export const EDGE_SLOTS: readonly string[] = ['UF', 'UR', 'UB', 'UL', 'DF', 'DR'
 export const MIDDLE_SLOTS: readonly string[] = [...CENTER_SLOTS, ...EDGE_SLOTS];
 export const MIXUP_SLOTS: Readonly<Record<MixupOrbit, readonly string[]>> = {CORNERS: CORNER_SLOTS, MIDDLES: MIDDLE_SLOTS};
 
-const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const scale = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
-const normalize = (a: Vec3): Vec3 => scale(a, 1 / Math.hypot(a[0], a[1], a[2]));
-/** Rodrigues rotation of `v` about unit `axis` by `angle` radians. */
-export function rotateVec(v: Vec3, axis: Vec3, angle: number): Vec3 {
-  const c = Math.cos(angle), s = Math.sin(angle), k = dot(axis, v) * (1 - c), cr = cross(axis, v);
-  return [v[0] * c + cr[0] * s + axis[0] * k, v[1] * c + cr[1] * s + axis[1] * k, v[2] * c + cr[2] * s + axis[2] * k];
-}
-const near = (a: Vec3, b: Vec3) => Math.abs(a[0] - b[0]) < 1e-3 && Math.abs(a[1] - b[1]) < 1e-3 && Math.abs(a[2] - b[2]) < 1e-3;
-
-const coordsOf = (faces: string): Vec3 => {
-  const sum: [number, number, number] = [0, 0, 0];
-  for (const f of faces) {
-    const n = NORMAL[f]!;
-    sum[0] += n[0]; sum[1] += n[1]; sum[2] += n[2];
-  }
-  return sum;
-};
+const coordsOf = coordinatesOfFaces;
 
 // ---- pieces and slot frames ----
 
@@ -102,7 +88,7 @@ export const mixupSlotInfo = (orbit: MixupOrbit, slot: number): GenericPieceInfo
 export const PIECES_MIXUP: readonly GenericPieceInfo[] = Object.freeze([...SLOT_INFOS.CORNERS, ...SLOT_INFOS.MIDDLES]);
 export const PIECE_BY_ID_MIXUP: ReadonlyMap<string, GenericPieceInfo> = new Map(PIECES_MIXUP.map(p => [p.id, p]));
 
-const identity = (n: number) => Array.from({length: n}, (_, i) => i);
+const identity = identityPermutation;
 const solvedOrbit = (orbit: MixupOrbit): OrbitState => {
   const count = MIXUP_SLOTS[orbit].length;
   return Object.freeze({pieces: Object.freeze(identity(count)) as number[], orientation: Object.freeze(Array<number>(count).fill(0)) as number[]});
@@ -157,59 +143,26 @@ export const MIXUP_FAMILY_INDEX: Readonly<Record<string, number>> = Object.freez
 
 // ---- exact permutation tables derived from 3D rigid rotations ----
 
-type OrbitStep = {
-  /** `fromSlot[dst]` is the slot a piece comes from when one base turn lands it in `dst` */
-  readonly fromSlot: readonly number[];
-  readonly deltaOri: readonly number[];
-  /** whether the piece in a slot is carried by this family's turn */
-  readonly moves: readonly boolean[];
-};
 type FamilyStep = Readonly<Record<MixupOrbit, OrbitStep>>;
 
 const slotPosition = (orbit: MixupOrbit, slot: number): Vec3 =>
   orbit === 'CORNERS' ? SLOT_INFOS.CORNERS[slot]!.coordinates : MIDDLE_FRAMES[slot]!.normal;
 
 function buildFamilyStep(spec: MixupFamilySpec): FamilyStep {
-  const angle = spec.sign * ((2 * Math.PI) / spec.order);
+  const angle = turnAngle(spec.sign, spec.order);
+  const label = `mixup 3x3x3 rotation ${spec.name}`;
   const result = {} as Record<MixupOrbit, OrbitStep>;
   for (const orbit of MIXUP_ORBITS) {
-    const count = MIXUP_SLOTS[orbit].length;
-    const fromSlot = identity(count);
-    const deltaOri = new Array<number>(count).fill(0);
-    const moves = new Array<boolean>(count).fill(false);
-    for (let src = 0; src < count; src++) {
-      const srcInfo = SLOT_INFOS[orbit][src]!;
-      const coord = dot(srcInfo.coordinates as Vec3, spec.axisVec);
-      if (!spec.layers.some(l => Math.abs(coord - l) < 1e-3)) continue;
-      moves[src] = true;
-      const rotated = rotateVec(slotPosition(orbit, src), spec.axisVec, angle);
-      let dst = -1;
-      for (let d = 0; d < count; d++) if (near(rotated, slotPosition(orbit, d))) dst = d;
-      if (dst < 0) throw new Error(`mixup 3x3x3 rotation ${spec.name} mapped ${srcInfo.id} off its slots`);
-      fromSlot[dst] = src;
-      if (orbit === 'MIDDLES') {
-        const from = MIDDLE_FRAMES[src]!, to = MIDDLE_FRAMES[dst]!;
-        const tangent = rotateVec(from.tangent, spec.axisVec, angle);
-        let delta = -1;
-        for (let k = 0; k < 4 && delta < 0; k++) if (near(rotateVec(to.tangent, to.normal, (-Math.PI / 2) * k), tangent)) delta = k;
-        if (delta < 0) throw new Error(`mixup 3x3x3 rotation ${spec.name} took the frame of ${srcInfo.id} off its destination slot`);
-        deltaOri[dst] = delta;
-      } else {
-        // the sticker at index i of the source slot lands at index i - shift of the destination slot; the shift is the twist
-        const dstInfo = SLOT_INFOS.CORNERS[dst]!;
-        let shift = -1;
-        for (let i = 0; i < 3; i++) {
-          const n = rotateVec(NORMAL[srcInfo.faces[i]!]!, spec.axisVec, angle);
-          const j = [...dstInfo.faces].findIndex(f => near(NORMAL[f]!, n));
-          if (j < 0) throw new Error(`mixup 3x3x3 rotation ${spec.name} sent a sticker of ${srcInfo.id} off its slot`);
-          const s = (i - j + 3) % 3;
-          if (shift >= 0 && s !== shift) throw new Error(`mixup 3x3x3 rotation ${spec.name} twisted ${srcInfo.id} inconsistently`);
-          shift = s;
-        }
-        deltaOri[dst] = shift;
-      }
-    }
-    result[orbit] = {fromSlot, deltaOri, moves};
+    result[orbit] = deriveOrbitStep({
+      label,
+      count: MIXUP_SLOTS[orbit].length,
+      position: slot => slotPosition(orbit, slot),
+      carries: slot => inLayers(dot(SLOT_INFOS[orbit][slot]!.coordinates as Vec3, spec.axisVec), spec.layers),
+      orientation: (src, dst) =>
+        orbit === 'MIDDLES'
+          ? frameQuarterDelta(MIDDLE_FRAMES[src]!.tangent, MIDDLE_FRAMES[dst]!.normal, MIDDLE_FRAMES[dst]!.tangent, spec.axisVec, angle, label)
+          : stickerShift(SLOT_INFOS.CORNERS[src]!.faces, SLOT_INFOS.CORNERS[dst]!.faces, 3, spec.axisVec, angle, label),
+    }, spec.axisVec, angle);
   }
   return result;
 }
@@ -219,28 +172,10 @@ export const FAMILY_STEPS: readonly FamilyStep[] = MIXUP_FAMILIES.map(buildFamil
 /** Slots whose content a family's turn carries (for animation): `[orbit][slot]`. */
 export const turnedSlots = (familyIndex: number, orbit: MixupOrbit): readonly boolean[] => FAMILY_STEPS[familyIndex]![orbit].moves;
 
-function applyStep(state: PuzzleState, step: FamilyStep): PuzzleState {
-  const next: Record<string, OrbitState> = {};
-  for (const orbit of MIXUP_ORBITS) {
-    const prev = state[orbit]!;
-    const s = step[orbit];
-    const width = MIXUP_WIDTH[orbit];
-    const count = s.fromSlot.length;
-    const pieces = new Array<number>(count);
-    const orientation = new Array<number>(count);
-    for (let dst = 0; dst < count; dst++) {
-      const src = s.fromSlot[dst]!;
-      pieces[dst] = prev.pieces[src]!;
-      orientation[dst] = (prev.orientation[src]! + s.deltaOri[dst]!) % width;
-    }
-    next[orbit] = {pieces, orientation};
-  }
-  return next;
-}
+const applyStep = (state: PuzzleState, step: FamilyStep): PuzzleState => applyOrbitSteps(state, step, MIXUP_WIDTH);
 
 // ---- state-dependent legality ----
 
-const turnCount = (move: Move, order: number) => (((move.reversed ? -move.amount : move.amount) % order) + order) % order;
 const SLICE_NAMES: Readonly<Record<string, string>> = {m: 'middle', e: 'equator', s: 'standing'};
 
 /** Centre slots of a slice: the four centre slots on its layer (M: U F D B, E: F R B L, S: U R D L). */
@@ -282,10 +217,7 @@ function applyOne(state: PuzzleState, move: Move): PuzzleState {
   const spec = MIXUP_FAMILIES[move.family];
   if (!spec) throw new RangeError(`unsupported mixup 3×3×3 family ${move.family}`);
   const step = FAMILY_STEPS[move.family]!;
-  const turns = turnCount(move, spec.order);
-  let cur = state;
-  for (let i = 0; i < turns; i++) cur = applyStep(cur, step);
-  return cur;
+  return repeatStep(state, turnCount(move, spec.order), cur => applyStep(cur, step));
 }
 
 /** Applies one turn; throws `IllegalMixupMoveError` when the turn is blocked in `state`. */
@@ -309,17 +241,6 @@ export function applyMovesMixup(state: PuzzleState, moves: readonly Move[]): Puz
 export const statesEqualMixup = (a: PuzzleState, b: PuzzleState): boolean =>
   MIXUP_ORBITS.every(o => a[o]!.pieces.every((p, i) => p === b[o]!.pieces[i]) && a[o]!.orientation.every((t, i) => t === b[o]!.orientation[i]));
 
-/** First blocked turn of a sequence from `start`, or null when all of it can be turned. */
-function firstBlocked(moves: readonly Move[], start: PuzzleState): {index: number; reason: string} | null {
-  let cur = start;
-  for (let index = 0; index < moves.length; index++) {
-    const check = checkMoveMixup(cur, moves[index]!);
-    if (!check.ok) return {index, reason: check.reason};
-    cur = applyOne(cur, moves[index]!);
-  }
-  return null;
-}
-
 // ---- analysis ----
 
 const ANALYZED: readonly OrbitDescriptor[] = [
@@ -336,13 +257,13 @@ export function analyzeEffectMixup(state: PuzzleState): PuzzleAnalysis {
 
 // ---- simplification ----
 
-const SIMPLIFY_SPEC = {
-  order: (f: number) => MIXUP_FAMILIES[f]?.order ?? 4,
-  axis: (f: number) => MIXUP_FAMILIES[f]?.axisIndex ?? -1,
-};
-// adjacent turns of the same family only: merging or cancelling them never changes what the later turns see
-const MERGE_ONLY_SPEC = {order: SIMPLIFY_SPEC.order, axis: () => -1};
-const applyAll = (state: PuzzleState, moves: readonly Move[]) => moves.reduce(applyOne, state);
+const SIMPLIFIER = createLegalSimplifier({
+  families: MIXUP_FAMILIES,
+  solved: SOLVED_MIXUP,
+  checkMove: checkMoveMixup,
+  applyUnchecked: applyOne,
+  statesEqual: statesEqualMixup,
+});
 
 /**
  * Same final state and, step by step, the same legality as the input played from solved. Turns about one axis commute exactly
@@ -350,58 +271,13 @@ const applyAll = (state: PuzzleState, moves: readonly Move[]) => moves.reduce(ap
  * playable from solved and lands on the same state. Otherwise only adjacent same-family turns are merged. A sequence that is not
  * playable from solved is returned unchanged.
  */
-export function simplifyMixup(moves: readonly Move[]): Move[] {
-  const solved = SOLVED_MIXUP;
-  if (firstBlocked(moves, solved)) return moves.slice();
-  const target = applyAll(solved, moves);
-  for (const spec of [SIMPLIFY_SPEC, MERGE_ONLY_SPEC]) {
-    const candidate = simplifyWithSpec(moves, spec);
-    if (!firstBlocked(candidate, solved) && statesEqualMixup(applyAll(solved, candidate), target)) return candidate;
-  }
-  return moves.slice();
-}
+export const simplifyMixup = (moves: readonly Move[]): Move[] => SIMPLIFIER.simplify(moves);
 
 // ---- view-relative move conjugation (the full octahedral group, as on the 3×3×3) ----
 
-type Frame = {readonly right: Vec3; readonly up: Vec3; readonly front: Vec3};
-const IDENTITY: Frame = {right: [1, 0, 0], up: [0, 1, 0], front: [0, 0, 1]};
-const Y_90: Frame = {right: [0, 0, -1], up: [0, 1, 0], front: [1, 0, 0]};
-const Y_180: Frame = {right: [-1, 0, 0], up: [0, 1, 0], front: [0, 0, -1]};
-const Y_270: Frame = {right: [0, 0, 1], up: [0, 1, 0], front: [-1, 0, 0]};
-const X_270: Frame = {right: [1, 0, 0], up: [0, 0, -1], front: [0, 1, 0]};
-const X_90: Frame = {right: [1, 0, 0], up: [0, 0, 1], front: [0, -1, 0]};
-
-const MIXUP_FRAMES: Readonly<Record<string, Frame>> = {
-  'iso-ufr': IDENTITY, front: IDENTITY, 'iso-dfr': IDENTITY,
-  'iso-ubr': Y_90, right: Y_90, 'iso-dbr': Y_90,
-  'iso-ubl': Y_180, back: Y_180, 'iso-dbl': Y_180,
-  'iso-ufl': Y_270, left: Y_270, 'iso-dfl': Y_270,
-  top: X_270, bottom: X_90,
-};
-const toWorld = (f: Frame, v: Vec3): Vec3 => [
-  v[0] * f.right[0] + v[1] * f.up[0] + v[2] * f.front[0],
-  v[0] * f.right[1] + v[1] * f.up[1] + v[2] * f.front[1],
-  v[0] * f.right[2] + v[1] * f.up[2] + v[2] * f.front[2],
-];
-const toView = (f: Frame, v: Vec3): Vec3 => [dot(v, f.right), dot(v, f.up), dot(v, f.front)];
-
-function conjugate(move: Move, carry: (v: Vec3) => Vec3): Move {
-  const spec = MIXUP_FAMILIES[move.family];
-  if (!spec) throw new RangeError(`unsupported mixup 3×3×3 family ${move.family}`);
-  const axis = carry(spec.orientVec);
-  // a family of the same group turning the same way about the carried axis, else (slices and rotations) its inverse
-  for (const sign of [1, -1]) {
-    for (let candidate = 0; candidate < MIXUP_FAMILIES.length; candidate++) {
-      const c = MIXUP_FAMILIES[candidate]!;
-      if (c.group !== spec.group || dot(axis, c.orientVec) !== sign) continue;
-      return {family: candidate, amount: move.amount, reversed: sign > 0 ? move.reversed : !move.reversed};
-    }
-  }
-  return move;
-}
-const frameOf = (viewId: string) => MIXUP_FRAMES[viewId] ?? IDENTITY;
-export const mapMixupMove = (viewId: string, move: Move): Move => conjugate(move, v => toWorld(frameOf(viewId), v));
-export const unmapMixupMove = (viewId: string, move: Move): Move => conjugate(move, v => toView(frameOf(viewId), v));
+const VIEW_MAPPER = createViewMapper(MIXUP_FAMILIES, 'octahedral');
+export const mapMixupMove = VIEW_MAPPER.map;
+export const unmapMixupMove = VIEW_MAPPER.unmap;
 
 // ---- stickers ----
 

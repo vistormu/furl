@@ -1,10 +1,14 @@
 // Exact 3×3×2 (Domino Cube) puzzle definition: 18 pieces (8 corners, 8 edges, 2 centers),
 // order-4 U/D/y turns and order-2 R/L/F/B/M/S/x/z half-turns.
 import {analyzeOrbits, CUBOID_STICKER_COLORS, CUBOID_VIEWS, makeStickerDescriber, type GenericPieceInfo, type OrbitDescriptor} from './cuboid.ts';
-import type {OrbitState} from './puzzle3x3.ts';
 import {registerPuzzle, type LegalMove, type Primitive, type PuzzleAnalysis, type PuzzleDefinition, type PuzzleRenderer, type PuzzleRendererOptions, type PuzzleState} from './puzzles.ts';
 import type {Move} from './sequence-types.ts';
-import {simplifyWithSpec} from './simplify-generic.ts';
+import {
+  applyOrbitSteps, deriveOrbitStep, dot, FACE_NORMALS, FACE_UPS, frameQuarterDelta, identityPermutation, inLayers, repeatStep, turnAngle, turnCount,
+  type OrbitStep, type Vec3,
+} from './rigid.ts';
+import {createSimplifier} from './simplify-legal.ts';
+import {createViewMapper} from './symmetry.ts';
 
 export type DominoOrbit = 'CORNERS' | 'EDGES' | 'CENTERS';
 export const DOMINO_ORBITS: readonly DominoOrbit[] = ['CORNERS', 'EDGES', 'CENTERS'];
@@ -15,11 +19,6 @@ const ORBIT_DESCRIPTORS: readonly OrbitDescriptor[] = [
   {name: 'CENTERS', kind: 'center', count: 2, orientationWidth: 4, changes: ['none', 'quarter-cw', 'half', 'quarter-ccw']},
 ];
 
-type Vec3 = readonly [number, number, number];
-const NORMAL: Readonly<Record<string, Vec3>> = {
-  U: [0, 1, 0], D: [0, -1, 0], R: [1, 0, 0], L: [-1, 0, 0], F: [0, 0, 1], B: [0, 0, -1],
-};
-const CENTER_UP: Readonly<Record<string, Vec3>> = {U: [0, 0, -1], D: [0, 0, 1]};
 
 const SLOTS: Record<DominoOrbit, readonly string[]> = {
   CORNERS: ['UFR', 'URB', 'UBL', 'ULF', 'DRF', 'DFL', 'DLB', 'DBR'],
@@ -32,7 +31,7 @@ const KIND: Record<DominoOrbit, string> = {CORNERS: 'corner', EDGES: 'edge', CEN
 function pieceCoords(faces: string): Vec3 {
   let x = 0, y = 0, z = 0;
   for (const f of faces) {
-    const n = NORMAL[f]!;
+    const n = FACE_NORMALS[f]!;
     x += n[0];
     y += n[1] * 0.5;
     z += n[2];
@@ -54,7 +53,7 @@ export const PIECES_3X3X2: readonly GenericPieceInfo[] = Object.freeze(
 );
 export const PIECE_BY_ID_3X3X2: ReadonlyMap<string, GenericPieceInfo> = new Map(PIECES_3X3X2.map(p => [p.id, p]));
 
-const identity = (n: number) => Array.from({length: n}, (_, i) => i);
+const identity = identityPermutation;
 export const SOLVED_3X3X2: PuzzleState = Object.freeze({
   CORNERS: Object.freeze({pieces: identity(8), orientation: Array<number>(8).fill(0)}),
   EDGES: Object.freeze({pieces: identity(8), orientation: Array<number>(8).fill(0)}),
@@ -94,105 +93,36 @@ export const DOMINO_FAMILIES: readonly DominoFamilySpec[] = Object.freeze([
 
 // ---- Exact permutation tables derived from 3D rigid rotations ----
 
-function dot(a: Vec3, b: Vec3): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-function cross(a: Vec3, b: Vec3): Vec3 {
-  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-}
-/** Rodrigues rotation of vector `v` around unit `axis` by `angle` radians. */
-function rotateVec(v: Vec3, axis: Vec3, angle: number): Vec3 {
-  const c = Math.cos(angle);
-  const s = Math.sin(angle);
-  const k = dot(axis, v) * (1 - c);
-  const cr = cross(axis, v);
-  return [
-    v[0] * c + cr[0] * s + axis[0] * k,
-    v[1] * c + cr[1] * s + axis[1] * k,
-    v[2] * c + cr[2] * s + axis[2] * k,
-  ];
-}
-const near = (a: Vec3, b: Vec3) => Math.abs(a[0] - b[0]) < 1e-3 && Math.abs(a[1] - b[1]) < 1e-3 && Math.abs(a[2] - b[2]) < 1e-3;
-
-type OrbitStep = {readonly fromSlot: readonly number[]; readonly deltaOri: readonly number[]};
 type FamilyStep = Readonly<Record<DominoOrbit, OrbitStep>>;
 
 function buildFamilyStep(spec: DominoFamilySpec): FamilyStep {
-  const angle = spec.sign * ((2 * Math.PI) / spec.order);
+  const angle = turnAngle(spec.sign, spec.order);
   const result = {} as Record<DominoOrbit, OrbitStep>;
-
-  for (const orbit of DOMINO_ORBITS) {
-    const count = SLOTS[orbit].length;
-    const fromSlot = identity(count);
-    const deltaOri = new Array<number>(count).fill(0);
-
-    for (let src = 0; src < count; src++) {
-      const srcInfo = PIECE_BY_ID_3X3X2.get(`${orbit}:${src}`)!;
-      const coord = dot(srcInfo.coordinates, spec.axisVec);
-      if (!spec.layers.some(l => Math.abs(coord - l) < 1e-3)) continue;
-
-      const rotatedPos = rotateVec(srcInfo.coordinates, spec.axisVec, angle);
-      let dst = -1;
-      for (let i = 0; i < count; i++) {
-        if (near(rotatedPos, PIECE_BY_ID_3X3X2.get(`${orbit}:${i}`)!.coordinates)) {
-          dst = i;
-          break;
-        }
-      }
-      if (dst < 0) throw new Error(`3x3x2 rotation ${spec.name} mapped ${srcInfo.id} off-grid`);
-      fromSlot[dst] = src;
-
-      if (orbit === 'CENTERS') {
-        const srcFace = srcInfo.faces;
-        const dstFace = PIECE_BY_ID_3X3X2.get(`${orbit}:${dst}`)!.faces;
-        const rotatedUp = rotateVec(CENTER_UP[srcFace]!, spec.axisVec, angle);
-        const dstNormal = NORMAL[dstFace]!;
-        const dstUp = CENTER_UP[dstFace]!;
-        // Find delta in {0, 1, 2, 3} such that rotating dstUp by -delta*90° around dstNormal equals rotatedUp
-        let delta = 0;
-        for (let k = 0; k < 4; k++) {
-          if (near(rotateVec(dstUp, dstNormal, (-Math.PI / 2) * k), rotatedUp)) {
-            delta = k;
-            break;
-          }
-        }
-        deltaOri[dst] = delta;
-      }
-    }
-    result[orbit] = {fromSlot, deltaOri};
+  for (const desc of ORBIT_DESCRIPTORS) {
+    const orbit = desc.name as DominoOrbit;
+    const info = (slot: number) => PIECE_BY_ID_3X3X2.get(`${orbit}:${slot}`)!;
+    result[orbit] = deriveOrbitStep({
+      label: `3x3x2 rotation ${spec.name}`,
+      count: desc.count,
+      position: slot => info(slot).coordinates,
+      carries: slot => inLayers(dot(info(slot).coordinates, spec.axisVec), spec.layers),
+      // only the two centres carry an orientation (a quarter-turn count about their normal)
+      orientation: orbit === 'CENTERS'
+        ? (src, dst) => frameQuarterDelta(FACE_UPS[info(src).faces]!, FACE_NORMALS[info(dst).faces]!, FACE_UPS[info(dst).faces]!, spec.axisVec, angle, `3x3x2 rotation ${spec.name}`)
+        : undefined,
+    }, spec.axisVec, angle);
   }
   return result;
 }
 
 const FAMILY_STEPS: readonly FamilyStep[] = DOMINO_FAMILIES.map(buildFamilyStep);
-
-function applyStep(state: PuzzleState, step: FamilyStep): PuzzleState {
-  const next: Record<string, OrbitState> = {};
-  for (const desc of ORBIT_DESCRIPTORS) {
-    const orbit = desc.name as DominoOrbit;
-    const prev = state[orbit]!;
-    const s = step[orbit];
-    const pieces = new Array<number>(desc.count);
-    const orientation = new Array<number>(desc.count);
-    for (let dst = 0; dst < desc.count; dst++) {
-      const src = s.fromSlot[dst]!;
-      pieces[dst] = prev.pieces[src]!;
-      orientation[dst] = (prev.orientation[src]! + s.deltaOri[dst]!) % desc.orientationWidth;
-    }
-    next[orbit] = {pieces, orientation};
-  }
-  return next;
-}
+const ORBIT_WIDTHS: Readonly<Record<string, number>> = Object.fromEntries(ORBIT_DESCRIPTORS.map(d => [d.name, d.orientationWidth]));
 
 export function applyMove3x3x2(state: PuzzleState, move: Move): PuzzleState {
   const spec = DOMINO_FAMILIES[move.family];
   if (!spec) throw new RangeError(`unsupported 3×3×2 family ${move.family}`);
   const step = FAMILY_STEPS[move.family]!;
-  const raw = move.reversed ? -move.amount : move.amount;
-  const turns = ((raw % spec.order) + spec.order) % spec.order;
-  let cur = state;
-  for (let i = 0; i < turns; i++) cur = applyStep(cur, step);
-  return cur;
+  return repeatStep(state, turnCount(move, spec.order), cur => applyOrbitSteps(cur, step, ORBIT_WIDTHS));
 }
 
 export function applyMoves3x3x2(state: PuzzleState, moves: readonly Move[]): PuzzleState {
@@ -205,58 +135,13 @@ export function analyzeEffect3x3x2(state: PuzzleState): PuzzleAnalysis {
   return analyzeOrbits(state, ORBIT_DESCRIPTORS);
 }
 
-export function simplifyMoves3x3x2(moves: readonly Move[]): Move[] {
-  return simplifyWithSpec(moves, {
-    order: family => DOMINO_FAMILIES[family]?.order ?? 4,
-    axis: family => DOMINO_FAMILIES[family]?.axisIndex ?? -1,
-  });
-}
+export const simplifyMoves3x3x2: (moves: readonly Move[]) => Move[] = createSimplifier(DOMINO_FAMILIES);
 
-// ---- View-relative move conjugation (D_4h symmetries of the 3×3×2) ----
+// ---- View-relative move conjugation (dihedral symmetries of the 3×3×2: Y rotations and the X 180° flip) ----
 
-type Frame = {readonly right: Vec3; readonly up: Vec3; readonly front: Vec3};
-const IDENTITY: Frame = {right: [1, 0, 0], up: [0, 1, 0], front: [0, 0, 1]};
-const Y_90: Frame = {right: [0, 0, -1], up: [0, 1, 0], front: [1, 0, 0]};
-const Y_180: Frame = {right: [-1, 0, 0], up: [0, 1, 0], front: [0, 0, -1]};
-const Y_270: Frame = {right: [0, 0, 1], up: [0, 1, 0], front: [-1, 0, 0]};
-const X_180: Frame = {right: [1, 0, 0], up: [0, -1, 0], front: [0, 0, -1]};
-
-const DOMINO_FRAMES: Readonly<Record<string, Frame>> = {
-  'iso-ufr': IDENTITY, front: IDENTITY, 'iso-dfr': IDENTITY, top: IDENTITY,
-  'iso-ubr': Y_90, right: Y_90, 'iso-dbr': Y_90,
-  'iso-ubl': Y_180, back: Y_180, 'iso-dbl': Y_180,
-  'iso-ufl': Y_270, left: Y_270, 'iso-dfl': Y_270,
-  bottom: X_180,
-};
-
-const toWorld = (f: Frame, v: Vec3): Vec3 => [
-  v[0] * f.right[0] + v[1] * f.up[0] + v[2] * f.front[0],
-  v[0] * f.right[1] + v[1] * f.up[1] + v[2] * f.front[1],
-  v[0] * f.right[2] + v[1] * f.up[2] + v[2] * f.front[2],
-];
-const toView = (f: Frame, v: Vec3): Vec3 => [dot(v, f.right), dot(v, f.up), dot(v, f.front)];
-
-function conjugateDomino(move: Move, carry: (v: Vec3) => Vec3): Move {
-  const spec = DOMINO_FAMILIES[move.family];
-  if (!spec) throw new RangeError(`unsupported 3×3×2 family ${move.family}`);
-  const axis = carry(spec.orientVec);
-  for (const sign of [1, -1]) {
-    for (let family = 0; family < DOMINO_FAMILIES.length; family++) {
-      const candidate = DOMINO_FAMILIES[family]!;
-      if (candidate.group !== spec.group) continue;
-      if (dot(axis, candidate.orientVec) === sign) {
-        // Order-2 moves are self-inverse so sign flip does not change direction
-        const reversed = candidate.order === 2 ? move.reversed : sign > 0 ? move.reversed : !move.reversed;
-        return {family, amount: move.amount, reversed};
-      }
-    }
-  }
-  return move;
-}
-
-const frameOf = (viewId: string) => DOMINO_FRAMES[viewId] ?? IDENTITY;
-export const mapDominoMove = (viewId: string, move: Move): Move => conjugateDomino(move, v => toWorld(frameOf(viewId), v));
-export const unmapDominoMove = (viewId: string, move: Move): Move => conjugateDomino(move, v => toView(frameOf(viewId), v));
+const VIEW_MAPPER = createViewMapper(DOMINO_FAMILIES, 'dihedral');
+export const mapDominoMove = VIEW_MAPPER.map;
+export const unmapDominoMove = VIEW_MAPPER.unmap;
 
 // ---- PuzzleDefinition ----
 

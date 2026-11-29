@@ -1,4 +1,3 @@
-import * as THREE from 'three';
 import {CUBOID_STICKER_COLORS} from '../domain/cuboid.ts';
 import {
   applyMove3x3x2, DOMINO_FAMILIES, PIECE_BY_ID_3X3X2, PIECES_3X3X2, registerDominoRenderer, SOLVED_3X3X2,
@@ -8,6 +7,7 @@ import {registerMixupRenderer} from '../domain/puzzleMixup3x3.ts';
 import {registerSuperRenderer} from '../domain/puzzleSuper3x3.ts';
 import {CubeRenderer as CubeRendererClass} from './renderer.ts';
 import {createCuboidVisualSpec, PuzzleSceneRenderer} from './scene.ts';
+import {toTurnDef} from './cuboid.ts';
 import {createMixupVisualSpec} from './mixup3x3.ts';
 import {createSuperVisualSpec} from './super3x3.ts';
 
@@ -22,13 +22,7 @@ const dominoVisualSpec = createCuboidVisualSpec({
   applyMove: applyMove3x3x2,
   turnDef: family => {
     const spec = DOMINO_FAMILIES[family];
-    if (!spec) return undefined;
-    return {
-      axis: new THREE.Vector3(...spec.axisVec),
-      layers: spec.layers,
-      sign: spec.sign,
-      stepAngle: (2 * Math.PI) / spec.order,
-    };
+    return spec && toTurnDef({axis: spec.axisVec, layers: spec.layers, sign: spec.sign, stepAngle: (2 * Math.PI) / spec.order});
   },
   viewHalf: 2.55,
 });
@@ -62,5 +56,6 @@ export {
   activeFocusId, arcPath, COLOR_DIM, COLOR_FOCUS, COLOR_HALO, computeOverlay, cycleAnchors, fadeOpacity, FADE_OPACITY, focusSet, isCycleVisible, isOccluded, overlayVisible, slotAnchor,
   type AnalyticsOverlayState, type CycleAnchor, type OverlayItem, type SlotAnchor,
 } from './analytics.ts';
+export {createCuboidPuzzleVisualSpec, registerCuboidPuzzleRenderer, toTurnDef} from './cuboid.ts';
 export {CIRCLE_RADIUS, createSuperVisualSpec, insetPolygon, splitSquare} from './super3x3.ts';
 export {CENTER_DEPTH, createMixupVisualSpec, MIXUP_C, MIXUP_H, MIXUP_OUTER, mixupPieceShape, type PieceShape, type StickerShape} from './mixup3x3.ts';

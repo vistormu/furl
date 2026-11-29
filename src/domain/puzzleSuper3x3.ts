@@ -8,20 +8,20 @@
 import {analyzeOrbits, CUBOID_STICKER_COLORS, CUBOID_VIEWS, hexColor, type GenericPieceInfo, type OrbitDescriptor} from './cuboid.ts';
 import type {OrbitState} from './puzzle3x3.ts';
 import {
+  applyOrbitSteps, coordinatesOfFaces, deriveOrbitStep, dot, FACE_NORMALS, FACE_UPS, frameQuarterDelta, identityPermutation, inLayers, repeatStep, stickerShift, turnAngle, turnCount,
+  type OrbitStep, type Vec3,
+} from './rigid.ts';
+import {createLegalSimplifier} from './simplify-legal.ts';
+import {createViewMapper} from './symmetry.ts';
+import {
   registerPuzzle, type LegalMove, type MoveCheck, type Primitive, type PuzzleAnalysis, type PuzzleCycle, type PuzzleDefinition,
   type PuzzlePieceEffect, type PuzzleRenderer, type PuzzleRendererOptions, type PuzzleState, type StickerMeta,
 } from './puzzles.ts';
 import type {Move} from './sequence-types.ts';
-import {simplifyWithSpec} from './simplify-generic.ts';
 
 export type SuperOrbit = 'CORNERS' | 'INNER_CORNERS' | 'EDGES' | 'INNER_EDGES' | 'CENTERS';
 export const SUPER_ORBITS: readonly SuperOrbit[] = ['CORNERS', 'INNER_CORNERS', 'EDGES', 'INNER_EDGES', 'CENTERS'];
 
-type Vec3 = readonly [number, number, number];
-const NORMAL: Readonly<Record<string, Vec3>> = {
-  U: [0, 1, 0], D: [0, -1, 0], R: [1, 0, 0], L: [-1, 0, 0], F: [0, 0, 1], B: [0, 0, -1],
-};
-const CENTER_UP: Readonly<Record<string, Vec3>> = {U: [0, 0, -1], D: [0, 0, 1], L: [0, 1, 0], F: [0, 1, 0], R: [0, 1, 0], B: [0, 1, 0]};
 
 const CORNER_SLOTS = ['UFR', 'URB', 'UBL', 'ULF', 'DRF', 'DFL', 'DLB', 'DBR'];
 const EDGE_SLOTS = ['UF', 'UR', 'UB', 'UL', 'DF', 'DR', 'DB', 'DL', 'FR', 'FL', 'BR', 'BL'];
@@ -44,20 +44,11 @@ export const isInnerOrbit = (orbit: string): boolean => orbit === 'INNER_CORNERS
 /** Edges 0..7 (UF..DL) are split by the circles; 8..11 (FR, FL, BR, BL) are plain. */
 export const SPLIT_EDGE_COUNT = 8;
 
-const coordsOf = (faces: string): Vec3 => {
-  const sum: [number, number, number] = [0, 0, 0];
-  for (const f of faces) {
-    const n = NORMAL[f]!;
-    sum[0] += n[0]; sum[1] += n[1]; sum[2] += n[2];
-  }
-  return sum;
-};
-
 /** Slot geometry by orbit and slot index (inner orbits share the slots of their outer orbits). */
 export const slotInfo = (orbit: SuperOrbit, slot: number): GenericPieceInfo => SLOT_INFOS[orbit][slot]!;
 const SLOT_INFOS: Readonly<Record<SuperOrbit, readonly GenericPieceInfo[]>> = Object.fromEntries(
   SUPER_ORBITS.map(orbit => [orbit, SUPER_SLOTS[orbit].map((faces, index): GenericPieceInfo => ({
-    id: `${orbit}:${index}`, orbit, kind: KIND[orbit], index, faces, coordinates: Object.freeze(coordsOf(faces)) as Vec3,
+    id: `${orbit}:${index}`, orbit, kind: KIND[orbit], index, faces, coordinates: Object.freeze(coordinatesOfFaces(faces)) as Vec3,
   }))]),
 ) as Record<SuperOrbit, GenericPieceInfo[]>;
 
@@ -67,7 +58,7 @@ export const PIECES_SUPER: readonly GenericPieceInfo[] = Object.freeze(
 );
 export const PIECE_BY_ID_SUPER: ReadonlyMap<string, GenericPieceInfo> = new Map(PIECES_SUPER.map(p => [p.id, p]));
 
-const identity = (n: number) => Array.from({length: n}, (_, i) => i);
+const identity = identityPermutation;
 const solvedOrbit = (orbit: SuperOrbit): OrbitState => {
   const slots = SUPER_SLOTS[orbit].length;
   const pieces = identity(slots).map(i => (i < SUPER_PIECE_COUNT[orbit] ? i : -1));
@@ -117,73 +108,34 @@ export const SUPER_FAMILY_INDEX: Readonly<Record<string, number>> = Object.freez
 
 // ---- exact permutation tables derived from 3D rigid rotations ----
 
-const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-/** Rodrigues rotation of `v` about unit `axis` by `angle` radians. */
-function rotateVec(v: Vec3, axis: Vec3, angle: number): Vec3 {
-  const c = Math.cos(angle), s = Math.sin(angle), k = dot(axis, v) * (1 - c), cr = cross(axis, v);
-  return [v[0] * c + cr[0] * s + axis[0] * k, v[1] * c + cr[1] * s + axis[1] * k, v[2] * c + cr[2] * s + axis[2] * k];
-}
-const near = (a: Vec3, b: Vec3) => Math.abs(a[0] - b[0]) < 1e-3 && Math.abs(a[1] - b[1]) < 1e-3 && Math.abs(a[2] - b[2]) < 1e-3;
-
-type OrbitStep = {
-  /** `fromSlot[dst]` is the slot a piece comes from when one base turn lands it in `dst` */
-  readonly fromSlot: readonly number[];
-  readonly deltaOri: readonly number[];
-  /** whether the piece in a slot is carried by this family's turn */
-  readonly moves: readonly boolean[];
-};
 type FamilyStep = Readonly<Record<SuperOrbit, OrbitStep>>;
 
 /** Whether the turn of `spec` carries the content of a slot: it lies in a turned layer and is not the fixed (0-type) circle. */
 function carries(spec: SuperFamilySpec, orbit: SuperOrbit, info: GenericPieceInfo): boolean {
   const coord = dot(info.coordinates as Vec3, spec.axisVec);
-  if (!spec.layers.some(l => Math.abs(coord - l) < 1e-3)) return false;
+  if (!inLayers(coord, spec.layers)) return false;
   const circleContent = isInnerOrbit(orbit) || (orbit === 'CENTERS' && (info.faces === 'U' || info.faces === 'D'));
   return !(spec.circle !== undefined && circleContent && Math.abs(coord - spec.circle) < 1e-3);
 }
 
 function buildFamilyStep(spec: SuperFamilySpec): FamilyStep {
-  const angle = spec.sign * ((2 * Math.PI) / spec.order);
+  const angle = turnAngle(spec.sign, spec.order);
+  const label = `super 3x3x3 rotation ${spec.name}`;
   const result = {} as Record<SuperOrbit, OrbitStep>;
   for (const orbit of SUPER_ORBITS) {
-    const count = SUPER_SLOTS[orbit].length;
     const width = SUPER_WIDTH[orbit];
-    const fromSlot = identity(count);
-    const deltaOri = new Array<number>(count).fill(0);
-    const moves = new Array<boolean>(count).fill(false);
-    for (let src = 0; src < count; src++) {
-      const srcInfo = slotInfo(orbit, src);
-      if (!carries(spec, orbit, srcInfo)) continue;
-      moves[src] = true;
-      const rotated = rotateVec(srcInfo.coordinates as Vec3, spec.axisVec, angle);
-      const dst = SLOT_INFOS[orbit].findIndex(i => near(rotated, i.coordinates as Vec3));
-      if (dst < 0) throw new Error(`super 3x3x3 rotation ${spec.name} mapped ${srcInfo.id} off-grid`);
-      fromSlot[dst] = src;
-      const dstInfo = slotInfo(orbit, dst);
-      if (orbit === 'CENTERS') {
-        const rotatedUp = rotateVec(CENTER_UP[srcInfo.faces]!, spec.axisVec, angle);
-        const dstNormal = NORMAL[dstInfo.faces]!;
-        const dstUp = CENTER_UP[dstInfo.faces]!;
-        let delta = -1;
-        for (let k = 0; k < 4 && delta < 0; k++) if (near(rotateVec(dstUp, dstNormal, (-Math.PI / 2) * k), rotatedUp)) delta = k;
-        if (delta < 0) throw new Error(`super 3x3x3 rotation ${spec.name} lost the up of ${srcInfo.id}`);
-        deltaOri[dst] = delta;
-      } else {
-        // the sticker at index i of the source slot lands at index i - shift of the destination slot; the shift is the twist
-        let shift = -1;
-        for (let i = 0; i < width; i++) {
-          const n = rotateVec(NORMAL[srcInfo.faces[i]!]!, spec.axisVec, angle);
-          const j = [...dstInfo.faces].findIndex(f => near(NORMAL[f]!, n));
-          if (j < 0) throw new Error(`super 3x3x3 rotation ${spec.name} sent a sticker of ${srcInfo.id} off its slot`);
-          const s = (i - j + width) % width;
-          if (shift >= 0 && s !== shift) throw new Error(`super 3x3x3 rotation ${spec.name} twisted ${srcInfo.id} inconsistently`);
-          shift = s;
-        }
-        deltaOri[dst] = shift;
-      }
-    }
-    result[orbit] = {fromSlot, deltaOri, moves};
+    result[orbit] = deriveOrbitStep({
+      label,
+      count: SUPER_SLOTS[orbit].length,
+      position: slot => slotInfo(orbit, slot).coordinates,
+      carries: slot => carries(spec, orbit, slotInfo(orbit, slot)),
+      orientation: (src, dst) => {
+        const srcInfo = slotInfo(orbit, src), dstInfo = slotInfo(orbit, dst);
+        return orbit === 'CENTERS'
+          ? frameQuarterDelta(FACE_UPS[srcInfo.faces]!, FACE_NORMALS[dstInfo.faces]!, FACE_UPS[dstInfo.faces]!, spec.axisVec, angle, label)
+          : stickerShift(srcInfo.faces, dstInfo.faces, width, spec.axisVec, angle, label);
+      },
+    }, spec.axisVec, angle);
   }
   return result;
 }
@@ -193,30 +145,9 @@ export const FAMILY_STEPS: readonly FamilyStep[] = SUPER_FAMILIES.map(buildFamil
 /** Slots whose content a family's turn carries (for animation): `[orbit][slot]`. */
 export const turnedSlots = (family: number, orbit: SuperOrbit): readonly boolean[] => FAMILY_STEPS[family]![orbit].moves;
 
-function applyStep(state: PuzzleState, step: FamilyStep): PuzzleState {
-  const next: Record<string, OrbitState> = {};
-  for (const orbit of SUPER_ORBITS) {
-    const prev = state[orbit]!;
-    const s = step[orbit];
-    const width = SUPER_WIDTH[orbit];
-    const count = s.fromSlot.length;
-    const pieces = new Array<number>(count);
-    const orientation = new Array<number>(count);
-    for (let dst = 0; dst < count; dst++) {
-      const src = s.fromSlot[dst]!;
-      const piece = prev.pieces[src]!;
-      pieces[dst] = piece;
-      // an empty inner-edge slot has no orientation to carry
-      orientation[dst] = piece < 0 ? 0 : (prev.orientation[src]! + s.deltaOri[dst]!) % width;
-    }
-    next[orbit] = {pieces, orientation};
-  }
-  return next;
-}
+const applyStep = (state: PuzzleState, step: FamilyStep): PuzzleState => applyOrbitSteps(state, step, SUPER_WIDTH);
 
 // ---- state-dependent legality ----
-
-const turnCount = (move: Move, order: number) => (((move.reversed ? -move.amount : move.amount) % order) + order) % order;
 
 const RING_SLOTS: Readonly<Record<1 | -1, {corners: readonly number[]; edges: readonly number[]}>> = {
   1: {corners: CORNER_SLOTS.flatMap((f, i) => (f[0] === 'U' ? [i] : [])), edges: EDGE_SLOTS.flatMap((f, i) => (f[0] === 'U' ? [i] : []))},
@@ -256,10 +187,7 @@ function applyOne(state: PuzzleState, move: Move): PuzzleState {
   const spec = SUPER_FAMILIES[move.family];
   if (!spec) throw new RangeError(`unsupported super 3×3×3 family ${move.family}`);
   const step = FAMILY_STEPS[move.family]!;
-  const turns = turnCount(move, spec.order);
-  let cur = state;
-  for (let i = 0; i < turns; i++) cur = applyStep(cur, step);
-  return cur;
+  return repeatStep(state, turnCount(move, spec.order), cur => applyStep(cur, step));
 }
 
 /** Applies one turn; throws `IllegalSuperMoveError` when the turn is blocked in `state`. */
@@ -282,17 +210,6 @@ export function applyMovesSuper(state: PuzzleState, moves: readonly Move[]): Puz
 
 export const statesEqualSuper = (a: PuzzleState, b: PuzzleState): boolean =>
   SUPER_ORBITS.every(o => a[o]!.pieces.every((p, i) => p === b[o]!.pieces[i]) && a[o]!.orientation.every((t, i) => t === b[o]!.orientation[i]));
-
-/** First blocked turn of a sequence from `start`, or null when all of it can be turned. */
-function firstBlocked(moves: readonly Move[], start: PuzzleState): {index: number; reason: string} | null {
-  let cur = start;
-  for (let index = 0; index < moves.length; index++) {
-    const check = checkMoveSuper(cur, moves[index]!);
-    if (!check.ok) return {index, reason: check.reason};
-    cur = applyOne(cur, moves[index]!);
-  }
-  return null;
-}
 
 // ---- analysis ----
 
@@ -346,12 +263,13 @@ export function analyzeEffectSuper(state: PuzzleState): PuzzleAnalysis {
 
 // ---- simplification ----
 
-const SIMPLIFY_SPEC = {
-  order: (family: number) => SUPER_FAMILIES[family]?.order ?? 4,
-  axis: (family: number) => SUPER_FAMILIES[family]?.axisIndex ?? -1,
-};
-// adjacent turns of the same family only: merging or cancelling them never changes what the later turns see
-const MERGE_ONLY_SPEC = {order: SIMPLIFY_SPEC.order, axis: () => -1};
+const SIMPLIFIER = createLegalSimplifier({
+  families: SUPER_FAMILIES,
+  solved: SOLVED_SUPER,
+  checkMove: checkMoveSuper,
+  applyUnchecked: applyOne,
+  statesEqual: statesEqualSuper,
+});
 
 /**
  * Same final state and, step by step, the same legality as the input played from solved. Turns on one axis commute and
@@ -359,58 +277,13 @@ const MERGE_ONLY_SPEC = {order: SIMPLIFY_SPEC.order, axis: () => -1};
  * tried first; if its result is not provably equivalent from solved, only adjacent same-family turns are merged.
  * A sequence that is not playable from solved is returned unchanged.
  */
-export function simplifySuper(moves: readonly Move[]): Move[] {
-  const solved = SOLVED_SUPER;
-  if (firstBlocked(moves, solved)) return moves.slice();
-  const target = applyAll(solved, moves);
-  for (const spec of [SIMPLIFY_SPEC, MERGE_ONLY_SPEC]) {
-    const candidate = simplifyWithSpec(moves, spec);
-    if (!firstBlocked(candidate, solved) && statesEqualSuper(applyAll(solved, candidate), target)) return candidate;
-  }
-  return moves.slice();
-}
-const applyAll = (state: PuzzleState, moves: readonly Move[]) => moves.reduce(applyOne, state);
+export const simplifySuper = (moves: readonly Move[]): Move[] => SIMPLIFIER.simplify(moves);
 
 // ---- view-relative move conjugation (dihedral symmetries: Y rotations and the X 180° flip) ----
 
-type Frame = {readonly right: Vec3; readonly up: Vec3; readonly front: Vec3};
-const IDENTITY: Frame = {right: [1, 0, 0], up: [0, 1, 0], front: [0, 0, 1]};
-const Y_90: Frame = {right: [0, 0, -1], up: [0, 1, 0], front: [1, 0, 0]};
-const Y_180: Frame = {right: [-1, 0, 0], up: [0, 1, 0], front: [0, 0, -1]};
-const Y_270: Frame = {right: [0, 0, 1], up: [0, 1, 0], front: [-1, 0, 0]};
-const X_180: Frame = {right: [1, 0, 0], up: [0, -1, 0], front: [0, 0, -1]};
-
-const SUPER_FRAMES: Readonly<Record<string, Frame>> = {
-  'iso-ufr': IDENTITY, front: IDENTITY, 'iso-dfr': IDENTITY, top: IDENTITY,
-  'iso-ubr': Y_90, right: Y_90, 'iso-dbr': Y_90,
-  'iso-ubl': Y_180, back: Y_180, 'iso-dbl': Y_180,
-  'iso-ufl': Y_270, left: Y_270, 'iso-dfl': Y_270,
-  bottom: X_180,
-};
-const toWorld = (f: Frame, v: Vec3): Vec3 => [
-  v[0] * f.right[0] + v[1] * f.up[0] + v[2] * f.front[0],
-  v[0] * f.right[1] + v[1] * f.up[1] + v[2] * f.front[1],
-  v[0] * f.right[2] + v[1] * f.up[2] + v[2] * f.front[2],
-];
-const toView = (f: Frame, v: Vec3): Vec3 => [dot(v, f.right), dot(v, f.up), dot(v, f.front)];
-
-function conjugate(move: Move, carry: (v: Vec3) => Vec3): Move {
-  const spec = SUPER_FAMILIES[move.family];
-  if (!spec) throw new RangeError(`unsupported super 3×3×3 family ${move.family}`);
-  const axis = carry(spec.orientVec);
-  for (const sign of [1, -1]) {
-    for (let family = 0; family < SUPER_FAMILIES.length; family++) {
-      const candidate = SUPER_FAMILIES[family]!;
-      if (candidate.group !== spec.group || dot(axis, candidate.orientVec) !== sign) continue;
-      const reversed = candidate.order === 2 ? move.reversed : sign > 0 ? move.reversed : !move.reversed;
-      return {family, amount: move.amount, reversed};
-    }
-  }
-  return move;
-}
-const frameOf = (viewId: string) => SUPER_FRAMES[viewId] ?? IDENTITY;
-export const mapSuperMove = (viewId: string, move: Move): Move => conjugate(move, v => toWorld(frameOf(viewId), v));
-export const unmapSuperMove = (viewId: string, move: Move): Move => conjugate(move, v => toView(frameOf(viewId), v));
+const VIEW_MAPPER = createViewMapper(SUPER_FAMILIES, 'dihedral');
+export const mapSuperMove = VIEW_MAPPER.map;
+export const unmapSuperMove = VIEW_MAPPER.unmap;
 
 // ---- stickers ----
 

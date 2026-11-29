@@ -36,3 +36,17 @@ export {
   MIXUP_3X3X3, MIXUP_FAMILIES, MIXUP_FAMILY_INDEX, MIXUP_ORBITS, MIXUP_WIDTH, PIECE_BY_ID_MIXUP, PIECES_MIXUP, registerMixupRenderer, ridgeDirection,
   simplifyMixup, SOLVED_MIXUP, statesEqualMixup, unmapMixupMove,
 } from './puzzleMixup3x3.ts';
+export {
+  applyOrbitSteps, coordinatesOfFaces, cross, deriveOrbitStep, dot, FACE_NORMALS, FACE_UPS, frameQuarterDelta, identityPermutation, inLayers, near, normalize, repeatStep,
+  rotateVec, scale, stickerShift, turnAngle, turnCount, type OrbitStep, type OrbitStepModel, type Vec3,
+} from './rigid.ts';
+export {
+  createViewMapper, DIHEDRAL_FRAMES, frameToView, frameToWorld, IDENTITY_FRAME, isSymmetryFrame, OCTAHEDRAL_FRAMES,
+  type Frame, type SymmetryFamily, type SymmetryKind, type ViewMapper,
+} from './symmetry.ts';
+export {
+  createLegalSimplifier, createSimplifier, familySimplifySpec, orbitStatesEqual, type LegalSimplifier, type LegalSimplifierConfig, type SimplifyFamily,
+} from './simplify-legal.ts';
+export {
+  createCuboidPuzzle, type CuboidFamilySpec, type CuboidPuzzle, type CuboidPuzzleOptions, type CuboidTurnData,
+} from './cuboidPuzzle.ts';
