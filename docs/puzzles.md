@@ -6,7 +6,14 @@ each puzzle owns its domain logic and 3d visual specification and registers itse
 
 a puzzle definition supplies solved state, exact move application, orbit-based cycle and orientation analysis, algebraic simplification, per-family move orders, view-relative move mapping, legal moves, default primitives and sticker metadata. register every built-in puzzle module in `src/domain/builtin.ts` as well as `src/domain/index.ts` so the server sync codec recognizes its puzzle id without importing browser code.
 
-derive permutation and orientation tables from 3d rigid rotations or a verified generator rather than hand-writing index tables. test group orders, commutation, inversion, simplification and view-mapping round-trips against known identities.
+derive permutation and orientation tables from 3d rigid rotations or a verified generator rather than hand-writing index tables. reuse the shared domain building blocks instead of duplicating boilerplate:
+
+- `src/domain/rigid.ts`: 3d rigid-rotation math (`dot`, `cross`, `rotateVec`, `near`) and orbit-frame table derivation (`deriveOrbitStep`, `stickerShift`, `frameQuarterDelta`, `applyOrbitSteps`, `turnCount`).
+- `src/domain/symmetry.ts`: view-relative move mappers (`createViewMapper` for `'octahedral'`, `'dihedral'`, or `'auto'`).
+- `src/domain/simplify-legal.ts`: generic and legality-preserving simplification (`createSimplifier`, `createLegalSimplifier` over `simplify-generic.ts`).
+- `src/domain/cuboidPuzzle.ts` + `src/renderer/cuboid.ts`: `createCuboidPuzzle(nx, ny, nz, opts)` and `registerCuboidPuzzleRenderer(...)` for standard `N×N×N` cubes and non-shapeshifting cuboids (keeping `src/domain/` free of three.js; wide turns beyond depth 2 use letters-only names `Uww`, `Uwww`, ... because trailing digits are repetition counts).
+
+test group orders, commutation, inversion, simplification and view-mapping round-trips against known identities.
 
 view-relative mapping must only conjugate through exact symmetries of the puzzle. a non-cubic puzzle like the 3x3x2 has dihedral symmetry (rotations around Y and 180-degree flips), not full octahedral symmetry, so top and bottom views cannot swap an order-4 axis with an order-2 axis.
 
