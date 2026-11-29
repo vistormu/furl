@@ -4,7 +4,7 @@ each puzzle owns its domain logic and 3d visual specification and registers itse
 
 ## domain contract
 
-a puzzle definition supplies solved state, exact move application, orbit-based cycle and orientation analysis, algebraic simplification, per-family move orders, view-relative move mapping, legal moves, default primitives and sticker metadata.
+a puzzle definition supplies solved state, exact move application, orbit-based cycle and orientation analysis, algebraic simplification, per-family move orders, view-relative move mapping, legal moves, default primitives and sticker metadata. register every built-in puzzle module in `src/domain/builtin.ts` as well as `src/domain/index.ts` so the server sync codec recognizes its puzzle id without importing browser code.
 
 derive permutation and orientation tables from 3d rigid rotations or a verified generator rather than hand-writing index tables. test group orders, commutation, inversion, simplification and view-mapping round-trips against known identities.
 
