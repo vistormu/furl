@@ -34,12 +34,15 @@ export function createServer(distDir:string, options:{dbPath?:string;port?:numbe
       try {
         if(path==='/sync/snapshot'&&request.method==='GET')return Response.json(store.snapshot(),{headers});
         if(path==='/sync/mutations'&&request.method==='POST'){
-          const proto=request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
-          const host=request.headers.get('x-forwarded-host')?.split(',')[0]?.trim()??url.host;
-          const expectedOrigin=proto?`${proto}://${host}`:url.origin;
-          if(request.headers.has('origin')&&request.headers.get('origin')!==expectedOrigin)return new Response('origin rejected',{status:403,headers});
+          if(!sameOrigin())return new Response('origin rejected',{status:403,headers});
           if(request.headers.get('content-type')?.split(';')[0]?.trim()!=='application/json')return new Response('expected JSON',{status:415,headers});
           return Response.json(store.mutate(await request.json()),{headers});
+        }
+        if(path==='/sync/workspaces'&&request.method==='GET')return Response.json(store.workspaceSnapshot(),{headers});
+        if(path==='/sync/workspaces'&&request.method==='POST'){
+          if(!sameOrigin())return new Response('origin rejected',{status:403,headers});
+          if(request.headers.get('content-type')?.split(';')[0]?.trim()!=='application/json')return new Response('expected JSON',{status:415,headers});
+          return Response.json(store.mutateWorkspace(await request.json()),{headers});
         }
         return new Response('not found',{status:404,headers});
       }catch(error){return Response.json({error:String(error)},{status:400,headers});}

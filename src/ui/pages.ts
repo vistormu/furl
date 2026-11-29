@@ -77,8 +77,8 @@ export async function mountHome(ctx: PageContext): Promise<Page> {
         <section class="box news" aria-label="news">
           <h2>news</h2>
           <div class="box-body">
-            <p class="news-title">v0.2.0 (nov 2026)</p>
-            <p>multi-puzzle workspaces, editable view-relative primitives, 3×3×2 domino cube, and floating notice banners.</p>
+            <p class="news-title">v0.2.1 (nov 2026)</p>
+            <p>cross-device workspace sync, 3×3×2 server sync fix, multi-puzzle workspaces, and 3×3×2 domino cube.</p>
             <p class="muted-note">puzzles shipped: ${D.PUZZLES.map(p => p.name).join(', ')}.</p>
           </div>
         </section>
@@ -87,7 +87,7 @@ export async function mountHome(ctx: PageContext): Promise<Page> {
           <div class="box-body">
             <table class="sunken-table spec-table">
               <tbody>
-                <tr><th scope="row">version</th><td>v0.2.0</td></tr>
+                <tr><th scope="row">version</th><td>v0.2.1</td></tr>
                 <tr><th scope="row">engine</th><td>Bend + Three.js</td></tr>
                 <tr><th scope="row">offline</th><td>pwa</td></tr>
                 <tr><th scope="row">ads</th><td>none</td></tr>

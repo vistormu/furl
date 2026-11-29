@@ -1,4 +1,4 @@
-import {getPuzzle} from '../domain/puzzles.ts';
+import {getPuzzle} from '../domain/builtin.ts';
 export type Binding={kind:'local';name:string;expression:string}|{kind:'saved';name:string;targetId:string};
 export type Entry={version:1;id:string;puzzle:string;notation:1;name:string|null;expression:string;bindings:Binding[]};
 export type Operation={version:1;id:string;deviceId:string;kind:'put';entry:Entry}|{version:1;id:string;deviceId:string;kind:'delete';entryId:string;puzzle:string};

@@ -6,7 +6,7 @@ import * as D from '../../src/domain/index.ts';
 import {parseRoute} from '../../src/ui/app.ts';
 import {hexToHsv, hsvToHex, isHex, PRESET_BACKGROUNDS} from '../../src/ui/colors.ts';
 import {ensureLegacyWorkspaces} from '../../src/storage/legacy.ts';
-import {workspaceLibraryKey, createWorkspace, deleteWorkspace, getWorkspace, loadWorkspaces, putWorkspace, resetWorkspaceMemory, setTabState, WORKSPACES_KEY} from '../../src/storage/workspaces.ts';
+import {workspaceLibraryKey, createWorkspace, deleteWorkspace, getWorkspace, loadWorkspaces, putWorkspace, resetWorkspaceMemory, setTabState, syncWorkspaces, WORKSPACES_KEY} from '../../src/storage/workspaces.ts';
 import {decodeEntry, decodeOperation, decodeSnapshot} from '../../src/storage/codec.ts';
 import {validate} from '../../src/storage/domain.ts';
 import {Store} from '../../server/store.ts';
@@ -296,6 +296,60 @@ describe('workspace storage', () => {
     expect(loadWorkspaces()).toEqual([]);
     createWorkspace(input('ok'));
     expect([...memory.keys()]).toEqual([WORKSPACES_KEY]);
+  });
+  test('two devices with different puzzles sync workspaces without losing local tabState or duplicating legacy workspaces', async () => {
+    const dist = await mkdtemp(join(tmpdir(), 'furl-ws-two-dev-'));
+    const server = createServer(dist);
+    try {
+      const base = `http://127.0.0.1:${server.port}`;
+      const devA = new Map<string, string>();
+      const devB = new Map<string, string>();
+      const use = (store: Map<string, string>) => {
+        resetWorkspaceMemory();
+        (globalThis as any).localStorage = {
+          getItem: (k: string) => store.get(k) ?? null,
+          setItem: (k: string, v: string) => void store.set(k, v),
+          removeItem: (k: string) => void store.delete(k),
+          clear: () => store.clear(),
+        };
+      };
+
+      // Device A (phone) already has a pre-sync legacy 3x3x3 workspace; Device B (desktop) has a pre-sync 3x3x2 workspace and a duplicate legacy 3x3x3
+      const idA = crypto.randomUUID(), idB = crypto.randomUUID(), dupLegacy = crypto.randomUUID();
+      devA.set(WORKSPACES_KEY, JSON.stringify({
+        version: 1,
+        workspaces: [{id: idA, puzzleId: '3x3x3', name: 'my 3x3x3', background: '#e7f0fb', defaultView: 'iso-ufr', primitives: [{symbol: 'R', move: 'R'}], libraryKey: '3x3x3', tabState: {tabs: ['phone-tab']}}],
+      }));
+      devB.set(WORKSPACES_KEY, JSON.stringify({
+        version: 1,
+        workspaces: [
+          {id: dupLegacy, puzzleId: '3x3x3', name: '3×3×3', background: '#e7f0fb', defaultView: 'iso-ufr', primitives: [{symbol: 'R', move: 'R'}], libraryKey: '3x3x3', tabState: {tabs: ['desktop-legacy-tab']}},
+          {id: idB, puzzleId: '3x3x2', name: 'my 3x3x2', background: '#f4efe2', defaultView: 'iso-ufr', primitives: [{symbol: 'U', move: 'U'}], libraryKey: `3x3x2:${idB}`, tabState: {tabs: ['domino-tab']}},
+        ],
+      }));
+
+      // Phone syncs first, then desktop syncs, then phone syncs again
+      use(devA);
+      expect((await syncWorkspaces(base)).synced).toBe(true);
+      use(devB);
+      expect((await syncWorkspaces(base)).synced).toBe(true);
+      const desktopList = loadWorkspaces();
+      expect(desktopList.map(w => w.puzzleId)).toEqual(['3x3x3', '3x3x2']);
+      // Desktop adopted phone's legacy 3x3x3 id instead of duplicating, and preserved its own tabState
+      expect(desktopList[0]!.id).toBe(idA);
+      expect(desktopList[0]!.tabState).toEqual({tabs: ['desktop-legacy-tab']});
+      expect(desktopList[1]!.tabState).toEqual({tabs: ['domino-tab']});
+
+      use(devA);
+      expect((await syncWorkspaces(base)).synced).toBe(true);
+      const phoneList = loadWorkspaces();
+      expect(phoneList.map(w => w.puzzleId)).toEqual(['3x3x3', '3x3x2']);
+      expect(phoneList[0]!.tabState).toEqual({tabs: ['phone-tab']});
+      expect(phoneList[1]!.id).toBe(idB);
+      expect(phoneList[1]!.tabState).toBeUndefined();
+    } finally {
+      await server.stop(true);
+    }
   });
 });
 

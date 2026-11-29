@@ -1,0 +1,3 @@
+// Registers every built-in puzzle definition so any entry point (browser or server codec) knows all puzzles.
+import './puzzle3x3x2.ts';
+export {getPuzzle, PUZZLES} from './puzzles.ts';

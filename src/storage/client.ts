@@ -8,7 +8,7 @@ export function projection(state:LocalState){let library=state.records.filter(r=
 }
 function validateState(value:LocalState){if(value.version!==1)throw new Error('unsupported local version');uuid(value.deviceId);decodeSnapshot({version:1,revision:value.revision,records:value.records});for(const row of value.outbox){decodeOperation(row.operation);if(!['pending','acknowledged','rejected'].includes(row.status))throw new Error('invalid outbox state');if(row.receipt)decodeReceipt(row.receipt,row.operation.id);}if(value.draft){if(value.draft.version!==1)throw new Error('unsupported draft version');decodeEntry(value.draft.entry,true);}return value;}
 export class StorageClient{
-  db!:IDBDatabase;abortNext=false;onQueued?:()=>void;
+  db!:IDBDatabase;abortNext=false;onQueued?:()=>void;onSynced?:()=>void;
   private again=false;
   private flight:Promise<{synced:boolean;error?:string}>|null=null;
   private timer?:ReturnType<typeof setInterval>;
@@ -51,7 +51,7 @@ export class StorageClient{
       state.outbox=state.outbox.filter(row=>!(row.status==='acknowledged'&&row.receipt?.status==='accepted'&&row.receipt.revision<=state.revision)&&!committedOperations.has(row.operation.id));
     });
   }
-  async pull(){const response=await fetch(`${this.base}/sync/snapshot`,{cache:'no-store'});if(!response.ok)throw new Error(`snapshot transport ${response.status}`);await this.apply(await response.json());}
+  async pull(){const response=await fetch(`${this.base}/sync/snapshot`,{cache:'no-store'});if(!response.ok)throw new Error(`snapshot transport ${response.status}`);await this.apply(await response.json());this.onSynced?.();}
   sync():Promise<{synced:boolean;error?:string}>{
     if(this.flight){this.again=true;return this.flight;}
     this.flight=(async()=>{let result;do{this.again=false;result=await this.deliverPending();}while(this.again&&result.synced);return result;})().finally(()=>{this.flight=null;});return this.flight;
@@ -59,7 +59,8 @@ export class StorageClient{
   private async deliverPending(){
     for(const row of (await this.read()).outbox)if(row.status==='pending'){
       try{
-        const response=await fetch(`${this.base}/sync/mutations`,{method:'POST',headers:{'content-type':'application/json'},body:canonical(row.operation)});if(!response.ok)throw new Error(`save transport ${response.status}`);
+        const response=await fetch(`${this.base}/sync/mutations`,{method:'POST',headers:{'content-type':'application/json'},body:canonical(row.operation)});
+        if(!response.ok){let detail='';try{const body=await response.json() as {error?:string};if(body?.error)detail=`: ${body.error}`;}catch{}throw new Error(`save transport ${response.status}${detail}`);}
         const receipt=decodeReceipt(await response.json(),row.operation.id);
         await this.change(state=>{const current=state.outbox.find(r=>r.operation.id===row.operation.id);if(current){current.receipt=receipt;current.status=receipt.status==='accepted'?'acknowledged':'rejected';delete current.error;}});
       }catch(error){await this.change(state=>{const current=state.outbox.find(r=>r.operation.id===row.operation.id);if(current)current.error=String(error);});return {synced:false,error:String(error)};}

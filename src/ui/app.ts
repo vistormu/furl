@@ -1,6 +1,6 @@
 import furlCubeSvg from '../assets/furl-cube.svg?raw';
 import furlWordmarkSvg from '../assets/furl-wordmark.svg?raw';
-import {StorageClient, ensureLegacyWorkspaces, getWorkspace} from '../storage/index.ts';
+import {StorageClient, ensureLegacyWorkspaces, getWorkspace, onWorkspacesChanged, startWorkspaceSync, syncWorkspaces} from '../storage/index.ts';
 import * as D from '../domain/index.ts';
 import {NAV_ICONS} from './icons.ts';
 import {GITHUB_URL} from './links.ts';
@@ -57,7 +57,7 @@ const esc = (text: string) => text.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': 
 
 export async function mountApp(root: HTMLElement, storage: StorageClient) {
   root.innerHTML = `<div class="shell">
-    <div class="site-band"><strong>Welcome to furl!</strong><span class="sep">|</span>v0.2.0<span class="hide-mobile"><span class="sep">|</span>best viewed in any browser</span></div>
+    <div class="site-band"><strong>Welcome to furl!</strong><span class="sep">|</span>v0.2.1<span class="hide-mobile"><span class="sep">|</span>best viewed in any browser</span></div>
     <div class="page">
       <header class="banner">
         <div class="wordmark-wrap">
@@ -83,7 +83,7 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
         </div>
       </footer>
     </div>
-    <div class="site-band site-band-bottom"><strong>furl v0.2.0</strong><span class="sep">|</span>powered by Bend &amp; Three.js<span class="sep">|</span>no ads, ever</div>
+    <div class="site-band site-band-bottom"><strong>furl v0.2.1</strong><span class="sep">|</span>powered by Bend &amp; Three.js<span class="sep">|</span>no ads, ever</div>
     <div class="undo-slot notice-slot"></div>
   </div>`;
 
@@ -125,8 +125,11 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     root.dataset.ready = 'false';
     const route = parseRoute(location.pathname);
     // sequences that arrive later (a first sync of v0.1.0 data) create the migrated workspace without delaying this page
-    if (route.name === 'home' || route.name === 'collection')
-      void ensureLegacyWorkspaces(storage).then(created => { if (created.length && id === renderId) void render(); });
+    if (route.name === 'home' || route.name === 'collection') {
+      void syncWorkspaces(storage.base)
+        .then(() => ensureLegacyWorkspaces(storage))
+        .then(created => { if (created.length && id === renderId) void render(); });
+    }
     for (const tab of root.querySelectorAll<HTMLAnchorElement>('[data-tab]')) {
       if (tab.dataset.tab === activeTab(route)) tab.setAttribute('aria-current', 'page');
       else tab.removeAttribute('aria-current');
@@ -206,6 +209,24 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     go(new URL(a.href).pathname);
   });
   window.addEventListener('popstate', () => void render());
+  window.addEventListener('focus', () => void syncWorkspaces(storage.base));
+  onWorkspacesChanged(() => {
+    const route = parseRoute(location.pathname);
+    if (route.name === 'collection') void render();
+    else if (route.name === 'workspace' || route.name === 'settings') {
+      const exists = !!getWorkspace(route.id);
+      const mounted = !!main.querySelector('.sequences, .workspace-box');
+      if (exists !== mounted) void render();
+    }
+  });
+  storage.onSynced = () => {
+    void syncWorkspaces(storage.base)
+      .then(() => ensureLegacyWorkspaces(storage))
+      .then(created => {
+        if (created.length && parseRoute(location.pathname).name === 'collection') void render();
+      });
+  };
+  startWorkspaceSync(storage.base);
   await ensureLegacyWorkspaces(storage);
   await render();
 }

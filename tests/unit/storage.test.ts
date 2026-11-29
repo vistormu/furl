@@ -60,3 +60,47 @@ test('backup CLI preserves an existing destination and restores durable receipts
  const restored=new Store(dest);try{assert.deepEqual(restored.mutate(operation),receipt);assert.equal(restored.snapshot().revision,1);}finally{restored.close();}
  assert.notEqual(run().exitCode,0);
 });
+
+test('server store accepts all registered puzzles including 3x3x2 without browser domain import',()=>{
+ const store=new Store(':memory:');
+ try{
+  const wsId=crypto.randomUUID();
+  const dominoEntry:Entry={version:1,id:crypto.randomUUID(),puzzle:`3x3x2:${wsId}`,notation:1,name:'domino alg',expression:"U R2 U'",bindings:[]};
+  const receipt=store.mutate(put(dominoEntry));
+  assert.equal(receipt.status,'accepted');
+  const snap=store.snapshot();
+  assert.equal(snap.records.length,1);
+  assert.equal(snap.records[0]!.puzzle,`3x3x2:${wsId}`);
+ }finally{store.close();}
+});
+
+test('server workspace sync persists, deletes, restores and enforces HTTP guards',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'furl-ws-sync-')),path=join(dir,'ws.sqlite');
+ const {createServer}=await import('../../server/index');
+ const server=createServer('dist',{dbPath:path});
+ try{
+  const base=`http://127.0.0.1:${server.port}`;
+  const snap0=await fetch(`${base}/sync/workspaces`);
+  assert.equal(snap0.headers.get('cache-control'),'no-store');
+  assert.deepEqual(await snap0.json(),{version:1,revision:0,records:[]});
+  assert.equal((await fetch(`${base}/sync/workspaces`,{method:'POST',body:'{}'})).status,415);
+  assert.equal((await fetch(`${base}/sync/workspaces`,{method:'POST',headers:{origin:'https://other.invalid','content-type':'application/json'},body:'{}'})).status,403);
+  const id=crypto.randomUUID();
+  const ws={id,puzzleId:'3x3x2',name:'my 3x3x2',background:'#f4efe2',defaultView:'iso-ufr',primitives:[{symbol:'U',move:'U'},{symbol:'R',move:'R'}],libraryKey:`3x3x2:${id}`};
+  const putRes=await fetch(`${base}/sync/workspaces`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({version:1,kind:'put',workspace:ws})});
+  assert.equal(putRes.status,200);
+  assert.deepEqual(await putRes.json(),{version:1,status:'accepted',revision:1});
+  const snap1=await (await fetch(`${base}/sync/workspaces`)).json();
+  assert.equal(snap1.revision,1);
+  assert.equal(snap1.records.length,1);
+  assert.deepEqual(snap1.records[0].workspace,ws);
+  const delRes=await fetch(`${base}/sync/workspaces`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({version:1,kind:'delete',id})});
+  assert.equal(delRes.status,200);
+  assert.deepEqual(await delRes.json(),{version:1,status:'accepted',revision:2});
+  const snap2=await (await fetch(`${base}/sync/workspaces`)).json();
+  assert.equal(snap2.records[0].deleted,true);
+  assert.equal(snap2.records[0].workspace,null);
+  const badRes=await fetch(`${base}/sync/workspaces`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({version:1,kind:'put',workspace:{...ws,puzzleId:'nope',libraryKey:`nope:${id}`}})});
+  assert.equal(badRes.status,400);
+ }finally{await server.stop(true);}
+});
