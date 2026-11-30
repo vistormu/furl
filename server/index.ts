@@ -1,3 +1,4 @@
+import {createRelay} from './relay';
 import {mkdirSync} from 'node:fs';
 import {dirname, resolve, sep} from 'node:path';
 import {backupDatabase} from './backup';
@@ -7,7 +8,10 @@ export function createServer(distDir:string, options:{dbPath?:string;port?:numbe
   if(options.dbPath&&options.dbPath!==':memory:')mkdirSync(dirname(resolve(options.dbPath)),{recursive:true});
   const store=new Store(options.dbPath??':memory:');
   const root=resolve(distDir);
-  const server=Bun.serve({hostname:options.hostname??'127.0.0.1',port:options.port??0,async fetch(request){
+  const relay=createRelay();
+  const server=Bun.serve({websocket:relay.websocket,hostname:options.hostname??'127.0.0.1',port:options.port??0,async fetch(request, server){
+    const upgraded=relay.upgrade(request,server);
+    if(upgraded!==null)return upgraded;
     const url=new URL(request.url),path=url.pathname;
     if(path==='/healthz'&&(request.method==='GET'||request.method==='HEAD')){
       return new Response(request.method==='HEAD'?null:'ok\n',{status:200,headers:{'cache-control':'no-store','content-type':'text/plain'}});
