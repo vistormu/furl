@@ -28,7 +28,14 @@ export type Tool = keyof typeof inputs;
 export const outputs = Object.fromEntries(Object.entries(results).map(([name,schema])=>[name,z.object({contract_version:z.literal(1),result:schema.optional(),error:errorSchema.optional()}).strict()])) as unknown as Record<Tool,z.ZodType>;
 
 // The unpaired stdio contract stays stable; paired launches publish this extension.
-export const liveInputs={...inputs,
+const liveWriteInputs={
+ write_sequence:z.object({...write,destination:z.discriminatedUnion('kind',[z.object({kind:z.literal('draft')}).strict(),z.object({kind:z.literal('entry'),id}).strict(),z.object({kind:z.literal('new')}).strict()]),name:z.string().optional(),expression:z.string(),bindings:z.array(z.discriminatedUnion('kind',[z.object({kind:z.literal('local'),name:z.string(),expression:z.string()}).strict(),z.object({kind:z.literal('library'),alias:z.string(),entry_id:id}).strict()])).max(100).optional()}).strict(),
+ open_sequence:z.object({...write,entry_id:id}).strict(),
+ delete_sequence:z.object({...write,entry_id:id}).strict(),
+ playback:z.object({...write,action:z.discriminatedUnion('kind',[z.object({kind:z.literal('seek'),step:z.number().int().nonnegative()}).strict(),z.object({kind:z.literal('step'),count:z.number().int().refine(n=>n!==0)}).strict(),z.object({kind:z.literal('play')}).strict(),z.object({kind:z.literal('pause')}).strict()])}).strict(),
+ update_settings:z.object({...write,patch:z.object({workspace:settings.shape.workspace.partial().strict().optional(),editor:settings.shape.editor.partial().strict().optional(),view:z.object({camera_pose:z.array(z.number()),selection:z.object({piece:id.nullable(),sticker:id.nullable()}).strict()}).partial().strict().optional()}).strict()}).strict(),
+};
+export const liveInputs={...inputs,...liveWriteInputs,
  describe_puzzle:z.object({puzzle_id:id.optional(),target:id.optional()}).strict(),
  list_sequences:z.object({target:id,cursor:id.optional(),limit:z.number().int().min(1).max(500).optional()}).strict(),
  read_sequence:z.object({target:id,entry:z.discriminatedUnion('kind',[z.object({kind:z.literal('entry'),id}).strict(),z.object({kind:z.literal('draft')}).strict()])}).strict(),
