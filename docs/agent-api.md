@@ -53,6 +53,8 @@ for `?` on a 3×3×3, the diagnostic is `bad-character`, category `syntax`, mess
 
 ## live mode
 
+`just dev` supports live access through vite: `/agent/browser` proxies websocket upgrades and `/mcp` proxies hosted requests to the bun server.
+
 in furl settings, create an agent connection with observe or edit access. copy the command while it is shown; the token is shown only once. register the hosted endpoint with your client:
 
 ```sh

@@ -29,19 +29,23 @@ const proxyToApi = () => ({
   target: process.env.FURL_API ?? 'http://127.0.0.1:3001',
   changeOrigin: true,
   configure: (proxy: any, options: any) => {
-    proxy.on('proxyReq', (proxyReq: any) => {
+    const rewriteOrigin = (proxyReq: any) => {
       if (proxyReq.getHeader('origin')) proxyReq.setHeader('origin', String(options.target).replace(/\/$/, ''));
-    });
+    };
+    proxy.on('proxyReq', rewriteOrigin);
+    proxy.on('proxyReqWs', rewriteOrigin);
   },
 });
 
 export default defineConfig({
-  // `just dev` runs the Bun sync server beside Vite; /sync goes to it
+  // `just dev` runs the Bun server beside Vite, including live agent access
   // the proxy rewrites Origin to the target so the sync server's same-origin CSRF check stays strict
   server: {
     proxy: {
       '/sync': proxyToApi(),
       '/api': proxyToApi(),
+      '/agent/browser': {...proxyToApi(), ws: true},
+      '/mcp': proxyToApi(),
     },
   },
   build: {outDir: 'dist', emptyOutDir: true, target: 'es2022'},

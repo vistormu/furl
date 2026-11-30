@@ -3,9 +3,10 @@ import {createRelay} from './relay';
 import {mkdirSync} from 'node:fs';
 import {dirname, resolve, sep} from 'node:path';
 import {backupDatabase} from './backup';
+// Keep Store static: require() defers shared zod initialization past the SDK's schemas in Bun bundles.
+import {Store} from './store';
 
 export function createServer(distDir:string, options:{dbPath?:string;port?:number;hostname?:string}={}) {
-  const {Store}=require('./store') as typeof import('./store');
   if(options.dbPath&&options.dbPath!==':memory:')mkdirSync(dirname(resolve(options.dbPath)),{recursive:true});
   const store=new Store(options.dbPath??':memory:');
   const root=resolve(distDir);
