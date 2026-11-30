@@ -59,7 +59,7 @@ in furl settings, create an agent connection with observe or edit access. copy t
 claude mcp add --transport http furl https://your-furl-host/mcp --header "Authorization: Bearer <token>"
 ```
 
-replace the host and token with those shown in settings. use https outside loopback; localhost may use http. keep the token private. the server stores only its hash, and it remains valid after a restart. revoke it from settings to stop access immediately across all workspaces of that device. create another connection if the token is lost.
+replace the host and token with those shown in settings. use https outside loopback; localhost may use http. behind a trusted proxy, set `FURL_TRUST_PROXY=1` to use the last `X-Forwarded-For` address for failed-token rate limiting; otherwise furl uses the socket address. only enable this when the proxy appends that header. keep the token private. the server stores only its hash, and it remains valid after a restart. revoke it from settings to stop access immediately across all workspaces of that device. create another connection if the token is lost.
 
 the hosted endpoint exposes live discovery, puzzle description, inspection, sequence reads and the five write tools below. observe connections may read only; edit connections may also write. private tools remain on the local stdio server. closing the last furl tab makes live workspaces unavailable until a tab reopens. see [the hosted contract](agent-http.md) for authentication and [the wire contract](agent-wire.md) for commands, revisions and receipts.
 

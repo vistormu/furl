@@ -90,7 +90,7 @@ if(import.meta.main){
       process.exit(1);
     }
   }else{
-    if(!['127.0.0.1','localhost','::1'].includes(process.env.HOST??'127.0.0.1')&&process.env.FURL_MCP_HTTPS!=='1')console.warn('furl: /mcp bearer tokens must travel over https. terminate tls in front of furl and set FURL_MCP_HTTPS=1 to silence this.');
+    if(!['127.0.0.1','localhost','::1'].includes(process.env.HOST??'127.0.0.1')&&process.env.FURL_MCP_HTTPS!=='1')console.warn('furl: /mcp bearer tokens must travel over https. terminate tls in front of furl and set FURL_MCP_HTTPS=1 to silence this. behind a trusted proxy, set FURL_TRUST_PROXY=1 to rate limit by the last X-Forwarded-For address; otherwise the socket address is used.');
     const server=createServer(process.env.FURL_DIST??'dist',{
       dbPath:process.env.FURL_DB,
       hostname:process.env.HOST??'127.0.0.1',

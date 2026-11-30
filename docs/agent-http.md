@@ -72,7 +72,7 @@ lifecycle:
 - revoke: immediate and permanent. the store deletes the row; the relay then drops that connection's in-flight commands (see relay) and broadcasts `connections`. the next request with the token finds no row and is a failed token. there is no soft revoke and no undo. revoking affects every workspace of the device.
 - restart: rows live in sqlite, so tokens stay valid across a server restart. in-flight commands, receipts held by tabs and rate limit counters are memory only and are lost, which the existing `outcome_unknown` rules already cover.
 - `last_used_at`: set (unix ms) by a successful authentication, written at most once per minute per connection. when it is written the server calls `relay.connectionsChanged(device_id)` so open panels refresh.
-- a device id is a bearer for managing its own connections over `/agent/browser`: tabs must keep generating it with `crypto.randomUUID()`, and the relay never logs it. the origin check on `/agent/browser` stays.
+- the browser agent device id is a bearer secret distinct from the sync device id. it is a bearer for managing its own connections over `/agent/browser`: tabs must keep generating it with `crypto.randomUUID()`, and the relay never logs it. the origin check on `/agent/browser` stays. a non-browser client can forge an accepted Origin header; secrecy of the agent device id is the only protection against such a client managing connections for that device.
 
 ## sqlite
 
@@ -109,10 +109,10 @@ backups made with `VACUUM INTO` include the table; it holds hashes only.
 
 only presented-but-wrong tokens count as failures: a malformed header value, a token that fails the regex, an unknown id and a wrong secret. a missing `Authorization` header is a 401 that does not count.
 
-- key: the remote address. behind a proxy, set `FURL_TRUST_PROXY=1` and use the last entry of `X-Forwarded-For` (the one the trusted proxy appended); otherwise ignore the header. a missing address uses the key `unknown`.
-- limit: 10 failures per address in a sliding 60 s window. at 10, every request from that address is 429 with `Retry-After` (seconds until the oldest failure leaves the window), even with a valid token, until the window clears. requests refused by the limiter do not add failures.
-- the limiter runs before the token is looked up. successes never count and never reset the window.
-- memory: a map of address to timestamps, swept on every request, capped at 10 000 addresses (drop the oldest). injected `now` for tests.
+- key: the remote address. behind a proxy, set `FURL_TRUST_PROXY=1` and use the last entry of `X-Forwarded-For` (the one the trusted proxy appended); enable this only when that proxy appends the header. otherwise ignore the header. a missing address uses the key `unknown`.
+- limit: 60 failures per address in a sliding 60 s window. after 60 failures, further wrong or revoked tokens from that address receive 429 with `Retry-After` (seconds until the oldest failure leaves the window). valid tokens always authenticate, even from a limited address. requests refused by the limiter do not add failures.
+- authentication runs before the limiter; only failed authentication with a presented header reaches it. successes never count and never reset the window.
+- memory: a map of address to timestamps, swept once per minute on the next request, capped at 10 000 addresses (drop the oldest). injected `now` for tests.
 
 ## errors before mcp
 
@@ -125,9 +125,9 @@ all are json `{contract_version: 1, error: {code, reason?, message}}`, never ech
 | 405 | method is not POST | `invalid_input`, reason `bad_frame`, message `use POST`; header `Allow: POST` |
 | 413 | body over 1 MiB | `invalid_input`, reason `bad_frame`, message `request too large` |
 | 400 | body is not json | `invalid_input`, reason `bad_frame`, message `body is not json` |
-| 429 | address has 10 failed tokens in 60 s | `access_denied`, reason `rate_limited`, message `too many failed tokens`; header `Retry-After` |
+| 429 | wrong token after 60 failed tokens in 60 s | `access_denied`, reason `rate_limited`, message `too many failed tokens`; header `Retry-After` |
 
-order of checks: method, origin, rate limit, token, body size, json, transport. a wrong and a revoked token are indistinguishable by design. `bad_token` and `rate_limited` are new `errorReasons` in `wire.ts`. protocol level errors (bad json-rpc, unsupported content type) are the sdk's own responses. tool errors travel inside a 200 mcp response as today.
+order of checks: method, origin, token (then failed-token rate limit), body size, json, transport. a wrong and a revoked token are indistinguishable by design. `bad_token` and `rate_limited` are new `errorReasons` in `wire.ts`. protocol level errors (bad json-rpc, unsupported content type) are the sdk's own responses. tool errors travel inside a 200 mcp response as today.
 
 ## relay in-process interface
 
@@ -213,7 +213,7 @@ layout and exact copy (all strings are literal):
 - tokens are compared in constant time; failed tokens are rate limited per address; a revoked token stops working on its next request and its in-flight commands end at once.
 - a token reaches only its own device: the relay builds the link from the authenticated row and routes only to tabs whose `data.device` equals the row's `device_id`. add a test that a token of device a never gets a reply from a tab of device b.
 - the endpoint rejects any request with an `Origin` header and sends no cors headers.
-- https is required outside loopback. this is by documentation (`docs/agent-api.md` says so, with the `claude mcp add` example using `https://`) and by a startup warning in `server/index.ts` `import.meta.main` branch: when `HOST` is not `127.0.0.1`, `localhost` or `::1` and `FURL_MCP_HTTPS` is not `1`, print once `furl: /mcp bearer tokens must travel over https. terminate tls in front of furl and set FURL_MCP_HTTPS=1 to silence this.` the server cannot see tls behind a proxy, so it does not refuse requests.
+- https is required outside loopback. this is by documentation (`docs/agent-api.md` says so, with the `claude mcp add` example using `https://`) and by a startup warning in `server/index.ts` `import.meta.main` branch: when `HOST` is not `127.0.0.1`, `localhost` or `::1` and `FURL_MCP_HTTPS` is not `1`, print once `furl: /mcp bearer tokens must travel over https. terminate tls in front of furl and set FURL_MCP_HTTPS=1 to silence this. behind a trusted proxy, set FURL_TRUST_PROXY=1 to rate limit by the last X-Forwarded-For address; otherwise the socket address is used.` the server cannot see tls behind a proxy, so it does not refuse requests.
 - no accounts exist: whoever holds the device id on `/agent/browser` from furl's own origin manages that device's connections, which is the same trust the pairing panel had.
 
 ## what is removed
@@ -236,7 +236,7 @@ after the contract slot, `src/agent/wire.ts` and `tests/unit/agentWire.test.ts` 
 server, with no browser:
 
 - `tests/unit/mcpHttp.test.ts` starts `createServer(dist, {dbPath: ':memory:'})`. a fake browser peer is a plain `WebSocket` to `/agent/browser` with an `Origin` header equal to the server origin, that sends `hello`, `presence`, `connection_create` and reads `connection_created` for the token, then answers forwarded `command` frames with canned `reply` frames (use the examples in `tests/unit/agentWire.test.ts`). the agent is the sdk `Client` with `StreamableHTTPClientTransport` and `requestInit: {headers: {Authorization: 'Bearer ' + token}}`.
-- cases: tools list is the ten live tools with the frozen schemas; observe token reads and is refused all five writes with `access_denied`/`observe_grant` even for a malformed body; edit token writes; a retry of one write `request_id` over two http requests reaches the same fake tab and returns the stored receipt; a fake tab that never replies gives `outcome_unknown` (timeout injected); revoke through the fake peer fails the next request at once and ends an in-flight one; a wrong token, a revoked token and a malformed header are 401 and the 11th failure from one address is 429 even with a valid token; `Origin` header gives 403; GET gives 405; body over 1 MiB gives 413; a token of device a cannot reach a tab of device b; the token never appears in any response body or in captured `console` output; restart: create a connection on a file db, stop and recreate the server on the same file, the token still authenticates.
+- cases: tools list is the ten live tools with the frozen schemas; observe token reads and is refused all five writes with `access_denied`/`observe_grant` even for a malformed body; edit token writes; a retry of one write `request_id` over two http requests reaches the same fake tab and returns the stored receipt; a fake tab that never replies gives `outcome_unknown` (timeout injected); revoke through the fake peer fails the next request at once and ends an in-flight one; a wrong token, a revoked token and a malformed header are 401 and the 61st failure from one address is 429 while a valid token remains accepted; `Origin` header gives 403; GET gives 405; body over 1 MiB gives 413; a token of device a cannot reach a tab of device b; the token never appears in any response body or in captured `console` output; restart: create a connection on a file db, stop and recreate the server on the same file, the token still authenticates.
 - relay unit tests drive `createRelay({connections: fakeStore, now, timeoutMs})` with fake sockets (the existing `relay.test.ts` pattern) and call `relay.link(row).call(...)` directly; no http involved.
 - store tests: create, list, revoke, authenticate with `:memory:`, the 10 connection limit, the wrong secret, a token of another id, hash only in the table (`SELECT token_hash` never equals the secret), `last_used_at` throttling with injected `now`.
 
