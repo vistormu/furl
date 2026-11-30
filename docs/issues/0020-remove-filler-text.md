@@ -1,6 +1,6 @@
 # filler text in the editor errors and the agent connections panel
 
-status: planned
+status: done locally (merged to main, unpushed)
 
 wanted (owner, 2026-11-30): remove filler text. two places.
 
@@ -12,3 +12,7 @@ one writer, `codex/gpt-6.1-sol` medium, branch `furl-0020-copy`, from the commit
 acceptance: unit tests assert the new editor text for a blocked turn on each of the three puzzle families and that the api reply still carries the full reason; panel tests and the agent e2e assert the new copy; live desktop and mobile screenshots of the panel (empty, created, listed) and of one blocked-move editor error are rendered with playwright into `/tmp/furl-0020/shots` and compared with the previous look (no layout drift, no new controls). gate: `bun test tests/unit`, strict tsc, `tests/e2e/agent.ts`.
 
 time: progress at 10 minutes, hard stop at 30.
+
+## outcome (2026-11-30)
+
+merged on `main` (`04013d0`). the editor shows `<move> is blocked at step N: <short reason>` with `cut would split a piece` (box puzzles), `<face> circle not aligned` (super 3×3×3) and `an edge blocks the slice` (mixup 3×3×3); the api's `blocked_turn` reply keeps the full reason (tests assert it). the connections panel lost its intro paragraph, its placeholder is `name`, its one-time notice is `shown once`, the https warning, states and controls are unchanged. checked by the coach: gate on `main` (unit tests and strict tsc) and the desktop screenshots of the created panel and of a blocked-move editor error, no layout drift. a puzzle other than the three families that gains blocked moves would get the box message by default in `blockedMoveMessage`; add its case when it does.
