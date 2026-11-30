@@ -18,7 +18,7 @@ function fixture(){
 test('discovery includes open views, unopened workspaces and later additions',async()=>{const f=fixture();let r=await f.call('list_targets');expect(r.result.workspaces).toHaveLength(3);expect(r.result.views.map((v:any)=>v.workspace_id)).toEqual(['a','b']);f.workspaces.push(w('later'));expect((await f.call('list_targets')).result.workspaces).toHaveLength(4);});
 test('live snapshot preserves invalid draft, selected sticker and in-flight turn',async()=>{const f=fixture();const r=await f.call('inspect_cube',{workspace_id:'a'});expect(r.result.editor.expression).toBe('(');expect(r.result.editor.valid).toBe(false);expect(r.result.editor.diagnostics[0]).toMatchObject({owner:'a',start:0,end:1});expect(r.result.selection.sticker).toBe('CORNERS:0/U');expect(r.result.playback.step).toBe(0);expect(r.result.playback.pending_turn.index).toBe(0);expect(r.result.tab_id).toBe('tab-a');expect((await f.call('inspect_cube',{workspace_id:'b'})).result.editor.expression).toBe('R');});
 test('storage snapshot has no view and explicit view requests fail',async()=>{const f=fixture();const r=await f.call('inspect_cube',{workspace_id:'closed'});expect(r.result.tab_id).toBeNull();expect(r.result.position.solved).toBe(true);expect(r.result.unavailable_sections).toEqual(['selection','view','playback']);expect((await f.call('inspect_cube',{workspace_id:'closed',sections:['selection']})).error.reason).toBe('no_open_view');});
-test('each reserved write is denied before schema validation',async()=>{const f=fixture();for(const op of reservedWriteOps){expect((await f.call(op)).error).toMatchObject({code:'access_denied',reason:'observe_grant'});expect((await f.call(op,{access:'edit'})).error.reason).toBe('unsupported_in_v1');}});
+test('each reserved write is denied before schema validation',async()=>{const f=fixture();for(const op of reservedWriteOps){expect((await f.call(op)).error).toMatchObject({code:'access_denied',reason:'observe_grant'});expect((await f.call(op,{access:'edit'})).error.reason).toBe('bad_frame');}});
 test('revisions change for visible state and stay equal across pending animation progress',async()=>{const f=fixture();const rev=async()=>(await f.call('inspect_cube',{workspace_id:'a'})).result.revision;let old=await rev();expect(await rev()).toBe(old);f.live.playback.pending_turn=null;expect(await rev()).toBe(old);for(const mutate of [()=>f.live.expression='?',()=>f.live.selected=null,()=>f.live.editor.speed=2,()=>f.live.playback.playing=false,()=>f.live.playback.step=1,()=>f.live.labels=new Map([['CORNERS:0/U','x']])]){mutate();const next=await rev();expect(next).not.toBe(old);old=next;}});
 
 test('camera snapshots copy camera state in both renderers without changing it',async()=>{
@@ -136,4 +136,46 @@ test('an unobserved valid turn followed by an invalid edit keeps the new display
  expect(next.editor.displayed_revision).toBe(f.live.displayedRevision);
  expect(next.editor.displayed_revision).not.toBe(old.revision);
  expect(next.editor.displayed_revision).not.toBe(next.revision);
+});
+
+test('write revision admission, receipts and whole patch validation precede effects',async()=>{
+ const f=fixture();let effects=0;
+ f.live.actions={execute(a){effects++;if(a.op==='playback')f.live.playback.playing=false;}};
+ const revision=async()=>(await f.call('inspect_cube',{workspace_id:'a'})).result.revision;
+ const send=async(op:string,args:Record<string,unknown>,request_id=crypto.randomUUID())=>{
+  const reply=await f.observer.handle({type:'command',id:'relay',grant_id:'g',request_id,access:'edit',workspace_id:'a',op,...args});expect(decodeReply(reply).ok).toBe(true);return reply as any;
+ };
+ const expected_revision=await revision();f.live.expression='user edit';
+ const conflict=await send('playback',{expected_revision,action:{kind:'seek',step:0}});
+ expect(conflict.error).toMatchObject({code:'revision_conflict',revision:await revision()});expect(effects).toBe(0);
+ const token=crypto.randomUUID();const body={expected_revision,action:{kind:'pause'}};
+ const success=await send('playback',body,token);expect(success.ok).toBe(true);expect(effects).toBe(1);
+ f.live.expression='another user edit';
+ const replay=await send('playback',body,token);expect(replay.result.receipt.replayed).toBe(true);expect(replay.result.revision).toBe(success.result.revision);expect(effects).toBe(1);
+ expect((await send('playback',{...body,action:{kind:'play'}},token)).error.code).toBe('request_id_reused');
+ const invalid=await send('update_settings',{expected_revision:await revision(),patch:{workspace:{name:'valid name'},editor:{speed:123}}});
+ expect(invalid.error.field).toBe('editor.speed');expect(effects).toBe(1);
+});
+
+test('delete dependency protection reports dependent identities without invoking ui',async()=>{
+ const f=fixture();const saved=structuredClone(local);let effects=0;f.live.actions={execute(){effects++;}};
+ const first={...entry,name:'first',expression:'R'};
+ const dependent={...entry,id:crypto.randomUUID(),name:'dependent',expression:'$first',bindings:[{kind:'saved' as const,name:'first',targetId:first.id}]};
+ saved.records=[first,dependent].map(e=>({id:e.id,puzzle:e.puzzle,revision:1,operationId:crypto.randomUUID(),deviceId:saved.deviceId,deleted:false,entry:e}));f.live.local=saved;
+ const expected_revision=(await f.call('inspect_cube',{workspace_id:'a'})).result.revision;
+ const reply=await f.observer.handle({id:'r',grant_id:'g',request_id:'delete',access:'edit',op:'delete_sequence',workspace_id:'a',expected_revision,entry_id:first.id}) as any;
+ expect(decodeReply(reply).ok).toBe(true);expect(reply.error).toMatchObject({code:'dependency_conflict',dependent_ids:[dependent.id]});expect(effects).toBe(0);
+});
+
+test('local save failure records no receipt and a retry is evaluated again',async()=>{
+ const f=fixture();let calls=0;
+ f.live.actions={execute(){calls++;throw new Error('transaction aborted');}};
+ const expected_revision=(await f.call('inspect_cube',{workspace_id:'a'})).result.revision;
+ const command={id:'relay',grant_id:'g',request_id:'retry',access:'edit',op:'playback',workspace_id:'a',expected_revision,action:{kind:'pause'}};
+ const first=await f.observer.handle(command) as any;
+ expect(first.error).toMatchObject({code:'target_unavailable',reason:'storage_failed'});
+ expect(decodeReply(first).ok).toBe(true);
+ f.live.actions={execute(){calls++;f.live.playback.playing=false;}};
+ const second=await f.observer.handle(command) as any;
+ expect(second.result.receipt.replayed).toBe(false);expect(calls).toBe(2);
 });

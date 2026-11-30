@@ -1,11 +1,14 @@
 // without a relay, browsers may log native handshake failures; retries back off to 60 s without application console output.
 import {entrySource} from "../ui/helpers.ts";
 import * as D from '../domain/index.ts';
-import {loadWorkspaces, workspaceLibraryKey, projection, canonical, type Workspace, type StorageClient, type LocalState, type Entry} from '../storage/index.ts';
+import {loadWorkspaces, putWorkspace, workspaceLibraryKey, projection, canonical, type Workspace, type StorageClient, type LocalState, type Entry} from '../storage/index.ts';
 import {sections} from '../mcp/contract.ts';
-import {command, opAccess, decodeRelayToBrowser, encodeFrame, browserPath, wireVersion, type Access, type RelayToBrowser, type BrowserToRelay} from './wire.ts';
+import {admitCommand, canonicalBody, isWriteOp, command, opAccess, decodeRelayToBrowser, encodeFrame, browserPath, wireVersion, type Access, type RelayToBrowser, type BrowserToRelay, type Command, type WireError} from './wire.ts';
 
+export type WriteCommand = Extract<Command, {expected_revision:string}>;
+export type AgentActions = { execute(command:WriteCommand, entry?:Entry): Promise<void>|void };
 export type LiveView = {
+  actions?: AgentActions;
   workspace: Workspace; local: LocalState; entry?: Entry; expression: string;
   camera: number[]; position: D.PuzzleState; selected: string | null; labels: ReadonlyMap<string,string>;
   displayedRevision: string; valid: boolean; diagnostics: D.SequenceError[];
@@ -19,16 +22,25 @@ export function registerAgentView(id: string, read: () => LiveView) {
 }
 const bindings = (e?: Entry) => (e?.bindings ?? []).map(b => b.kind === 'local' ? b : {kind:'library' as const, alias:b.name, entry_id:b.targetId});
 export class BrowserObserver {
+  private receipts = new Map<string,{body:string; reply:BrowserToRelay}>();
+  private writes = Promise.resolve();
+  clearReceipts(){this.receipts.clear();}
+  handle(raw:Record<string,unknown>):Promise<BrowserToRelay> {
+    if (!isWriteOp(String(raw.op))) return this.observe(raw);
+    const result = this.writes.then(()=>this.write(raw));
+    this.writes = result.then(()=>{},()=>{});
+    return result;
+  }
   private revisions = new Map<string,{key:string; revision:string; displayed:string; displayToken?:string}>();
   constructor(readonly storage: Pick<StorageClient,'read'>, readonly tabId: string, readonly open = views, readonly workspaces = loadWorkspaces, readonly focused = () => document.hasFocus()) {}
-  async handle(raw: Record<string,unknown>): Promise<BrowserToRelay> {
+  private async observe(raw: Record<string,unknown>): Promise<BrowserToRelay> {
     const id = String(raw.id);
     const fail = (code: 'access_denied'|'invalid_input'|'unknown_id'|'target_unavailable', message:string, reason?: 'observe_grant'|'unknown_op'|'unsupported_in_v1'|'stale_cursor'|'no_open_view'): BrowserToRelay => ({type:'reply',id,ok:false,error:{code,message,...(reason ? {reason}:{}),...(typeof raw.workspace_id === 'string' ? {workspace_id:raw.workspace_id}: {})}});
     const op = String(raw.op);
     if (opAccess[op] === 'edit' && raw.access !== 'edit') return fail('access_denied','observe grant cannot write','observe_grant');
     const {type: _type,id:_id,request_id:_request,grant_id:_grant,access:_access,...args} = raw;
     if (!opAccess[op]) return fail('invalid_input','unknown operation','unknown_op');
-    if (opAccess[op] === 'edit') return fail('invalid_input','writes are not supported','unsupported_in_v1');
+
     const parsed = command.safeParse(args);
     if (!parsed.success) return fail('invalid_input','invalid command');
     const a = parsed.data;
@@ -93,13 +105,90 @@ export class BrowserObserver {
         if(s==='settings') out.settings=settings;
         if(s==='selection') out.selection={piece:live!.selected?p.describeSticker(live!.selected)?.pieceId??null:null,sticker:live!.selected};
         if(s==='playback') out.playback=live!.playback;
-        if(s==='view') out.view={camera_pose:live!.camera,notation_frame:live!.workspace.defaultView,physical_rotation:[]};
+        if(s==='view') out.view={camera_pose:live!.camera,notation_frame:live!.workspace.defaultView,physical_rotation:null};
         if(s==='editor') out.editor={expression:live?.expression??'',bindings:bindings(live?.entry),diagnostics,valid:live?.valid??true,displayed_revision:r.displayed};
       }
       result=out;
     }
     return {type:'reply',id,op:a.op,ok:true,result} as BrowserToRelay;
   }
+  private async write(raw:Record<string,unknown>):Promise<BrowserToRelay> {
+    const id=String(raw.id), request_id=String(raw.request_id), key=JSON.stringify([raw.grant_id,request_id]);
+    const fail=(error:WireError):BrowserToRelay=>({type:'reply',id,ok:false,error:{...error,...(typeof raw.workspace_id==='string'?{workspace_id:raw.workspace_id}:{})}});
+    const {type,id:_id,request_id:_request,grant_id,access,...args}=raw;
+    const admitted=admitCommand(args,access==='edit'?'edit':'observe');
+    if(!admitted.ok)return fail(admitted.error);
+    const a=admitted.command as WriteCommand, body=canonicalBody(args), old=this.receipts.get(key);
+    if(old){if(old.body!==body)return fail({code:'request_id_reused',message:'request id has another body'});const reply=structuredClone(old.reply) as any;reply.id=id;reply.result.receipt.replayed=true;return reply;}
+    // All awaits precede the live revision check and synchronous action dispatch.
+    const stored=await this.storage.read();
+    const snapshot=await this.observe({id,op:'inspect_cube',workspace_id:a.workspace_id,access:'observe'});
+    if(snapshot.type!=='reply'||!snapshot.ok)return snapshot;
+    const before=(snapshot as any).result;
+    if(!(a.op==='playback'&&a.action.kind==='pause')&&before.revision!==a.expected_revision)return fail({code:'revision_conflict',message:'workspace changed',revision:before.revision});
+    const w=this.workspaces().find(w=>w.id===a.workspace_id)!;
+    const live=this.open.get(w.id)?.(), local=live?.local??stored;
+    const all=projection(local).library, library=all.filter(e=>e.puzzle===workspaceLibraryKey(w));
+    const needsView=a.op==='open_sequence'||a.op==='playback'||a.op==='write_sequence'&&a.destination.kind!=='entry'||a.op==='update_settings'&&(!!a.patch.editor||!!a.patch.view);
+    if(needsView&&!live?.actions)return fail({code:'target_unavailable',reason:'no_open_view',message:'workspace has no open view'});
+    let entry:Entry|undefined;
+    if(a.op==='write_sequence'){
+      const existing=a.destination.kind==='draft'?live?.entry:a.destination.kind==='entry'?library.find(e=>e.id===(a.destination as {id:string}).id):undefined;
+      if(a.destination.kind!=='new'&&!existing)return fail({code:'unknown_id',message:'sequence does not exist'});
+      entry={...(existing??{version:1,id:crypto.randomUUID(),puzzle:workspaceLibraryKey(w),notation:1,name:null,bindings:[]}),expression:a.expression};
+      if(a.name!==undefined)entry.name=a.name.trim()||null;
+      if(a.bindings){
+        for(const b of a.bindings)if(b.kind==='library'&&!library.some(e=>e.id===b.entry_id))return fail({code:all.some(e=>e.id===b.entry_id)?'incompatible_puzzle':'unknown_id',entry_id:b.entry_id,message:'binding is outside workspace library'});
+        entry.bindings=a.bindings.map(b=>b.kind==='local'?b:{kind:'saved',name:b.alias,targetId:b.entry_id});
+      }
+    }
+    if(a.op==='open_sequence'||a.op==='delete_sequence'){
+      entry=library.find(e=>e.id===a.entry_id);
+      if(!entry)return fail({code:'unknown_id',entry_id:a.entry_id,message:'sequence does not exist'});
+      if(a.op==='delete_sequence'){
+        const dependent_ids=library.filter(e=>e.id!==entry!.id&&e.bindings.some(b=>b.kind==='saved'&&b.targetId===entry!.id)).map(e=>e.id);
+        if(dependent_ids.length)return fail({code:'dependency_conflict',entry_id:entry.id,dependent_ids,message:'sequence is used by other entries'});
+      }
+    }
+    if(a.op==='playback'&&a.action.kind==='seek'&&a.action.step>live!.playback.length)return fail({code:'invalid_input',reason:'out_of_range',message:'step is outside timeline'});
+    if(a.op==='update_settings'){
+      const p=D.getPuzzle(w.puzzleId)!, patch=a.patch, fields=Object.entries(patch).flatMap(([g,v])=>Object.keys(v??{}).map(k=>g+'.'+k));
+      if(!fields.length)return fail({code:'invalid_input',reason:'empty_patch',message:'patch has no fields'});
+      let field:string|undefined;
+      const ws=patch.workspace;
+      if(ws?.name!==undefined&&(!ws.name.trim()||ws.name.length>60))field='workspace.name';
+      else if(ws?.background!==undefined&&!/^#[0-9a-f]{6}$/i.test(ws.background))field='workspace.background';
+      else if(ws?.default_view!==undefined&&!p.views.some(v=>v.id===ws.default_view))field='workspace.default_view';
+      else if(ws?.primitives&&(ws.primitives.length>40||ws.primitives.some((v,i,arr)=>!D.isPrimitiveSymbol(v.symbol)||!D.legalMove(p,v.move)||arr.findIndex(x=>x.symbol===v.symbol)!==i)))field='workspace.primitives';
+      else if(patch.editor?.speed!==undefined&&!(D.PLAYBACK_SPEEDS as readonly number[]).includes(patch.editor.speed))field='editor.speed';
+      else if(patch.view?.camera_pose)field='view.camera_pose';
+      else if(patch.view?.selection){const sel=patch.view.selection;const sticker=sel.sticker?p.describeSticker(sel.sticker):null;const pieces=Object.entries(p.solvedState()).flatMap(([o,v])=>v.pieces.map(n=>o+':'+n));if(sel.piece&&!pieces.includes(sel.piece)||sel.sticker&&(!sticker||sel.piece!==sticker.pieceId))field='view.selection';}
+      if(field)return fail({code:'invalid_input',field,message:'invalid setting'});
+    }
+    try {
+      if(live?.actions) await live.actions.execute(a,entry);
+      else if(a.op==='write_sequence')await (this.storage as StorageClient).saveEntry(entry!);
+      else if(a.op==='delete_sequence')await (this.storage as StorageClient).deleteEntry(entry!.id,entry!.puzzle);
+      else if(a.op==='update_settings'){const v=a.patch.workspace!;putWorkspace({...w,...v,defaultView:v.default_view??w.defaultView});}
+    } catch {return fail({code:'target_unavailable',reason:'storage_failed',message:'local save failed'});}
+    const after=await this.observe({id,op:'inspect_cube',workspace_id:w.id,access:'observe'}) as any;
+    const now=after.result, current=this.open.get(w.id)?.();
+    const base={workspace_id:w.id,puzzle_id:w.puzzleId,revision:now.revision,receipt:{request_id,replayed:false}};
+    const save={local:entry?.name===null?'draft':'saved',sync:entry?.name===null?null:'pending'};
+    let result:unknown;
+    if(a.op==='write_sequence'){
+      const c=D.compileLibrary([...library.filter(e=>e.id!==entry!.id),entry!].map(entrySource),entry!.id,{catalog:D.buildCatalog(D.getPuzzle(w.puzzleId)!,w.primitives)});
+      result={...base,entry_id:entry!.name?entry!.id:null,is_draft:!entry!.name,name:entry!.name,valid:current?.entry?.id===entry!.id?current.valid:c.ok,diagnostics:current?.entry?.id===entry!.id?current.diagnostics.map(d=>({...d,owner:w.id})):c.ok?[]:c.errors.map(d=>({...d,owner:w.id})),notation_version:1,cursor:current?{step:current.playback.step,length:current.playback.length}:null,save};
+    }
+    if(a.op==='open_sequence')result={...base,entry_id:entry!.id,name:entry!.name,playback:now.playback};
+    if(a.op==='delete_sequence')result={...base,entry_id:entry!.id,save};
+    if(a.op==='playback')result={...base,playback:now.playback};
+    if(a.op==='update_settings')result={...base,settings:now.settings,applied:Object.entries(a.patch).flatMap(([g,v])=>Object.keys(v??{}).map(k=>({field:g+'.'+k,scope:g==='workspace'?'workspace':'view'}))),save:a.patch.workspace?{local:'saved',sync:'pending'}:null};
+    const reply={type:'reply',id,op:a.op,ok:true,result} as BrowserToRelay;
+    this.receipts.set(key,{body,reply});const keys=[...this.receipts.keys()].filter(k=>JSON.parse(k)[0]===raw.grant_id);if(keys.length>1000)this.receipts.delete(keys[0]!);
+    return reply;
+  }
+
 }
 
 export type PairingState = {connected:boolean; grants: Extract<RelayToBrowser,{type:'grants'}>['grants']; code?: Extract<RelayToBrowser,{type:'pair_code'}>; error?:string};
@@ -125,7 +214,7 @@ export class AgentBridge {
       if(f.type==='error'){this.state.error=f.error.message;this.changed();}
     };
     socket.onerror=()=>{}; // reconnect on close; no application console output
-    socket.onclose=()=>{this.state.connected=false;delete this.state.code;this.changed();if(!this.stopped){const schedule=this.schedule;this.retry=schedule(()=>this.connect(),this.retryDelay);this.retryDelay=Math.min(this.retryDelay*2,60000);}};
+    socket.onclose=()=>{this.observer.clearReceipts();this.state.connected=false;delete this.state.code;this.changed();if(!this.stopped){const schedule=this.schedule;this.retry=schedule(()=>this.connect(),this.retryDelay);this.retryDelay=Math.min(this.retryDelay*2,60000);}};
   }
   pair(access:Access){this.send({type:'pair_open',id:crypto.randomUUID(),access});}
   revoke(grant_id:string){this.send({type:'revoke',id:crypto.randomUUID(),grant_id});}

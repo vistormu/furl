@@ -28,7 +28,7 @@ export default async function agent(page:Page,url:string,errors:string[]) {
   await page.getByRole('button',{name:'create workspace »'}).click();await ready(page);
   const workspace_id=new URL(page.url()).pathname.split('/')[2]!;
   await until('open presence',async()=>presence.some(p=>p.open_workspaces.includes(workspace_id)));
-  const request=async(op:'inspect_cube'|'list_targets',args:Record<string,unknown>={})=>{
+  const request=async(op:string,args:Record<string,unknown>={})=>{
     const id=crypto.randomUUID();send(sockets.at(-1)!,{type:'command',id,request_id:id,grant_id:'g',access:'observe',op,...args} as RelayToBrowser);
     return until('bridge reply',async()=>replies.get(id));
   };
@@ -58,6 +58,42 @@ export default async function agent(page:Page,url:string,errors:string[]) {
   await page.getByRole('button',{name:'Previous turn',exact:true}).click();
   const backwards=await request('inspect_cube',{workspace_id});
   assert.equal(backwards.result.playback.direction,-1);
+  await page.getByRole('textbox',{name:'Sequence notation'}).fill('(');
+  const write=async(op:string,args:Record<string,unknown>,request_id=crypto.randomUUID())=>{
+    const revision=(await request('inspect_cube',{workspace_id})).result.revision;
+    return request(op,{workspace_id,expected_revision:revision,access:'edit',request_id,...args});
+  };
+  const stale=(await request('inspect_cube',{workspace_id})).result.revision;
+  await page.getByRole('textbox',{name:'Sequence notation'}).fill('R');
+  const conflict=await write('write_sequence',{expected_revision:stale,destination:{kind:'draft'},expression:'U'});
+  assert.equal(conflict.error.code,'revision_conflict');assert(conflict.error.revision);
+  const denied=await write('write_sequence',{access:'observe',destination:{kind:'draft'},expression:'U'});
+  assert.equal(denied.error.reason,'observe_grant');
+  const invalidWrite=await write('write_sequence',{destination:{kind:'draft'},expression:'('});
+  assert.equal(invalidWrite.result.valid,false);assert(invalidWrite.result.diagnostics.length);
+  assert.deepEqual(invalidWrite.result.save,{local:'draft',sync:null});
+  assert.equal(await page.getByRole('textbox',{name:'Sequence notation'}).inputValue(),'(');
+  const rev=(await request('inspect_cube',{workspace_id})).result.revision;
+  const args={destination:{kind:'new'},name:'agent first',expression:'R U',expected_revision:rev};
+  const token=crypto.randomUUID();const created=await write('write_sequence',args,token);
+  assert.equal(created.result.save.local,'saved');assert.equal(created.result.save.sync,'pending');
+  const firstId=created.result.entry_id;
+  assert.equal(await page.getByRole('textbox',{name:'Sequence name'}).inputValue(),'agent first');
+  const replay=await write('write_sequence',args,token);assert.equal(replay.result.receipt.replayed,true);assert.equal(replay.result.entry_id,firstId);
+  const dependency=await write('write_sequence',{destination:{kind:'new'},name:'agent dependent',expression:'$first',bindings:[{kind:'library',alias:'first',entry_id:firstId}]});
+  const protectedDelete=await write('delete_sequence',{entry_id:firstId});assert.equal(protectedDelete.error.code,'dependency_conflict');assert.deepEqual(protectedDelete.error.dependent_ids,[dependency.result.entry_id]);
+  await write('open_sequence',{entry_id:firstId});
+  assert.equal(await page.getByRole('textbox',{name:'Sequence name'}).inputValue(),'agent first');
+  const seek=await write('playback',{action:{kind:'seek',step:1}});assert.equal(seek.result.playback.step,1);
+  assert.equal((await request('inspect_cube',{workspace_id})).result.playback.step,1);
+  await write('playback',{action:{kind:'play'}});await write('playback',{action:{kind:'pause'}});
+  const badPatch=await write('update_settings',{patch:{workspace:{name:'must not apply'},editor:{speed:99}}});
+  assert.equal(badPatch.error.field,'editor.speed');
+  assert.notEqual((await request('inspect_cube',{workspace_id})).result.settings.workspace.name,'must not apply');
+  const patched=await write('update_settings',{patch:{workspace:{name:'agent workspace'},editor:{analytics:true,speed:2}}});
+  assert.equal(patched.result.settings.workspace.name,'agent workspace');assert.equal(patched.result.settings.editor.speed,2);
+  await write('delete_sequence',{entry_id:dependency.result.entry_id});
+  assert.equal((await write('open_sequence',{entry_id:dependency.result.entry_id})).error.code,'unknown_id');
   await page.getByRole('textbox',{name:'Sequence notation'}).fill('(');
   await page.getByRole('link',{name:'settings',exact:true}).click();await ready(page);
   const panel=page.getByRole('region',{name:'agent access',includeHidden:true});

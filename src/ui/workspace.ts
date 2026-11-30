@@ -13,7 +13,7 @@ const TRANSPORT_ICONS = {
   end: icon('<path d="M2 3v10L10.5 8z"/><rect x="11.5" y="3" width="2.5" height="10"/>'),
 };
 import type { CameraStep } from "../renderer/index.ts";
-import { StorageClient, getWorkspace, setTabState, loadWorkspaces, workspaceLibraryKey, type Entry, type Workspace } from "../storage/index.ts";
+import { StorageClient, getWorkspace, setTabState, putWorkspace, loadWorkspaces, workspaceLibraryKey, type Entry, type Workspace } from "../storage/index.ts";
 import {
   completionEntries,
   entrySource,
@@ -51,7 +51,7 @@ export async function mountWorkspace(
   banner: NoticeBanner,
 ): Promise<() => void> {
   const puzzle = D.getPuzzle(workspace.puzzleId)!;
-  const catalog = D.buildCatalog(puzzle, workspace.primitives);
+  let catalog = D.buildCatalog(puzzle, workspace.primitives);
   /** every sequence of this workspace carries this key, so two workspaces of one puzzle never share a library */
   const workspaceKey = workspaceLibraryKey(workspace);
   const scoped = (entries: readonly Entry[]) => entries.filter((e) => e.puzzle === workspaceKey);
@@ -297,17 +297,19 @@ export async function mountWorkspace(
     return structuredClone(tab.entry);
   }
 
+  async function saveTab(entry: Entry) {
+    if (entry.name?.trim()) await storage.saveEntry(entry);
+    else await storage.saveDraft(entry);
+    await refresh(false);
+  }
+
   function persist() {
     recover();
     const tab = current();
     if (!tab) return;
     const entry = serialize(tab);
     saving = saving
-      .then(async () => {
-        await storage.saveDraft(entry);
-        if (entry.name?.trim()) await storage.saveEntry(entry);
-        await refresh(false);
-      })
+      .then(() => saveTab(entry))
       .catch(fail);
   }
 
@@ -799,31 +801,10 @@ export async function mountWorkspace(
       del.ariaLabel = `Delete ${e.name ?? "sequence"}`;
       del.onclick = (event) => {
         event.stopPropagation();
-        void storage
-          .deleteEntry(e.id, e.puzzle)
-          .then(() => {
-            tabs = tabs.filter((t) => t.entry.id !== e.id);
-            active = tabs[0]?.entry.id ?? "";
-            if (!tabs.length) libraryOpen = true;
-            recover();
-            banner.undo(`sequence "${e.name ?? "New sequence"}" deleted`, () => {
-              void storage
-                .saveEntry(e)
-                .then(() => refresh(false))
-                .catch(fail);
-            });
-            return refresh(false);
-          })
-          .catch((err) => {
-            const dependents = library.filter((x) =>
-              x.bindings.some((b) => b.kind === "saved" && b.targetId === e.id),
-            );
-            banner.error(
-              dependents.length
-                ? `cannot delete "${e.name ?? "sequence"}": used by ${dependents.map((x) => x.name).join(", ")}`
-                : err instanceof Error ? err.message : String(err),
-            );
-          });
+        void deleteSequence(e).catch((err) => {
+          const dependents = library.filter(x => x.bindings.some(b => b.kind === 'saved' && b.targetId === e.id));
+          banner.error(dependents.length ? `cannot delete "${e.name ?? 'sequence'}": used by ${dependents.map(x=>x.name).join(', ')}` : String(err));
+        });
       };
       row.append(del);
       if (pending) {
@@ -844,6 +825,16 @@ export async function mountWorkspace(
       }
       well.append(row);
     }
+  }
+
+  async function deleteSequence(e: Entry) {
+    await storage.deleteEntry(e.id,e.puzzle);
+    tabs = tabs.filter(t=>t.entry.id!==e.id);
+    active = tabs[0]?.entry.id??'';
+    if (!tabs.length) libraryOpen = true;
+    load();
+    banner.undo(`sequence "${e.name??'New sequence'}" deleted`,()=>{void storage.saveEntry(e).then(()=>refresh(false)).catch(fail);});
+    await refresh(false);
   }
 
   async function refresh(remote: boolean) {
@@ -1110,8 +1101,55 @@ export async function mountWorkspace(
   listenWindow("online", () => void refresh(true).catch(fail));
   listenWindow("focus", () => void refresh(true).catch(fail));
   const poll = setInterval(() => void refresh(false).catch(fail), 1500);
+  const agentActions: import('../agent/bridge.ts').AgentActions = {
+    execute(a, entry) {
+      if (a.op === 'write_sequence') {
+        const before = structuredClone(tabs), oldActive = active, oldLibrary = libraryOpen;
+        let tab = tabs.find(t => t.entry.id === entry!.id);
+        if (!tab) { tab = {entry: structuredClone(entry!), text: entryText(entry!)}; tabs.push(tab); }
+        tab.entry = structuredClone(entry!); tab.text = entryText(entry!);
+        active = tab.entry.id; libraryOpen = false; load();
+        const saved = serialize(tab);
+        recover();
+        // Dispatch in the same section as the revision check; storage completes asynchronously.
+        const pending = saving.then(() => saveTab(saved));
+        saving = pending.catch(fail);
+        return pending.catch(async e => { tabs = before; active = oldActive; libraryOpen = oldLibrary; load(); throw e; });
+      }
+      if (a.op === 'open_sequence') {
+        if (!tabs.some(t => t.entry.id === entry!.id)) tabs.push({entry: structuredClone(entry!), text: entryText(entry!)});
+        active = entry!.id; libraryOpen = false; load(); return;
+      }
+      if (a.op === 'delete_sequence') return deleteSequence(entry!);
+      if (a.op === 'playback') {
+        const action = a.action;
+        if (action.kind === 'seek' || action.kind === 'step') state = D.scrub(state, action.kind === 'seek' ? action.step : Math.max(0,Math.min(state.length,state.cursor+action.count)));
+        else if (action.kind === 'pause') state = D.pause(state);
+        else if (!state.playing) state = D.togglePlay(state);
+        stopAndPaint(); if (state.playing) void run(); return;
+      }
+      if (a.op === 'update_settings') {
+        const patch = a.patch;
+        if (patch.workspace) {
+          const ws = patch.workspace;
+          const next = {...workspace,...ws,defaultView:ws.default_view??workspace.defaultView};
+          putWorkspace(next); Object.assign(workspace,next);
+          catalog = D.buildCatalog(puzzle,workspace.primitives);
+          el('.cube-well').style.background = workspace.background;
+          compile(); updateBreadcrumb();
+        }
+        const ed = patch.editor;
+        if (ed?.inverse !== undefined && inverse !== ed.inverse) { inverse = ed.inverse; compile(); }
+        if (ed?.simplify !== undefined && state.simplified !== ed.simplify) { chooseMoves(ed.simplify); state = D.setSimplified(state,ed.simplify,moves.length); }
+        if (ed?.analytics !== undefined) state = D.switchTab(state,ed.analytics?'analytics':'playback');
+        if (ed?.speed !== undefined) state = D.setSpeed(state,(D.PLAYBACK_SPEEDS as readonly number[]).indexOf(ed.speed));
+        if (patch.view?.selection) { renderer.setSelectedSticker(patch.view.selection.sticker); selectSticker(patch.view.selection.sticker); }
+        stopAndPaint(); recover();
+      }
+    }
+  };
   disposers.push(registerAgentView(workspace.id, () => ({
-    workspace, local, entry: current()?.entry, expression: current()?.text ?? "",
+    actions: agentActions, workspace, local, entry: current()?.entry, expression: current()?.text ?? "",
     camera: renderer.getCameraSnapshot(), position: renderer.getState(), selected, labels, displayedRevision, valid: state.valid,
     diagnostics: error ? [error] : [],
     playback: {step: state.cursor, length: state.length, direction,
