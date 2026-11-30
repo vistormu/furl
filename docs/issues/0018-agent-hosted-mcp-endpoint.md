@@ -1,6 +1,6 @@
 # agents need a code and a local process to reach live workspaces
 
-status: planned
+status: done locally (merged to main, unpushed)
 
 wanted: the [hosted endpoint decision](../decisions/0004-agent-api.md#live-access-over-a-hosted-endpoint-owner-2026-11-30). the owner registers one url and token with their agent client and the agent reaches their live workspaces with the access they chose, with no per-launch code, no local process and no dependence on the hosting stack. builds on [0016](0016-agent-live-access-observe.md) and [0017](0017-agent-live-access-write.md); the tools, wire commands, revisions and receipts do not change.
 
@@ -41,3 +41,11 @@ writers launched from the contract commit, `codex/gpt-6.1-sol` medium, full-acce
 | --- | --- | --- | --- |
 | server | `wks_438dd166e36e5439` | `8b316daa` | `furl-0018-server` |
 | panel | `wks_cbfc127bd4691fa1` | `59fc618e` | `furl-0018-panel` (dev port 3104, `/tmp/furl-0018-panel`) |
+
+## outcome (2026-11-30)
+
+merged on `main` in order contract, server (`9015f77`), panel (`7d3ed47`). gate on the merged result: `bun test tests/unit` 558 pass, strict tsc clean. the independent review (Sonnet) found one serious problem, fixed in the single correction round: the browser's agent link used the sync device id, which `GET /sync/snapshot` publishes, so a non-browser client with a forged Origin could create tokens for another device and take over its agent commands. the browser now uses a separate random agent device id that never reaches sync (tests assert this). also fixed: a valid token is never blocked by the failed-token limiter (60 failures per minute per address for bad tokens only, `FURL_TRUST_PROXY` documented), deleted 0016/0017 coverage restored for the hosted flow, a periodic limiter sweep, narrow mobile name field.
+
+real-stack check (throwaway script, not a committed test): production build on the bun server with a file database, chromium, the connections panel creating an observe and an edit connection, an sdk streamable-http client with each bearer token. the observe token listed the workspace, read the open tab's draft and was refused a write with `access_denied/observe_grant`; the edit token wrote `R U R' U'` and the editor in the browser showed it; a wrong token and a revoked token were refused with `access_denied/bad_token`; after a server restart the observe token still worked; revoking the edit connection in the panel took effect at once and left the observer working.
+
+known limits: a revoked token gets the same refusal as a wrong one; the sync library and workspaces are still readable and writable by anyone through the unauthenticated `/sync/*` endpoints (existing design, now the main exposure for a public multi-user server); a forged Origin is accepted, so the secrecy of the agent device id is the only protection of the browser link; https outside localhost is a documentation rule plus a startup warning; the unused pairing frames and constants remain in `src/agent/wire.ts` and the body of `docs/agent-wire.md` until a cleanup; the broad e2e failures in status.md are unchanged and were not part of this gate.
