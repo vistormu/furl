@@ -1,3 +1,4 @@
+import {registerAgentView} from "../agent/bridge.ts";
 import * as D from "../domain/index.ts";
 
 /** Cassette transport icons: one 16x16 box, solid fills, so every glyph shares the same weight and optical size. */
@@ -323,6 +324,7 @@ export async function mountWorkspace(
   }
 
   function compile() {
+    pendingTurn = null;
     animation++;
     renderer.setState(renderer.getState());
     const tab = current();
@@ -488,11 +490,13 @@ export async function mountWorkspace(
   }
 
   function stopAndPaint() {
+    pendingTurn = null;
     animation++;
     renderer.setState(renderer.getState());
     paint();
   }
 
+  let pendingTurn: {index:number; move:D.Move} | null = null;
   async function run() {
     const token = ++animation;
     while (
@@ -502,11 +506,13 @@ export async function mountWorkspace(
     ) {
       const version = state.editVersion,
         next = state.cursor + 1;
+      pendingTurn = {index:state.cursor, move:moves[state.cursor]!};
       const done = await renderer.animateTurn(
         puzzle.applyMoves(puzzle.solvedState(), moves.slice(0, state.cursor)),
         moves[state.cursor]!,
         300 / D.PLAYBACK_SPEEDS[state.speedIndex]!,
       );
+      if (token === animation) pendingTurn = null;
       if (!done || token !== animation) return;
       state = D.completeStep(state, version, next);
       paint();
@@ -1096,6 +1102,14 @@ export async function mountWorkspace(
   listenWindow("online", () => void refresh(true).catch(fail));
   listenWindow("focus", () => void refresh(true).catch(fail));
   const poll = setInterval(() => void refresh(false).catch(fail), 1500);
+  disposers.push(registerAgentView(workspace.id, () => ({
+    workspace, local, entry: current()?.entry, expression: current()?.text ?? "",
+    camera: renderer.getCameraSnapshot(), position: renderer.getState(), selected, labels, valid: state.valid,
+    diagnostics: error ? [error] : [],
+    playback: {step: state.cursor, length: state.length, direction: 1,
+      playing: state.playing, pending_turn: pendingTurn},
+    editor: {inverse, simplify: state.simplified, analytics: state.tab === "analytics", speed: D.PLAYBACK_SPEEDS[state.speedIndex]!},
+  })));
   load();
   void refresh(true).catch(fail);
   return () => {

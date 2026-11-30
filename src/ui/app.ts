@@ -1,3 +1,4 @@
+import {startAgentBridge} from '../agent/bridge.ts';
 import furlCubeSvg from '../assets/furl-cube.svg?raw';
 import furlWordmarkSvg from '../assets/furl-wordmark.svg?raw';
 import {StorageClient, ensureLegacyWorkspaces, getWorkspace, onWorkspacesChanged, startWorkspaceSync, syncWorkspaces} from '../storage/index.ts';
@@ -229,5 +230,6 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
   };
   startWorkspaceSync(storage.base);
   await ensureLegacyWorkspaces(storage);
+  await startAgentBridge(storage);
   await render();
 }

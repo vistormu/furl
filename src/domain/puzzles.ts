@@ -50,6 +50,7 @@ export type PuzzleRenderer = {
   readonly overlay: SVGSVGElement;
   setState(state: PuzzleState): void;
   getState(): PuzzleState;
+  getCameraSnapshot(): number[];
   animateTurn(from: PuzzleState, move: Move, durationMs?: number): Promise<boolean>;
   setAnalytics(overlay: {readonly analysis: PuzzleAnalysis} | null): void;
   setPlaying(playing: boolean): void;
