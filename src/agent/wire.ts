@@ -11,6 +11,10 @@ export const defaultLimit = 100;
 export const maxLimit = 500;
 export const agentPath = '/agent/link';
 export const browserPath = '/agent/browser';
+/** the hosted streamable-http mcp endpoint (issue 0018). see docs/agent-http.md. */
+export const mcpPath = '/mcp';
+export const maxConnectionsPerDevice = 10;
+export const maxLabelLength = 60;
 /** websocket close codes the relay uses. */
 export const closeCodes = {revoked: 4001, badAuth: 4002, badOrigin: 4003, badFrame: 4004, replaced: 4005} as const;
 
@@ -18,6 +22,8 @@ const t = <K extends string>(k: K) => z.literal(k);
 const id = z.string().min(1).max(200);
 const rev = id; // opaque revision: compared for equality only
 export const pairingCode = z.string().regex(/^[A-HJ-NP-Z2-9]{8}$/); // no I, O, 0, 1
+/** bearer token of a hosted connection: furl_<8 char public id>.<43 char secret>. shown once, only in connection_created. */
+export const connectionToken = z.string().regex(/^furl_[A-Za-z0-9_-]{8}\.[A-Za-z0-9_-]{43}$/);
 export const grantSecret = z.string().regex(/^[A-Za-z0-9_-]{43,128}$/); // base64url of at least 32 bytes
 const nint = z.number().int().nonnegative();
 export const access = z.enum(['observe', 'edit']);
@@ -32,10 +38,11 @@ export const errorCodes = [
   'revision_conflict', 'request_id_reused', 'invalid_sequence', 'blocked_turn', 'incompatible_puzzle', 'dependency_conflict',
 ] as const;
 export const errorReasons = [
-  'bad_code', 'expired_code', 'used_code', 'bad_grant', 'revoked', 'origin', 'observe_grant', // access_denied
+  'bad_code', 'expired_code', 'used_code', 'bad_grant', 'revoked', 'origin', 'observe_grant', 'bad_token', 'rate_limited', // access_denied (the code and grant reasons belong to the retired /agent/link)
   'device_offline', 'no_open_view', 'timeout', 'tab_closed', // target_unavailable
   'bad_frame', 'unknown_op', 'duplicate_id', 'stale_cursor', 'unsupported_in_v1', 'out_of_range', 'empty_patch', // invalid_input
   'storage_failed', // target_unavailable: the local save failed and nothing was committed
+  'connection_limit', // invalid_input: the device already has maxConnectionsPerDevice connections
 ] as const;
 export const wireError = z.object({code: z.enum(errorCodes), message: z.string(), reason: z.enum(errorReasons).optional(), workspace_id: id.optional(), entry_id: id.optional(), revision: rev.optional(),
   /** dependency_conflict: ids of the entries that still use the one being deleted. */
@@ -161,8 +168,9 @@ export const results = {
 
 // ---- frames ----
 const ver = {v: z.literal(wireVersion)};
-export const grantInfo = z.object({grant_id: id, access, state: z.enum(['connected', 'disconnected']), client_name: z.string().max(100).nullable(), created_at: nint}).strict();
-const pairingInfo = z.object({pairing_id: id, access, expires_at: nint}).strict();
+/** one hosted connection as the panel lists it. never carries the token or its hash. */
+export const connectionInfo = z.object({connection_id: id, access, label: z.string().min(1).max(maxLabelLength).nullable(), created_at: nint, last_used_at: nint.nullable()}).strict();
+export type ConnectionInfo = z.infer<typeof connectionInfo>;
 
 const replyOk = z.union(Object.entries(results).map(([op, r]) => z.object({type: t('reply'), id, op: t(op), ok: z.literal(true), result: r}).strict()) as unknown as [z.ZodType, z.ZodType]);
 const replyErr = z.object({type: t('reply'), id, ok: z.literal(false), op: z.string().optional(), error: wireError}).strict();
@@ -197,13 +205,15 @@ export const relayToAgent = z.union([
 export const browserToRelay = z.union([
   z.object({...ver, type: t('hello'), device_id: id, tab_id: id}).strict(),
   z.object({type: t('presence'), focused: z.boolean(), open_workspaces: z.array(id), active_workspace_id: id.nullable()}).strict(),
-  z.object({type: t('pair_open'), id, access}).strict(),
-  z.object({type: t('revoke'), id, grant_id: id}).strict(),
+  z.object({type: t('connection_create'), id, access, label: z.string().min(1).max(maxLabelLength).optional()}).strict(),
+  z.object({type: t('connection_revoke'), id, connection_id: id}).strict(),
   replyEnvelope,
 ]);
 export const relayToBrowser = z.union([
-  z.object({type: t('grants'), grants: z.array(grantInfo), pairings: z.array(pairingInfo)}).strict(),
-  z.object({type: t('pair_code'), id, code: pairingCode, pairing_id: id, access, expires_at: nint}).strict(),
+  // the device's connections, sent after hello and to every tab of the device on any change
+  z.object({type: t('connections'), connections: z.array(connectionInfo)}).strict(),
+  // answers connection_create to the requesting tab only; the one frame that carries a token
+  z.object({type: t('connection_created'), id, token: connectionToken, ...connectionInfo.shape}).strict(),
   z.object({type: t('ack'), id}).strict(),
   frameError,
   // forwarded command: id is the relay's own, request_id is the agent's, grant_id and access come from the grant
