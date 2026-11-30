@@ -3,12 +3,12 @@ import type {ServerWebSocket} from 'bun';
 import * as w from '../src/agent/wire';
 type Peer = {kind:'browser'|'agent'; device?:string; tab?:string; grant?:string; focused?:boolean; open?:string[]; stamp?:number};
 type Socket = ServerWebSocket<Peer>;
-type Grant = {id:string; device:string; hash:string; access:w.Access; name:string|null; created:number; socket?:Socket; revoked?:boolean};
+type Grant = {id:string; device:string; hash:string; access:w.Access; name:string|null; created:number; socket?:Socket; revoked?:boolean; writes?:Map<string,string>};
 export function createRelay(options:{now?:()=>number;timeoutMs?:number}={}) {
  const now=options.now??Date.now, tabs=new Set<Socket>(), grants=new Map<string,Grant>();
  const codes=new Map<string,{device:string;access:w.Access;expires:number;id:string;used?:boolean}>();
  const failed=new Map<string,number[]>();
- const pending=new Map<string,{socket:Socket;agent:Socket;request:string;op:string;done:(frame:any)=>void}>();
+ const pending=new Map<string,{socket:Socket;agent:Socket;request:string;op:string;workspace?:string;done:(frame:any)=>void}>();
  const sweep=()=>{
   const time=now();
   for(const [key,c] of codes)if(c.expires<=time)codes.delete(key);
@@ -25,26 +25,27 @@ export function createRelay(options:{now?:()=>number;timeoutMs?:number}={}) {
  const fail=(s:Socket,id:string,code:string,reason:string)=>send(s,{type:'reply',id,ok:false,error:{code,reason,message:reason}});
  function command(s:Socket,f:any){
   const g=grants.get(s.data.grant!);
-  if(!g||g.revoked)return fail(s,f.id,'access_denied','revoked');
-  if(w.opAccess[f.op]==='edit'&&g.access!=='edit')return fail(s,f.id,'access_denied','observe_grant');
-  if(!w.opAccess[f.op])return fail(s,f.id,'invalid_input','unknown_op');
-  if(!w.observeOps.includes(f.op))return fail(s,f.id,'invalid_input','unsupported_in_v1');
+  if(!g||g.revoked){fail(s,f.id,'access_denied','revoked');s.close(w.closeCodes.badAuth);return;}
+  const admitted=w.admitCommand(f.args,g.access);
+  if(!admitted.ok){send(s,{type:'reply',id:f.id,ok:false,error:admitted.error});return;}
+  f={type:'command',id:f.id,...admitted.command};
   if([...pending.values()].some(p=>p.agent===s&&p.request===f.id))return fail(s,f.id,'invalid_input','duplicate_id');
   const all=online(g.device).sort((a,b)=>Number(b.data.focused)-Number(a.data.focused)||(b.data.stamp??0)-(a.data.stamp??0));
   if(!all.length)return fail(s,f.id,'target_unavailable','device_offline');
   const ranked=[...all].sort((a,b)=>Number(b.data.open?.includes(f.workspace_id)??false)-Number(a.data.open?.includes(f.workspace_id)??false)||Number(b.data.focused)-Number(a.data.focused)||(b.data.stamp??0)-(a.data.stamp??0));
-  const chosen=f.op==='list_targets'?all:ranked.slice(0,1);
+  const pinned=w.isWriteOp(f.op)?g.writes?.get(f.id):undefined;
+  const chosen=f.op==='list_targets'?all:[all.find(t=>t.data.tab===pinned)??ranked[0]!];
   const replies=new Map<Socket,any>();let remaining=chosen.length;let finished=false;
   const ids:string[]=[];
   const finish=()=>{if(finished)return;finished=true;clearTimeout(timer);for(const id of ids)pending.delete(id);if(g.revoked||g.socket!==s)return;
-   if(f.op!=='list_targets'){const r=replies.values().next().value;if(r)send(s,{...r,id:f.id});else fail(s,f.id,'target_unavailable','timeout');return;}
+   if(f.op!=='list_targets'){const r=replies.values().next().value;if(r)send(s,{...r,id:f.id});else send(s,{type:'reply',id:f.id,ok:false,error:{code:w.isWriteOp(f.op)?'outcome_unknown':'target_unavailable',reason:'timeout',message:'timeout',workspace_id:f.workspace_id}});return;}
    const good=chosen.map(t=>replies.get(t)).filter(r=>r?.ok);
    if(!good.length)return fail(s,f.id,'target_unavailable','timeout');
    const workspaces=new Map<string,unknown>();for(const r of good)for(const x of r.result.workspaces)if(!workspaces.has(x.workspace_id))workspaces.set(x.workspace_id,x);
    send(s,{type:'reply',id:f.id,op:f.op,ok:true,result:{workspaces:[...workspaces.values()],views:good.flatMap(r=>r.result.views),next_cursor:null}});
   };
   const timer=setTimeout(finish,options.timeoutMs??w.commandTimeoutMs);
-  for(const t of chosen){const id=randomUUID();ids.push(id);pending.set(id,{socket:t,agent:s,request:f.id,op:f.op,done:r=>{replies.set(t,r);if(--remaining===0)finish();}});send(t,{...f,id,request_id:f.id,grant_id:g.id,access:g.access});}
+  for(const t of chosen){const id=randomUUID();ids.push(id);pending.set(id,{socket:t,agent:s,request:f.id,op:f.op,workspace:f.workspace_id,done:r=>{replies.set(t,r);if(--remaining===0)finish();}});send(t,{...f,id,request_id:f.id,grant_id:g.id,access:g.access});if(w.isWriteOp(f.op)){g.writes??=new Map();if(!pinned||!all.some(t=>t.data.tab===pinned))g.writes.set(f.id,t.data.tab!);if(g.writes.size>1000)g.writes.delete(g.writes.keys().next().value!);}}
  }
  return {
   sweep,
@@ -63,7 +64,7 @@ export function createRelay(options:{now?:()=>number;timeoutMs?:number}={}) {
    open(s:Socket){if(s.data.tab==='__bad_origin__')s.close(w.closeCodes.badOrigin);},
    message(s:Socket,raw:string|Buffer){
     if(typeof raw!=='string'||Buffer.byteLength(raw)>w.maxFrameBytes){s.close(w.closeCodes.badFrame);return;}
-    const decoded=s.data.kind==='browser'?w.decodeBrowserFrame(raw):w.decodeAgentFrame(raw);
+    const decoded=s.data.kind==='browser'?w.decodeBrowserFrame(raw):w.decodeAgentEnvelope(raw);
     if(!decoded.ok){s.close(w.closeCodes.badFrame);return;}const f=decoded.frame as any;
     // Preserve the immediate expiry diagnostic while removing expired records.
     const expiredCode=f.type==='hello'&&f.auth?.kind==='code'?codes.get(hash(f.auth.code)):undefined;
@@ -78,7 +79,7 @@ export function createRelay(options:{now?:()=>number;timeoutMs?:number}={}) {
       const c={device:s.data.device,access:f.access,expires:now()+w.codeTtlMs,id:randomUUID()};codes.set(hash(code),c);
       send(s,{type:'pair_code',id:f.id,code,pairing_id:c.id,access:c.access,expires_at:c.expires});broadcast(c.device);return;
      }
-     if(f.type==='revoke'){const g=grants.get(f.grant_id);if(g?.device===s.data.device){g.revoked=true;if(g.socket){send(g.socket,{type:'revoked',grant_id:g.id});g.socket.close(w.closeCodes.revoked);g.socket=undefined;}for(const [id,p] of pending)if(p.agent.data.grant===g.id)pending.delete(id);}send(s,{type:'ack',id:f.id});broadcast(s.data.device);return;}
+     if(f.type==='revoke'){const g=grants.get(f.grant_id);if(g?.device===s.data.device){g.revoked=true;g.writes?.clear();if(g.socket){send(g.socket,{type:'revoked',grant_id:g.id});g.socket.close(w.closeCodes.revoked);g.socket=undefined;}for(const [id,p] of pending)if(p.agent.data.grant===g.id)pending.delete(id);}send(s,{type:'ack',id:f.id});broadcast(s.data.device);return;}
      if(f.type==='reply'){const p=pending.get(f.id);if(p?.socket===s){
       if(f.op!==undefined&&f.op!==p.op)return;
       if(f.ok&&p.op==='list_targets'&&!w.results.list_targets.safeParse(f.result).success)return;
@@ -98,7 +99,7 @@ export function createRelay(options:{now?:()=>number;timeoutMs?:number}={}) {
     }
     s.close(w.closeCodes.badFrame);
    },
-   close(s:Socket){if(tabs.delete(s)){for(const [id,p] of pending)if(p.socket===s){pending.delete(id);p.done({type:'reply',id,ok:false,error:{code:'target_unavailable',reason:'tab_closed',message:'tab closed'}});}if(s.data.device&&!online(s.data.device).length)state(s.data.device);}
+   close(s:Socket){if(tabs.delete(s)){for(const [id,p] of pending)if(p.socket===s){pending.delete(id);p.done({type:'reply',id,ok:false,error:{code:w.isWriteOp(p.op)?'outcome_unknown':'target_unavailable',reason:'tab_closed',message:'tab closed',workspace_id:p.workspace}});}if(s.data.device&&!online(s.data.device).length)state(s.data.device);}
     if(s.data.grant){const g=grants.get(s.data.grant);if(g?.socket===s){g.socket=undefined;broadcast(g.device);}for(const [id,p] of pending)if(p.agent===s)pending.delete(id);}
    },
   },

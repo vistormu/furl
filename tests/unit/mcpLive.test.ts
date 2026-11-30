@@ -1,3 +1,5 @@
+import {createRelay} from '../../server/relay';
+import {liveInputs} from '../../src/mcp/contract';
 import {test,expect} from 'bun:test';
 import {LiveClient,ToolRouter,liveOutputs} from '../../src/mcp/live';
 import * as w from '../../src/agent/wire';
@@ -38,4 +40,86 @@ test('unsupported live description fields are rejected locally and all live inpu
 test('connection failures are target unavailable',async()=>{
  const server=Bun.serve({port:0,hostname:'127.0.0.1',fetch(){return new Response('unavailable',{status:503});}});
  const live=new LiveClient(`ws://127.0.0.1:${server.port}/agent/link`,'ABCDEFGH');try{expect((await live.call({op:'list_targets'})).error.code).toBe('target_unavailable');}finally{live.close();server.stop(true);}
+});
+test('all live write tools preserve request ids, receipts, save status and typed errors',async()=>{
+ const received:any[]=[];const counts=new Map<string,number>();let replyError:any;
+ const fixture=new ToolRouter();const puzzle=(await fixture.call('describe_puzzle',{})).result.puzzles[0].id;
+ const session=(await fixture.call('create_session',{request_id:'fixture',source:{puzzle_id:puzzle}})).result;
+ const settings=(await fixture.call('inspect_cube',{target:session.target,sections:['settings']})).result.settings;
+ const playback={step:0,length:1,direction:1,playing:false,pending_turn:null};
+ const server=Bun.serve({port:0,hostname:'127.0.0.1',fetch(r,s){if(s.upgrade(r))return;return new Response('no');},websocket:{message(s,raw){
+  const decoded=w.decodeAgentFrame(String(raw));expect(decoded.ok).toBe(true);if(!decoded.ok)return;const f=decoded.frame as any;
+  if(f.type==='hello'){s.send(JSON.stringify({v:1,type:'welcome',grant_id:'g',secret:'a'.repeat(43),access:'edit',device_id:'d',device:'online'}));return;}
+  received.push(f);const replayed=counts.has(f.id);counts.set(f.id,(counts.get(f.id)??0)+1);
+  const base={workspace_id:'w',puzzle_id:puzzle,revision:'next',receipt:{request_id:f.id,replayed}};
+  const save={local:'saved',sync:'pending'};
+  const results:any={write_sequence:{...base,entry_id:'entry',is_draft:false,name:'name',valid:true,diagnostics:[],notation_version:1,cursor:null,save},open_sequence:{...base,entry_id:'entry',name:'name',playback},delete_sequence:{...base,entry_id:'entry',save},playback:{...base,playback},update_settings:{...base,settings,applied:[{field:'editor.speed',scope:'device'}],save:null}};
+  s.send(JSON.stringify(replyError?{type:'reply',id:f.id,ok:false,error:replyError}:{type:'reply',id:f.id,op:f.op,ok:true,result:results[f.op]}));
+ }}});
+ const live=new LiveClient(`ws://127.0.0.1:${server.port}/agent/link`,'ABCDEFGH'),router=new ToolRouter(fixture.store,live);
+ try{
+ const cases:any={write_sequence:{destination:{kind:'new'},expression:'R',bindings:[{kind:'library',alias:'a',entry_id:'entry'}]},open_sequence:{entry_id:'entry'},delete_sequence:{entry_id:'entry'},playback:{action:{kind:'seek',step:0}},update_settings:{patch:{editor:{speed:2,inverse:true}}}};
+ for(const [op,args] of Object.entries(cases)){
+  const input={target:'w',expected_revision:'old',request_id:op,...args as object};
+  const first=await router.call(op,input),retry=await router.call(op,input);
+  expect(first.error).toBeUndefined();expect(first.result.receipt).toEqual({request_id:op,replayed:false});expect(retry.result.receipt.replayed).toBe(true);
+  expect(liveOutputs[op]!.safeParse(first).success).toBe(true);expect(received.at(-1)).toMatchObject({id:op,workspace_id:'w',expected_revision:'old'});expect(received.at(-1).target).toBeUndefined();expect(received.at(-1).request_id).toBeUndefined();
+  if(first.result.save)expect(first.result.save).toEqual({local:'saved',sync:'pending'});
+ }
+ for(const error of [{code:'revision_conflict',revision:'latest',message:'changed'},{code:'outcome_unknown',reason:'timeout',workspace_id:'w',message:'unknown'},{code:'access_denied',reason:'revoked',message:'revoked'}]){
+  replyError=error;expect((await router.call('playback',{target:'w',expected_revision:'old',request_id:'error',action:{kind:'pause'}})).error).toEqual(error);
+ }
+ // New tools cannot mutate private targets; existing private tools still work when paired.
+ expect((await router.call('playback',{target:session.target,expected_revision:session.revision,request_id:'private',action:{kind:'play'}})).error.code).toBe('unknown_id');
+ expect((await router.call('inspect_cube',{target:session.target})).result.position.solved).toBe(true);
+ expect(JSON.stringify(await router.call('playback',{target:'w',expected_revision:'old',request_id:'error',action:{kind:'pause'}}))).not.toContain('a'.repeat(43));
+ }finally{live.close();server.stop(true);}
+});
+
+test('settings input rejects unsupported camera pose writes',()=>{
+ const input={target:'w',expected_revision:'r',request_id:'camera',patch:{view:{camera_pose:[0,0,1]}}};
+ expect(liveInputs.update_settings.safeParse(input).success).toBe(false);
+ expect(liveInputs.update_settings.safeParse({...input,patch:{view:{selection:{piece:null,sticker:null}}}}).success).toBe(true);
+});
+
+test('mcp reconnect retries a dispatched write on the receipt-owning browser tab exactly once',async()=>{
+ const relay=createRelay();let agentSocket:any;
+ const server=Bun.serve({port:0,hostname:'127.0.0.1',fetch(r,s){return relay.upgrade(r,s)??new Response('no');},websocket:{...relay.websocket,open(s){relay.websocket.open(s);if(s.data.kind==='agent')agentSocket=s;}}});
+ const origin=`http://127.0.0.1:${server.port}`,base=origin.replace('http','ws');
+ const browsers:WebSocket[]=[];
+ async function browser(tab:string){
+  const socket=new WebSocket(base+w.browserPath,{headers:{Origin:origin}} as any);browsers.push(socket);
+  const queue:any[]=[];const waiters:((f:any)=>void)[]=[];
+  socket.onmessage=e=>{const f=JSON.parse(String(e.data));expect(w.decodeRelayToBrowser(String(e.data)).ok).toBe(true);const waiter=waiters.shift();if(waiter)waiter(f);else queue.push(f);};
+  await new Promise<void>(resolve=>socket.onopen=()=>resolve());
+  const send=(f:any)=>socket.send(JSON.stringify(f));
+  const next=async(type:string):Promise<any>=>{for(;;){const f=queue.length?queue.shift():await new Promise(r=>waiters.push(r));if(f.type===type)return f;}};
+  send({v:1,type:'hello',device_id:'device',tab_id:tab});await next('grants');
+  return {send,next};
+ }
+ let live:LiveClient|undefined;
+ try{
+  const b=await browser('receipt-tab'),c=await browser('other-tab');
+  b.send({type:'presence',focused:true,open_workspaces:['w'],active_workspace_id:'w'});
+  b.send({type:'pair_open',id:'pair',access:'edit'});const code=(await b.next('pair_code')).code;
+  live=new LiveClient(base+w.agentPath,code);const router=new ToolRouter(undefined,live);
+  const input={target:'w',expected_revision:'old',request_id:'retry',entry_id:'entry'};
+  const first=router.call('delete_sequence',input),dispatched=await b.next('command');
+  // Fake browser commits once and keeps its receipt; the agent link loses the reply.
+  let mutations=1;
+  const receipts=new Map([[dispatched.grant_id+':'+dispatched.request_id,{workspace_id:'w',puzzle_id:'3x3',revision:'new',entry_id:'entry',save:{local:'saved',sync:'pending'},receipt:{request_id:'retry',replayed:false}}]]);
+  agentSocket.close();
+  expect((await first).error).toMatchObject({code:'outcome_unknown',workspace_id:'w'});
+  b.send({type:'presence',focused:false,open_workspaces:[],active_workspace_id:null});
+  c.send({type:'presence',focused:true,open_workspaces:['w'],active_workspace_id:'w'});
+  // An ack on c establishes that the new presence was processed before retrying.
+  c.send({type:'revoke',id:'barrier',grant_id:'missing'});await c.next('ack');
+  const retry=router.call('delete_sequence',input),forwarded=await b.next('command');
+  expect(forwarded.request_id).toBe(dispatched.request_id);expect(forwarded.grant_id).toBe(dispatched.grant_id);
+  const saved=receipts.get(forwarded.grant_id+':'+forwarded.request_id);
+  if(!saved)mutations++;
+  expect(saved).toBeDefined();
+  b.send({type:'reply',id:forwarded.id,op:'delete_sequence',ok:true,result:{...saved,receipt:{request_id:'retry',replayed:true}}});
+  const result=await retry;expect(result.result.receipt).toEqual({request_id:'retry',replayed:true});expect(result.result.revision).toBe('new');expect(mutations).toBe(1);
+ }finally{live?.close();for(const b of browsers)b.close();server.stop(true);}
 });
