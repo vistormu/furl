@@ -1,13 +1,14 @@
+// without a relay, browsers may log native handshake failures; retries back off to 60 s without application console output.
 import {entrySource} from "../ui/helpers.ts";
 import * as D from '../domain/index.ts';
-import {loadWorkspaces, workspaceLibraryKey, projection, type Workspace, type StorageClient, type LocalState, type Entry} from '../storage/index.ts';
+import {loadWorkspaces, workspaceLibraryKey, projection, canonical, type Workspace, type StorageClient, type LocalState, type Entry} from '../storage/index.ts';
 import {sections} from '../mcp/contract.ts';
 import {command, opAccess, decodeRelayToBrowser, encodeFrame, browserPath, wireVersion, type Access, type RelayToBrowser, type BrowserToRelay} from './wire.ts';
 
 export type LiveView = {
   workspace: Workspace; local: LocalState; entry?: Entry; expression: string;
   camera: number[]; position: D.PuzzleState; selected: string | null; labels: ReadonlyMap<string,string>;
-  valid: boolean; diagnostics: D.SequenceError[];
+  displayedRevision: string; valid: boolean; diagnostics: D.SequenceError[];
   playback: {step:number; length:number; direction:1|-1; playing:boolean; pending_turn:{index:number; move:D.Move}|null};
   editor: {inverse:boolean; simplify:boolean; analytics:boolean; speed:number};
 };
@@ -18,7 +19,7 @@ export function registerAgentView(id: string, read: () => LiveView) {
 }
 const bindings = (e?: Entry) => (e?.bindings ?? []).map(b => b.kind === 'local' ? b : {kind:'library' as const, alias:b.name, entry_id:b.targetId});
 export class BrowserObserver {
-  private revisions = new Map<string,{key:string; revision:string; displayed:string; position:string}>();
+  private revisions = new Map<string,{key:string; revision:string; displayed:string; displayToken?:string}>();
   constructor(readonly storage: Pick<StorageClient,'read'>, readonly tabId: string, readonly open = views, readonly workspaces = loadWorkspaces, readonly focused = () => document.hasFocus()) {}
   async handle(raw: Record<string,unknown>): Promise<BrowserToRelay> {
     const id = String(raw.id);
@@ -44,12 +45,15 @@ export class BrowserObserver {
     const position = live?.position ?? p.solvedState();
     const settings = {workspace:{name:w.name,background:w.background,default_view:w.defaultView,primitives:w.primitives},editor:live?.editor ?? {inverse:false,simplify:false,analytics:false,speed:1}};
     const diagnostics = (live?.diagnostics ?? []).map(d=>({...d,owner:w.id}));
-    const fingerprint = JSON.stringify({w,library,outbox:local.outbox,live:live && {...live,labels:[...live.labels],playback:{...live.playback,pending_turn:null}}});
+    const view = live && (({workspace,local,...view})=>view)(live);
+    const outbox = local.outbox.filter(row=>(row.operation.kind==='put' ? row.operation.entry.puzzle : row.operation.puzzle)===workspaceLibraryKey(w));
+    const fingerprint = canonical({settings,library,outbox,notationFrame:live?.workspace.defaultView,view:view && {...view,labels:[...view.labels],playback:{...view.playback,pending_turn:null}}});
     let r = this.revisions.get(w.id);
-    const pos = JSON.stringify(position);
     if (!r || r.key!==fingerprint) {
       const revision = crypto.randomUUID();
-      r = {key:fingerprint,revision,position:pos,displayed: !r || r.position!==pos || live?.valid ? revision : r.displayed};
+      const displayToken = live?.displayedRevision;
+      const displayed = live && !live.valid ? (r && r.displayToken === displayToken ? r.displayed : live.displayedRevision) : revision;
+      r = {key:fingerprint,revision,displayed,displayToken};
       this.revisions.set(w.id,r);
     }
     const base = {workspace_id:w.id,puzzle_id:w.puzzleId,revision:r.revision};
@@ -89,7 +93,7 @@ export class BrowserObserver {
         if(s==='settings') out.settings=settings;
         if(s==='selection') out.selection={piece:live!.selected?p.describeSticker(live!.selected)?.pieceId??null:null,sticker:live!.selected};
         if(s==='playback') out.playback=live!.playback;
-        if(s==='view') out.view={camera_pose:live!.camera,notation_frame:w.defaultView,physical_rotation:[]};
+        if(s==='view') out.view={camera_pose:live!.camera,notation_frame:live!.workspace.defaultView,physical_rotation:[]};
         if(s==='editor') out.editor={expression:live?.expression??'',bindings:bindings(live?.entry),diagnostics,valid:live?.valid??true,displayed_revision:r.displayed};
       }
       result=out;
@@ -105,7 +109,8 @@ export class AgentBridge {
   private socket?: WebSocket;
   private retry?:ReturnType<typeof setTimeout>;
   private stopped=false;
-  constructor(readonly observer:BrowserObserver, readonly deviceId:string, readonly socketFactory=(url:string)=>new WebSocket(url), readonly origin=location.href) { this.connect(); }
+  private retryDelay=2000;
+  constructor(readonly observer:BrowserObserver, readonly deviceId:string, readonly socketFactory=(url:string)=>new WebSocket(url), readonly origin=location.href, readonly schedule:typeof setTimeout=setTimeout) { this.connect(); }
   private changed(){this.listeners.forEach(f=>f());}
   private send(frame:BrowserToRelay){if(this.socket?.readyState===1)this.socket.send(encodeFrame(frame));}
   presence=()=>this.send({type:'presence',focused:this.observer.focused(),open_workspaces:[...this.observer.open.keys()],active_workspace_id:[...this.observer.open.keys()][0]??null});
@@ -113,13 +118,14 @@ export class AgentBridge {
     const url=new URL(browserPath,this.origin);url.protocol=url.protocol==='https:'?'wss:':'ws:';
     const socket=this.socket=this.socketFactory(url.href);
     socket.onopen=()=>{this.state.connected=true;this.send({type:'hello',v:wireVersion,device_id:this.deviceId,tab_id:this.observer.tabId});this.presence();this.changed();};
-    socket.onmessage=event=>{const decoded=decodeRelayToBrowser(String(event.data));if(!decoded.ok){socket.close(4004);return;}const f=decoded.frame;
+    socket.onmessage=event=>{const decoded=decodeRelayToBrowser(String(event.data));if(!decoded.ok){socket.close(4004);return;}const f=decoded.frame;this.retryDelay=2000;
       if(f.type==='command') void this.observer.handle(f).catch(():BrowserToRelay=>({type:'reply',id:f.id,ok:false,error:{code:'target_unavailable',message:'browser state could not be read'}})).then(reply=>{if(this.socket===socket && socket.readyState===1)socket.send(encodeFrame(reply));});
       if(f.type==='grants'){this.state.grants=f.grants;if(this.state.code && !f.pairings.some(p=>p.pairing_id===this.state.code!.pairing_id))delete this.state.code;this.changed();}
       if(f.type==='pair_code'){this.state.code=f;delete this.state.error;this.changed();}
       if(f.type==='error'){this.state.error=f.error.message;this.changed();}
     };
-    socket.onclose=()=>{this.state.connected=false;delete this.state.code;this.changed();if(!this.stopped)this.retry=setTimeout(()=>this.connect(),2000);};
+    socket.onerror=()=>{}; // reconnect on close; no application console output
+    socket.onclose=()=>{this.state.connected=false;delete this.state.code;this.changed();if(!this.stopped){const schedule=this.schedule;this.retry=schedule(()=>this.connect(),this.retryDelay);this.retryDelay=Math.min(this.retryDelay*2,60000);}};
   }
   pair(access:Access){this.send({type:'pair_open',id:crypto.randomUUID(),access});}
   revoke(grant_id:string){this.send({type:'revoke',id:crypto.randomUUID(),grant_id});}

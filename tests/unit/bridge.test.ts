@@ -9,7 +9,7 @@ const local:LocalState={version:1,deviceId:crypto.randomUUID(),revision:0,record
 const entry={version:1 as const,id:crypto.randomUUID(),puzzle:'3x3x3:a',notation:1 as const,name:null,expression:'(',bindings:[]};
 function fixture(){
  const workspaces=[w('a'),w('b'),w('closed')];
- const live:LiveView={workspace:workspaces[0]!,local,entry,expression:'(',camera:[0,0,6,0,1,0,1],position:puzzle.solvedState(),selected:'CORNERS:0/U',labels:new Map(),valid:false,diagnostics:[{code:'missing-close',category:'syntax',message:'bad input',owner:entry.id,start:0,end:1,incomplete:true} as D.SequenceError],playback:{step:0,length:2,direction:1,playing:true,pending_turn:{index:0,move:{family:0,amount:1,reversed:false}}},editor:{inverse:false,simplify:false,analytics:false,speed:1}};
+ const live:LiveView={workspace:workspaces[0]!,local,entry,expression:'(',camera:[0,0,6,0,1,0,1],position:puzzle.solvedState(),selected:'CORNERS:0/U',labels:new Map(),displayedRevision:crypto.randomUUID(),valid:false,diagnostics:[{code:'missing-close',category:'syntax',message:'bad input',owner:entry.id,start:0,end:1,incomplete:true} as D.SequenceError],playback:{step:0,length:2,direction:1,playing:true,pending_turn:{index:0,move:{family:0,amount:1,reversed:false}}},editor:{inverse:false,simplify:false,analytics:false,speed:1}};
  const open=new Map([['a',()=>live],['b',()=>({...live,workspace:workspaces[1]!,expression:'R'})]]);
  const observer=new BrowserObserver({read:async()=>structuredClone(local)},'tab-a',open,()=>workspaces,()=>true);
  const call=async(op:string,args={})=>{const r=await observer.handle({type:'command',id:'r',request_id:'x',grant_id:'g',access:'observe',op,...args});expect(decodeReply(r).ok).toBe(true);return r as any;};
@@ -79,4 +79,61 @@ test('socket sends strict hello and presence and uses relay grants as authority'
  bridge.revoke('g');expect(bridge.state.grants).toHaveLength(1);expect(sent.at(-1)).toMatchObject({type:'revoke',grant_id:'g'});
  socket.onmessage({data:encodeFrame({type:'grants',grants:[],pairings:[]})});expect(bridge.state.grants).toEqual([]);
  bridge.dispose();
+});
+
+test('first invalid observation identifies the earlier displayed cube, not the invalid draft',async()=>{
+ const f=fixture();
+ const first=(await f.call('inspect_cube',{workspace_id:'a'})).result;
+ expect(first.editor.displayed_revision).not.toBe(first.revision);
+ expect(first.editor.displayed_revision).toBe(f.live.displayedRevision);
+ f.live.expression='((';const next=(await f.call('inspect_cube',{workspace_id:'a'})).result;
+ expect(next.editor.displayed_revision).toBe(first.editor.displayed_revision);
+});
+
+test('unrelated workspace edits and saves preserve revisions and open page cursors',async()=>{
+ const f=fixture();f.live.local=structuredClone(local);
+ const entries=['first','second'].map(name=>({...entry,id:crypto.randomUUID(),name,expression:'R'}));
+ f.live.local.records=entries.map(e=>({id:e.id,puzzle:e.puzzle,revision:1,operationId:crypto.randomUUID(),deviceId:local.deviceId,deleted:false,entry:e}));
+ const first=(await f.call('list_sequences',{workspace_id:'a',limit:1})).result;
+ f.live.local.revision++;
+ f.live.local.draft={version:1,entry:{...entry,puzzle:'3x3x3:b'}};
+ f.live.local.activeId=f.live.local.draft.entry.id;
+ f.live.local.outbox.push({status:'pending',operation:{version:1,id:crypto.randomUUID(),deviceId:local.deviceId,kind:'put',entry:{...entry,puzzle:'3x3x3:b'}}});
+ const next=await f.call('list_sequences',{workspace_id:'a',cursor:first.next_cursor});
+ expect(next.ok).toBe(true);expect(next.result.revision).toBe(first.revision);expect(next.result.entries[0].name).toBe('second');
+});
+
+test('notation frame belongs to the mounted view even when saved settings change',async()=>{
+ const f=fixture();const frame=f.live.workspace.defaultView;
+ f.workspaces[0]={...f.workspaces[0]!,defaultView:'front'};
+ const r=(await f.call('inspect_cube',{workspace_id:'a'})).result;
+ expect(r.view.notation_frame).toBe(frame);
+ f.live.workspace={...f.live.workspace,defaultView:'other-frame'};
+ const next=(await f.call('inspect_cube',{workspace_id:'a'})).result;
+ expect(next.revision).not.toBe(r.revision);
+});
+
+test('failed connections back off, cap at a minute and reset after a valid relay frame',async()=>{
+ const {AgentBridge}=await import('../../src/agent/bridge.ts');
+ const f=fixture();const delays:number[]=[];let retry:(()=>void)|undefined;
+ const socket={readyState:1,onopen:null as any,onerror:null as any,onmessage:null as any,onclose:null as any,send(){},close(){}};
+ const schedule=(function(this:unknown,fn:()=>void,delay:number){expect(this).toBeUndefined();delays.push(delay);retry=fn;return undefined;}) as unknown as typeof setTimeout;
+ const bridge=new AgentBridge(f.observer,'device',()=>socket as any,'https://furl.example',schedule);
+ try{
+  for(let i=0;i<7;i++){socket.onclose();expect(retry).toBeDefined();retry!();}
+  expect(delays).toEqual([2000,4000,8000,16000,32000,60000,60000]);
+  socket.onmessage({data:JSON.stringify({type:'grants',grants:[],pairings:[]})});
+  socket.onclose();expect(delays.at(-1)).toBe(2000);
+ }finally{bridge.dispose();}
+});
+
+test('an unobserved valid turn followed by an invalid edit keeps the new displayed cube identity',async()=>{
+ const f=fixture();f.live.valid=true;
+ const old=(await f.call('inspect_cube',{workspace_id:'a'})).result;
+ f.live.position=puzzle.applyMoves(puzzle.solvedState(),[{family:0,amount:1,reversed:false}]);
+ f.live.displayedRevision=crypto.randomUUID();f.live.valid=false;
+ const next=(await f.call('inspect_cube',{workspace_id:'a'})).result;
+ expect(next.editor.displayed_revision).toBe(f.live.displayedRevision);
+ expect(next.editor.displayed_revision).not.toBe(old.revision);
+ expect(next.editor.displayed_revision).not.toBe(next.revision);
 });

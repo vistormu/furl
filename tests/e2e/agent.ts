@@ -54,6 +54,10 @@ export default async function agent(page:Page,url:string,errors:string[]) {
   assert.equal(mid.result.playback.playing,true);
   assert(mid.result.playback.pending_turn);
   assert.equal(mid.result.playback.pending_turn.index,mid.result.playback.step);
+  await page.getByRole('button',{name:'Go to end',exact:true}).click();
+  await page.getByRole('button',{name:'Previous turn',exact:true}).click();
+  const backwards=await request('inspect_cube',{workspace_id});
+  assert.equal(backwards.result.playback.direction,-1);
   await page.getByRole('textbox',{name:'Sequence notation'}).fill('(');
   await page.getByRole('link',{name:'settings',exact:true}).click();await ready(page);
   const panel=page.getByRole('region',{name:'agent access',includeHidden:true});
