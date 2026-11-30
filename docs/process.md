@@ -96,3 +96,5 @@ this checkout has no first commit. the initial implementation setup must run seq
 the workflow exercises cover cross-provider assignment, independent rejection, substitution and the guard's local approval/checkpoint/cancellation route. separate-workspace matching is simulated. parallel worktree integration, the production app gate and deployment remain setup/implementation work; they are not established by the tiny fixture.
 
 the guard must remain running and is not a hard token ceiling or security boundary. its guide records CLI/SDK, quota freshness and cancellation limits. keep generalizable decisions and findings here and in the linked audits for the owner to extract later; no machine-wide controller or dotfiles edits are part of this procedure.
+
+observed 2026-11-30 ([issue 0014](issues/0014-shape-shifting-cuboids.md)): a coach whose `create_agent` calls run without a pending permission gives the guard nothing to match, and the guard stopped the batch with `unplanned worker` two seconds after the first launch. that batch then ran unguarded by owner decision, with the same slots and limits.
