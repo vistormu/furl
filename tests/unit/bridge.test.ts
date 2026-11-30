@@ -1,5 +1,5 @@
 import {test,expect} from 'bun:test';
-import {BrowserObserver, type LiveView} from '../../src/agent/bridge.ts';
+import {agentDeviceId,BrowserObserver, type LiveView} from '../../src/agent/bridge.ts';
 import {decodeReply,reservedWriteOps} from '../../src/agent/wire.ts';
 import * as D from '../../src/domain/index.ts';
 import type {LocalState,Workspace} from '../../src/storage/index.ts';
@@ -239,4 +239,15 @@ test('unopened writes validate dependencies, bindings and existence using storag
   const r=await observer.handle({id:'r',request_id:'x',grant_id:'g',access:'edit',workspace_id:'a',expected_revision:before.result.revision,...args}) as any;
   expect(r.error?.code).toBe(op==='delete_sequence'?'dependency_conflict':'unknown_id');expect(mutations).toBe(0);
  }
+});
+
+test('agent identity is local, independent of sync and shared by reloads and tabs',()=>{
+ const values=new Map<string,string>();
+ const storage={getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>{values.set(key,value);}};
+ const id=agentDeviceId(storage);
+ expect(id).toMatch(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
+ expect(id).not.toBe(local.deviceId);
+ expect(agentDeviceId(storage)).toBe(id);
+ expect(agentDeviceId({...storage})).toBe(id);
+ expect([...values.keys()]).toEqual(['furl.agent_device_id']);
 });

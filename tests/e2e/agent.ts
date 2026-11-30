@@ -5,6 +5,9 @@ import {decodeBrowserFrame,decodeReply,encodeFrame, type RelayToBrowser} from '.
 import {NAV,ready,until} from './kit.mts';
 
 export default async function agent(page:Page,url:string,errors:string[]) {
+  const hellos:any[]=[];
+  const syncRequests:{url:string;body:string}[]=[];
+  page.context().on('request',request=>{if(new URL(request.url()).pathname.startsWith('/sync/'))syncRequests.push({url:request.url(),body:request.postData()??''});});
   const replies=new Map<string,any>();
   const sockets:ServerWebSocket<undefined>[]=[];
   const presence:any[]=[];
@@ -17,7 +20,7 @@ export default async function agent(page:Page,url:string,errors:string[]) {
     websocket:{open(socket){sockets.push(socket);},message(socket,data){
       const decoded=decodeBrowserFrame(String(data));assert(decoded.ok);
       const f=decoded.frame;
-      if(f.type==='hello')send(socket,{type:'connections',connections});
+      if(f.type==='hello'){hellos.push(f);send(socket,{type:'connections',connections});}
       if(f.type==='presence')presence.push(f);
       if(f.type==='reply'){assert(decodeReply(f).ok);replies.set(f.id,f);}
       if(f.type==='connection_create'){
@@ -39,6 +42,9 @@ export default async function agent(page:Page,url:string,errors:string[]) {
   await page.getByRole('button',{name:'create workspace »'}).click();await ready(page);
   const workspace_id=new URL(page.url()).pathname.split('/')[2]!;
   await until('open presence',async()=>presence.some(p=>p.open_workspaces.includes(workspace_id)));
+  const agentId=hellos[0].device_id;
+  const syncId=await page.evaluate(async()=>{const path='/src/storage/index.ts';const {StorageClient}=await import(path);const storage=await new StorageClient('furl-v1','',false).open();try{return (await storage.read()).deviceId;}finally{storage.close();}});
+  assert.notEqual(agentId,syncId,'agent identity must differ from public sync identity');
   const request=async(op:string,args:Record<string,unknown>={})=>{
     const id=crypto.randomUUID();send(sockets.at(-1)!,{type:'command',id,request_id:id,grant_id:'g',access:'observe',op,...args} as RelayToBrowser);
     return until('bridge reply',async()=>replies.get(id));
@@ -159,6 +165,7 @@ export default async function agent(page:Page,url:string,errors:string[]) {
   const dir=process.env.FURL_AGENT_SHOTS;
   const shot=async(state:string)=>{if(dir)await page.screenshot({path:dir+'/'+(page.viewportSize()!.width<600?'mobile':'desktop')+'-'+state+'.png',fullPage:true});};
   await until('empty panel',()=>panel.innerText(),s=>s.includes('no connections yet.'));
+  if(page.viewportSize()!.width<600){const nameBox=await panel.getByRole('textbox',{name:'connection name'}).boundingBox();assert(nameBox&&nameBox.width>=200,'mobile connection name should have room');}
   await shot('empty');
   await panel.evaluate(e=>{(e as HTMLElement).hidden=true;});await shot('settings');await panel.evaluate(e=>{(e as HTMLElement).hidden=false;});
   await panel.getByRole('textbox',{name:'connection name'}).fill('test agent');
@@ -218,6 +225,10 @@ export default async function agent(page:Page,url:string,errors:string[]) {
   assert(await panel.getByRole('button',{name:'revoke',exact:true}).isDisabled());
   await until('reconnected',async()=>!(await panel.getByRole('button',{name:'create connection',exact:true}).isDisabled()));
   assert.equal(await panel.locator('pre').count(),0);
+  assert(hellos.length>=3,'reloads and a second tab must send hello');
+  assert(hellos.every(hello=>hello.device_id===agentId),'agent identity must survive reload and be shared across tabs');
+  assert(syncRequests.length>0,'must observe sync traffic');
+  assert(syncRequests.every(request=>!request.url.includes(agentId)&&!request.body.includes(agentId)),'agent identity must never enter sync requests');
   assert.deepEqual(errors,[]);
   } finally {await relay.stop(true);}
 }

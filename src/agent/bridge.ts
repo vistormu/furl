@@ -233,8 +233,15 @@ export class AgentBridge {
   dispose(){this.dismissCreated();this.stopped=true;clearTimeout(this.retry);this.socket?.close();}
 }
 export let activeBridge:AgentBridge|undefined;
+/** Local bearer for managing agent connections; never use the public sync identity. */
+export function agentDeviceId(storage:Pick<Storage,'getItem'|'setItem'>=localStorage){
+  const key='furl.agent_device_id';
+  let id=storage.getItem(key);
+  if(!id){id=crypto.randomUUID();storage.setItem(key,id);}
+  return id;
+}
 export async function startAgentBridge(storage:StorageClient){
-  const local=await storage.read();
-  activeBridge=new AgentBridge(new BrowserObserver(storage,crypto.randomUUID()),local.deviceId);
+  const deviceId=await navigator.locks.request('furl.agent_device_id',()=>agentDeviceId());
+  activeBridge=new AgentBridge(new BrowserObserver(storage,crypto.randomUUID()),deviceId);
   window.addEventListener('focus',activeBridge.presence);window.addEventListener('blur',activeBridge.presence);
 }
