@@ -26,3 +26,10 @@ export const results = {
 };
 export type Tool = keyof typeof inputs;
 export const outputs = Object.fromEntries(Object.entries(results).map(([name,schema])=>[name,z.object({contract_version:z.literal(1),result:schema.optional(),error:errorSchema.optional()}).strict()])) as unknown as Record<Tool,z.ZodType>;
+
+// The unpaired stdio contract stays stable; paired launches publish this extension.
+export const liveInputs={...inputs,
+ describe_puzzle:z.object({puzzle_id:id.optional(),target:id.optional()}).strict(),
+ list_sequences:z.object({target:id,cursor:id.optional(),limit:z.number().int().min(1).max(500).optional()}).strict(),
+ read_sequence:z.object({target:id,entry:z.discriminatedUnion('kind',[z.object({kind:z.literal('entry'),id}).strict(),z.object({kind:z.literal('draft')}).strict()])}).strict(),
+};

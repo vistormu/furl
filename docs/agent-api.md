@@ -50,3 +50,7 @@ these envelopes accompany `isError: true`:
 `invalid_sequence` includes `diagnostics` from the domain compiler: code, category, message, owner and half-open utf-16 `start`/`end` spans, plus `incomplete`. owner is the private target id. `blocked_turn` includes the zero-based expanded `index`, physical `move: {family, amount, reversed}`, and the puzzle's `reason`. state-dependent legality is checked against the entire candidate timeline before committing it.
 
 for `?` on a 3×3×3, the diagnostic is `bad-character`, category `syntax`, message `unexpected character`, span `[0,1)`, and `incomplete: false`. for `m s` on a solved mixup, the blocked index is 1, move is `{family:14, amount:1, reversed:false}`, and reason is `the UB edge stands in the U centre across the standing slice`. the contract tests freeze both examples.
+
+## live mode
+
+start `FURL_PAIRING_CODE=ABCDEFGH FURL_RELAY_URL=wss://your-furl-host/agent/link bun src/mcp/server.ts`, replacing the code with the one shown in furl settings. `--pairing-code ABCDEFGH` also supplies the code. the relay defaults to `ws://127.0.0.1:3000/agent/link`; remote connections require tls. credentials stay in subprocess memory. paired launches extend discovery and observation with live targets, `list_sequences` and `read_sequence`; unpaired launches keep the private contract above. see [the wire contract](agent-wire.md) for availability and revocation.
