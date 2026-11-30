@@ -112,10 +112,10 @@ base `495e76a` on `main`. commits on task branches only, owner identity, no agen
 
 | slot | workspace | branch | provider | writes |
 | --- | --- | --- | --- | --- |
-| contract 2 | `CONTRACT_WS` | `furl-0014b-contract` | `claude/claude-opus-5-5` medium | `docs/shape-shifting.md`, `src/domain/boxPieceContract.ts`, `tests/unit/boxPieceLaws.test.ts` (all revised; they are the contract files, and this is the only slot allowed to edit them) |
-| implementation 2 | `IMPL_WS` | `furl-0014b-impl` | `claude/claude-sonnet-5-5` medium | whatever the revised contract needs in `src/domain/boxPuzzle.ts`, `src/renderer/box.ts`, registration, ordinary tests, `docs/puzzles.md` |
-| review 2 | `IMPL_WS` | read only | `codex/gpt-6.1-sol` medium | nothing |
-| correction 2 | `IMPL_WS` | `furl-0014b-impl` | `claude/claude-sonnet-5-5` medium | only what findings name |
+| contract 2 | `wks_d6ca5efe74155a33` | `furl-0014b-contract` | `claude/claude-opus-5-5` medium | `docs/shape-shifting.md`, `src/domain/boxPieceContract.ts`, `tests/unit/boxPieceLaws.test.ts` (all revised; they are the contract files, and this is the only slot allowed to edit them) |
+| implementation 2 | `wks_ebe254860cf70139` | `furl-0014b-impl` | `claude/claude-sonnet-5-5` medium | whatever the revised contract needs in `src/domain/boxPuzzle.ts`, `src/renderer/box.ts`, registration, ordinary tests, `docs/puzzles.md` |
+| review 2 | `wks_ebe254860cf70139` | read only | `codex/gpt-6.1-sol` medium | nothing |
+| correction 2 | `wks_ebe254860cf70139` | `furl-0014b-impl` | `claude/claude-sonnet-5-5` medium | only what findings name |
 
 ### launch: contract 2
 
