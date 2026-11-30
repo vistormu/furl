@@ -36,3 +36,14 @@ acceptance (decision's increment 3, plus):
 gate: `bun install`, `bun test tests/unit`, strict typecheck, and the new e2e where the playwright browsers exist; report `bun run check` or the e2e as not run when the toolchain is missing, as status.md records.
 
 time: progress at 10 minutes, hard stop at 30 per slot.
+
+## batch record (2026-11-30)
+
+contract slot done: `furl-0016-contract` at `11d0235` (workspace `wks_75287ccb8ac5f7e6`, agent `a52b146c`). open points from the author, for the owner: the grant secret lives only in the stdio process, so each agent launch needs a fresh pairing code; `list_targets` carries no revision; two tabs can report different revisions for one workspace; the relay merges `list_targets` from tab presence frames, so it does more than forward.
+
+writers launched from the contract commit, `codex/gpt-6.1-sol` medium, full-access mode, prompts as in the slot rows:
+
+| slot | workspace | agent | branch |
+| --- | --- | --- | --- |
+| relay and mcp live | `wks_3321a0059b6538e2` | `bd0db9ed` | `furl-0016-relay` |
+| browser bridge and panel | `wks_40258cd28f233485` | `ed0a6ed9` | `furl-0016-bridge` (dev port 3102, `/tmp/furl-0016-bridge`) |
