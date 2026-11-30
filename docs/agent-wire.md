@@ -1,5 +1,7 @@
 # agent wire protocol 1
 
+transport, connection creation and revocation are superseded by [the hosted endpoint contract](agent-http.md); commands, results, revisions and receipts below still apply.
+
 the contract between the mcp live client (`src/mcp/live.ts`, the agent), the relay (`server/relay.ts`) and the browser bridge (`src/agent/bridge.ts`). `src/agent/wire.ts` defines every frame and is frozen again after the 0017 contract slot; this document gives the flow and ordering rules. it implements increments 3 and 4 of [the agent api](decisions/0004-agent-api.md): observe (issue 0016) and write ([issue 0017](issues/0017-agent-live-access-write.md)). the 0016 observe schemas are unchanged except that `physical_rotation` may now be null; a 0016 frame still decodes.
 
 ## transport
