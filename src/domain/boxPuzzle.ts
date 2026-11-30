@@ -1,7 +1,7 @@
 // Box-piece model of the shape-shifting cuboids (issue 0014; behavior in docs/shape-shifting.md, boundary in boxPieceContract.ts, laws in
 // tests/unit/boxPieceLaws.test.ts). Every piece is a box with a position (its centre) and a rotation; a turn rotates the pieces whose
 // centres lie in an open interval along its axis, and is legal only when no cut plane of the turn splits a body, a set of pieces the
-// mechanism holds together. Pure domain code: no Three.js. The renderer attaches with `registerBoxPuzzleRenderer` in `src/renderer/box.ts`.
+// mechanism holds together. The factory generates only unit-cube pieces and its rules are verified for the 2×3×4 mechanism only. Pure domain code: no Three.js. The renderer attaches with `registerBoxPuzzleRenderer` in `src/renderer/box.ts`.
 //
 // State: one orbit `BOX` with, per piece in `pieces` order, `pieces[i]` = the packed cell of the piece's centre (twice each coordinate,
 // offset to non-negative, three base-32 digits) and `orientation[i]` = the index of its rotation in `ROTATIONS` (0 is the identity).

@@ -56,5 +56,5 @@ still open:
 - 3×3×5: the mechanism differs by maker. calvin's shape-shifts, while the witeden 3×3×5 ii is a shifted 3×3×7 cut ([ruwix cuboids](https://ruwix.com/twisty-puzzles/cuboid/), [witeden 3×3×5 ii](https://thecubicle.com/products/witeden-3x3x5-ii-cuboid)). a puzzle id like `3x3x5` is therefore ambiguous and must name the mechanism.
 - 2×2×5, 2×2×6, 3×3×6, 4×4×6, 2×3×5, 3×4×5: not checked ([jaap's 4×4×6](https://jaapsch.net/puzzles/cube446.htm) is a starting point).
 
-each needs its real mechanism verified first; the box-piece model is general over piece boxes, but the body rules (which pieces the mechanism holds together) belong to a mechanism.
+each needs its real mechanism verified first. `createBoxPuzzle` builds only unit-cube pieces (one per surface cell of `dims`; `size` is always 1×1×1), and its body, leaning and layer rules are verified only for the 2×3×4 mechanism. other mechanisms and non-cubic piece boxes need their own verification and code.
 

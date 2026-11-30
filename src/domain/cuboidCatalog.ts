@@ -1,6 +1,6 @@
 // Every built-in cuboid. `CUBOID_CATALOG` holds the puzzles `createCuboidPuzzle` generates: plain N×N×N cubes and cuboids with no bandaging or
 // shape-shifting. Only cuboids whose physical puzzle turns its non-square sides by half turns belong there. A cuboid whose real mechanism
-// shape-shifts is built by `createBoxPuzzle` (the box-piece model, docs/shape-shifting.md) and registered below it: so far only the
+// shape-shifts is built by `createBoxPuzzle` (the box-piece model with unit-cube pieces, docs/shape-shifting.md) and registered below it: so far only the
 // fisher/mf8 2×3×4 (`BOX_2X3X4`); 2×2×4, 3×3×5 and the others wait until their own mechanism is verified.
 // A square-base cuboid a×a×c stands upright with its a×a faces up and down (built as `a, c, a`).
 import {BOX_2X3X4} from './boxPuzzle.ts';
