@@ -3,7 +3,7 @@ import {entrySource} from "../ui/helpers.ts";
 import * as D from '../domain/index.ts';
 import {loadWorkspaces, putWorkspace, workspaceLibraryKey, projection, canonical, type Workspace, type StorageClient, type LocalState, type Entry} from '../storage/index.ts';
 import {sections} from '../mcp/contract.ts';
-import {admitCommand, canonicalBody, isWriteOp, command, opAccess, decodeRelayToBrowser, encodeFrame, browserPath, wireVersion, type Access, type RelayToBrowser, type BrowserToRelay, type Command, type WireError} from './wire.ts';
+import {admitCommand, canonicalBody, isWriteOp, command, opAccess, decodeRelayToBrowser, encodeFrame, browserPath, wireVersion, type ConnectionInfo, type Access, type RelayToBrowser, type BrowserToRelay, type Command, type WireError} from './wire.ts';
 
 export type WriteCommand = Extract<Command, {expected_revision:string}>;
 export type AgentActions = { execute(command:WriteCommand, entry?:Entry): Promise<void>|void };
@@ -202,9 +202,9 @@ export class BrowserObserver {
 
 }
 
-export type PairingState = {connected:boolean; grants: Extract<RelayToBrowser,{type:'grants'}>['grants']; code?: Extract<RelayToBrowser,{type:'pair_code'}>; error?:string};
+export type ConnectionsState = {connected:boolean; connections:ConnectionInfo[]; created?:Extract<RelayToBrowser,{type:"connection_created"}>; error?:string};
 export class AgentBridge {
-  state: PairingState={connected:false,grants:[]};
+  state: ConnectionsState={connected:false,connections:[]};
   listeners=new Set<()=>void>();
   private socket?: WebSocket;
   private retry?:ReturnType<typeof setTimeout>;
@@ -220,20 +220,28 @@ export class AgentBridge {
     socket.onopen=()=>{this.state.connected=true;this.send({type:'hello',v:wireVersion,device_id:this.deviceId,tab_id:this.observer.tabId});this.presence();this.changed();};
     socket.onmessage=event=>{const decoded=decodeRelayToBrowser(String(event.data));if(!decoded.ok){socket.close(4004);return;}const f=decoded.frame;this.retryDelay=2000;
       if(f.type==='command') void this.observer.handle(f).catch(():BrowserToRelay=>({type:'reply',id:f.id,ok:false,error:{code:'target_unavailable',message:'browser state could not be read'}})).then(reply=>{if(this.socket===socket && socket.readyState===1)socket.send(encodeFrame(reply));});
-      if(f.type==='grants'){this.state.grants=f.grants;if(this.state.code && !f.pairings.some(p=>p.pairing_id===this.state.code!.pairing_id))delete this.state.code;this.changed();}
-      if(f.type==='pair_code'){this.state.code=f;delete this.state.error;this.changed();}
+      if(f.type==='connections'){this.state.connections=f.connections;this.changed();}
+      if(f.type==='connection_created'){this.state.created=f;delete this.state.error;this.changed();}
       if(f.type==='error'){this.state.error=f.error.message;this.changed();}
     };
     socket.onerror=()=>{}; // reconnect on close; no application console output
-    socket.onclose=()=>{this.observer.clearReceipts();this.state.connected=false;delete this.state.code;this.changed();if(!this.stopped){const schedule=this.schedule;this.retry=schedule(()=>this.connect(),this.retryDelay);this.retryDelay=Math.min(this.retryDelay*2,60000);}};
+    socket.onclose=()=>{this.observer.clearReceipts();this.state.connected=false;delete this.state.created;this.changed();if(!this.stopped){const schedule=this.schedule;this.retry=schedule(()=>this.connect(),this.retryDelay);this.retryDelay=Math.min(this.retryDelay*2,60000);}};
   }
-  pair(access:Access){this.send({type:'pair_open',id:crypto.randomUUID(),access});}
-  revoke(grant_id:string){this.send({type:'revoke',id:crypto.randomUUID(),grant_id});}
-  dispose(){this.stopped=true;clearTimeout(this.retry);this.socket?.close();}
+  createConnection(access:Access,label?:string){delete this.state.error;this.send({type:'connection_create',id:crypto.randomUUID(),access,...(label?{label}:{})});this.changed();}
+  revokeConnection(connection_id:string){this.send({type:'connection_revoke',id:crypto.randomUUID(),connection_id});}
+  dismissCreated(){delete this.state.created;this.changed();}
+  dispose(){this.dismissCreated();this.stopped=true;clearTimeout(this.retry);this.socket?.close();}
 }
 export let activeBridge:AgentBridge|undefined;
+/** Local bearer for managing agent connections; never use the public sync identity. */
+export function agentDeviceId(storage:Pick<Storage,'getItem'|'setItem'>=localStorage){
+  const key='furl.agent_device_id';
+  let id=storage.getItem(key);
+  if(!id){id=crypto.randomUUID();storage.setItem(key,id);}
+  return id;
+}
 export async function startAgentBridge(storage:StorageClient){
-  const local=await storage.read();
-  activeBridge=new AgentBridge(new BrowserObserver(storage,crypto.randomUUID()),local.deviceId);
+  const deviceId=await navigator.locks.request('furl.agent_device_id',()=>agentDeviceId());
+  activeBridge=new AgentBridge(new BrowserObserver(storage,crypto.randomUUID()),deviceId);
   window.addEventListener('focus',activeBridge.presence);window.addEventListener('blur',activeBridge.presence);
 }

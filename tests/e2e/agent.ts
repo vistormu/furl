@@ -1,33 +1,50 @@
 import {strict as assert} from 'node:assert';
-import type {Page, WebSocketRoute} from 'playwright';
+import type {Page} from 'playwright';
+import type {ServerWebSocket} from 'bun';
 import {decodeBrowserFrame,decodeReply,encodeFrame, type RelayToBrowser} from '../../src/agent/wire.ts';
 import {NAV,ready,until} from './kit.mts';
 
 export default async function agent(page:Page,url:string,errors:string[]) {
+  const hellos:any[]=[];
+  const syncRequests:{url:string;body:string}[]=[];
+  page.context().on('request',request=>{if(new URL(request.url()).pathname.startsWith('/sync/'))syncRequests.push({url:request.url(),body:request.postData()??''});});
   const replies=new Map<string,any>();
-  const sockets:WebSocketRoute[]=[];
+  const sockets:ServerWebSocket<undefined>[]=[];
   const presence:any[]=[];
   let revoked=false;
-  const send=(socket:WebSocketRoute,frame:RelayToBrowser)=>socket.send(encodeFrame(frame));
-  await page.context().routeWebSocket('**/agent/browser',socket=>{
-    sockets.push(socket);
-    socket.onMessage(data=>{
+  const testToken='furl_abcdefgh.'+'x'.repeat(43);
+  let connections:any[]=[];
+  const send=(socket:ServerWebSocket<undefined>,frame:RelayToBrowser)=>socket.send(encodeFrame(frame));
+  const relay=Bun.serve<undefined>({hostname:'127.0.0.1',port:0,
+    fetch(request,server){if(new URL(request.url).pathname==='/agent/browser'&&server.upgrade(request,{data:undefined}))return;return new Response('not found',{status:404});},
+    websocket:{open(socket){sockets.push(socket);},message(socket,data){
       const decoded=decodeBrowserFrame(String(data));assert(decoded.ok);
       const f=decoded.frame;
-      if(f.type==='hello')send(socket,{type:'grants',grants:[],pairings:[]});
+      if(f.type==='hello'){hellos.push(f);send(socket,{type:'connections',connections});}
       if(f.type==='presence')presence.push(f);
       if(f.type==='reply'){assert(decodeReply(f).ok);replies.set(f.id,f);}
-      if(f.type==='pair_open'){
-        send(socket,{type:'pair_code',id:f.id,code:'ABCDEFGH',pairing_id:'pair',access:f.access,expires_at:Date.now()+300000});
-        send(socket,{type:'grants',grants:[],pairings:[{pairing_id:'pair',access:f.access,expires_at:Date.now()+300000}]});
+      if(f.type==='connection_create'){
+        connections=[{connection_id:'abcdefgh',access:f.access,label:f.label??null,created_at:Date.now(),last_used_at:null}];
+        send(socket,{type:'connection_created',id:f.id,token:testToken,...connections[0]});
+        send(socket,{type:'connections',connections});
       }
-      if(f.type==='revoke'){revoked=true;send(socket,{type:'grants',grants:[],pairings:[]});}
-    });
+      if(f.type==='connection_revoke'){revoked=true;connections=[];send(socket,{type:'ack',id:f.id});send(socket,{type:'connections',connections});}
+    },close(){}}
   });
+  await page.context().addInitScript(relayUrl=>{
+    const NativeWebSocket=window.WebSocket;
+    window.WebSocket=class extends NativeWebSocket {
+      constructor(url:string|URL,protocols?:string|string[]){super(new URL(String(url),location.href).pathname==='/agent/browser'?relayUrl:String(url),protocols);}
+    };
+  },'ws://127.0.0.1:'+relay.port+'/agent/browser');
+  try {
   await page.goto(new URL('puzzles/3x3x3/setup',url).href,NAV);await ready(page);
   await page.getByRole('button',{name:'create workspace »'}).click();await ready(page);
   const workspace_id=new URL(page.url()).pathname.split('/')[2]!;
   await until('open presence',async()=>presence.some(p=>p.open_workspaces.includes(workspace_id)));
+  const agentId=hellos[0].device_id;
+  const syncId=await page.evaluate(async()=>{const path='/src/storage/index.ts';const {StorageClient}=await import(path);const storage=await new StorageClient('furl-v1','',false).open();try{return (await storage.read()).deviceId;}finally{storage.close();}});
+  assert.notEqual(agentId,syncId,'agent identity must differ from public sync identity');
   const request=async(op:string,args:Record<string,unknown>={})=>{
     const id=crypto.randomUUID();send(sockets.at(-1)!,{type:'command',id,request_id:id,grant_id:'g',access:'observe',op,...args} as RelayToBrowser);
     return until('bridge reply',async()=>replies.get(id));
@@ -144,25 +161,74 @@ export default async function agent(page:Page,url:string,errors:string[]) {
   await write('update_settings',{patch:{workspace:{default_view:defaultView}}});
   await checkWorkspace();
   await page.evaluate(()=>{(window as any).restoreAgentStorage();});
-  const panel=page.getByRole('region',{name:'agent access',includeHidden:true});
-  await panel.getByRole('button',{name:'pair agent',exact:true}).click();
-  await until('pairing code',()=>panel.innerText(),s=>s.includes('ABCDEFGH'));
-  assert((await panel.innerText()).includes('observe'));
-  send(sockets.at(-1)!,{type:'grants',grants:[{grant_id:'g',access:'observe',state:'connected',client_name:'test agent',created_at:Date.now()}],pairings:[{pairing_id:'pair',access:'observe',expires_at:Date.now()+300000}]});
-  await panel.getByRole('button',{name:'revoke',exact:true}).waitFor();
+  const panel=page.getByRole('region',{name:'agent connections',includeHidden:true});
   const dir=process.env.FURL_AGENT_SHOTS;
-  if(dir){await page.screenshot({path:`${dir}/${page.viewportSize()!.width<600?'mobile':'desktop'}-panel.png`,fullPage:true});
-    await panel.evaluate(e=>{(e as HTMLElement).hidden=true;});
-    await page.screenshot({path:`${dir}/${page.viewportSize()!.width<600?'mobile':'desktop'}-settings.png`,fullPage:true});}
-  await panel.evaluate(e=>{(e as HTMLElement).hidden=false;});
-  await panel.getByRole('button',{name:'revoke',exact:true}).click();
+  const shot=async(state:string)=>{if(dir)await page.screenshot({path:dir+'/'+(page.viewportSize()!.width<600?'mobile':'desktop')+'-'+state+'.png',fullPage:true});};
+  await until('empty panel',()=>panel.innerText(),s=>s.includes('no connections yet.'));
+  if(page.viewportSize()!.width<600){const nameBox=await panel.getByRole('textbox',{name:'connection name'}).boundingBox();assert(nameBox&&nameBox.width>=200,'mobile connection name should have room');}
+  await shot('empty');
+  await panel.evaluate(e=>{(e as HTMLElement).hidden=true;});await shot('settings');await panel.evaluate(e=>{(e as HTMLElement).hidden=false;});
+  await panel.getByRole('textbox',{name:'connection name'}).fill('test agent');
+  await panel.getByRole('button',{name:'create connection',exact:true}).click();
+  await panel.getByText('copy the command now. the token is shown only once.',{exact:true}).waitFor();
+  assert.equal(await panel.locator('pre').textContent(),'claude mcp add --transport http furl '+new URL(url).origin+'/mcp --header "Authorization: Bearer '+testToken+'"');
+  assert.equal(await panel.getByRole('textbox',{name:'token',exact:true}).inputValue(),testToken);
+  assert((await panel.innerText()).includes('not used yet'));
+  await shot('created');
+  await page.evaluate(()=>{Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw new Error('injected clipboard failure');}}});});
+  await panel.getByRole('button',{name:'copy command',exact:true}).click();
+  await panel.getByText('copy failed. select the command and copy it.',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>getSelection()?.toString()),await panel.locator('pre').textContent());
+  await page.evaluate(()=>{Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{}}});});
+  await panel.getByRole('button',{name:'copy command',exact:true}).click();
+  await panel.getByRole('button',{name:'copied',exact:true}).waitFor();
+  await panel.getByRole('button',{name:'copy command',exact:true}).waitFor();
+  await panel.getByRole('button',{name:'i have saved it',exact:true}).click();
+  assert.equal(await panel.getByRole('textbox',{name:'token',exact:true}).count(),0);
+  await shot('listed');
+  await page.reload(NAV);await ready(page);
+  assert.equal(await panel.locator('pre').count(),0);
+  assert.equal(await page.evaluate(async token=>{
+    if(JSON.stringify({...localStorage,...sessionStorage}).includes(token))return true;
+    for(const {name} of await indexedDB.databases()){
+      if(!name)continue;
+      const db=await new Promise<IDBDatabase>((resolve,reject)=>{const r=indexedDB.open(name);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+      try{for(const store of db.objectStoreNames){const values=await new Promise<unknown[]>((resolve,reject)=>{const r=db.transaction(store).objectStore(store).getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});if(JSON.stringify(values).includes(token))return true;}}finally{db.close();}
+    }
+    return false;
+  },testToken),false,'token must not persist');
+  connections[0].last_used_at=Date.now()-120000;send(sockets.at(-1)!,{type:'connections',connections});
+  await until('last used',()=>panel.innerText(),s=>s.includes('last used 2 minutes ago'));
+  await panel.getByRole('button',{name:'revoke',exact:true}).click();assert.equal(revoked,false);
+  await panel.getByRole('button',{name:'confirm revoke',exact:true}).click();
   await until('revoke sent',async()=>revoked);
-  assert.equal(await panel.getByRole('button',{name:'revoke',exact:true}).count(),0);
+  await until('empty after revoke',()=>panel.innerText(),s=>s.includes('no connections yet.'));await shot('revoked');
+  assert.equal(await page.evaluate(token=>JSON.stringify({...localStorage,...sessionStorage}).includes(token),testToken),false);
+  const panelSocket=sockets.at(-1)!;
   const second=await page.context().newPage();
   await second.goto(new URL('workspace/'+workspace_id,url).href,NAV);await ready(second);
   const secondView=await request('inspect_cube',{workspace_id});
   assert.notEqual(secondView.result.tab_id,initial.result.tab_id);
   assert.equal(secondView.result.editor.expression,'(');
   await second.close();
+  send(panelSocket,{type:'error',id:'limit',error:{code:'invalid_input',reason:'connection_limit',message:'this device already has 10 connections. revoke one first.'}});
+  await panel.getByText('this device already has 10 connections. revoke one first.',{exact:true}).waitFor();
+  await panel.getByLabel('access',{exact:true}).selectOption('edit');
+  await panel.getByRole('button',{name:'create connection',exact:true}).click();
+  await until('edit connection',()=>panel.innerText(),s=>s.includes(': edit, created'));
+  await page.getByRole('link',{name:'« workspace',exact:true}).click();await ready(page);
+  await page.getByRole('link',{name:'settings',exact:true}).click();await ready(page);
+  assert.equal(await panel.locator('pre').count(),0,'unmount clears the token');
+  panelSocket.close();
+  await panel.getByText('not connected to furl. trying again.',{exact:true}).waitFor();
+  assert(await panel.getByRole('button',{name:'create connection',exact:true}).isDisabled());
+  assert(await panel.getByRole('button',{name:'revoke',exact:true}).isDisabled());
+  await until('reconnected',async()=>!(await panel.getByRole('button',{name:'create connection',exact:true}).isDisabled()));
+  assert.equal(await panel.locator('pre').count(),0);
+  assert(hellos.length>=3,'reloads and a second tab must send hello');
+  assert(hellos.every(hello=>hello.device_id===agentId),'agent identity must survive reload and be shared across tabs');
+  assert(syncRequests.length>0,'must observe sync traffic');
+  assert(syncRequests.every(request=>!request.url.includes(agentId)&&!request.body.includes(agentId)),'agent identity must never enter sync requests');
   assert.deepEqual(errors,[]);
+  } finally {await relay.stop(true);}
 }

@@ -1,5 +1,5 @@
 import {test,expect} from 'bun:test';
-import {BrowserObserver, type LiveView} from '../../src/agent/bridge.ts';
+import {agentDeviceId,BrowserObserver, type LiveView} from '../../src/agent/bridge.ts';
 import {decodeReply,reservedWriteOps} from '../../src/agent/wire.ts';
 import * as D from '../../src/domain/index.ts';
 import type {LocalState,Workspace} from '../../src/storage/index.ts';
@@ -71,14 +71,21 @@ test('socket sends strict hello and presence and uses relay grants as authority'
  const bridge=new AgentBridge(f.observer,'device',url=>{expect(url).toBe('wss://furl.example/agent/browser');return socket as any;},'https://furl.example/workspace/a');
  socket.onopen();expect(sent[0]).toMatchObject({type:'hello',v:1,device_id:'device',tab_id:'tab-a'});
  expect(sent[1]).toMatchObject({type:'presence',open_workspaces:['a','b'],focused:true});
- bridge.pair('observe');expect(sent.at(-1)).toMatchObject({type:'pair_open',access:'observe'});
- socket.onmessage({data:encodeFrame({type:'pair_code',id:'r',code:'ABCDEFGH',access:'observe',pairing_id:'pair',expires_at:Date.now()+1000})});
- expect(bridge.state.code?.code).toBe('ABCDEFGH');
- socket.onmessage({data:encodeFrame({type:'grants',grants:[{grant_id:'g',access:'observe',state:'connected',client_name:null,created_at:0}],pairings:[]})});
- expect(bridge.state.code).toBeUndefined();expect(bridge.state.grants).toHaveLength(1);
- bridge.revoke('g');expect(bridge.state.grants).toHaveLength(1);expect(sent.at(-1)).toMatchObject({type:'revoke',grant_id:'g'});
- socket.onmessage({data:encodeFrame({type:'grants',grants:[],pairings:[]})});expect(bridge.state.grants).toEqual([]);
- bridge.dispose();
+ bridge.createConnection('observe','laptop');expect(sent.at(-1)).toMatchObject({type:'connection_create',access:'observe',label:'laptop'});
+ const created={type:'connection_created' as const,id:'r',token:'furl_abcdefgh.'+'x'.repeat(43),connection_id:'abcdefgh',access:'observe' as const,label:'laptop',created_at:0,last_used_at:null};
+ socket.onmessage({data:encodeFrame(created)});expect(bridge.state.created).toEqual(created);
+ const {type,id,token,...info}=created;
+ socket.onmessage({data:encodeFrame({type:'connections',connections:[info]})});
+ expect(bridge.state.created).toEqual(created);expect(bridge.state.connections).toEqual([info]);
+ bridge.dismissCreated();expect(bridge.state.created).toBeUndefined();
+ bridge.revokeConnection('abcdefgh');expect(bridge.state.connections).toHaveLength(1);expect(sent.at(-1)).toMatchObject({type:'connection_revoke',connection_id:'abcdefgh'});
+ socket.onmessage({data:encodeFrame({type:'ack',id:'r'})});
+ socket.onmessage({data:encodeFrame({type:'connections',connections:[]})});expect(bridge.state.connections).toEqual([]);
+ socket.onmessage({data:encodeFrame({type:'error',id:'r',error:{code:'invalid_input',message:'test error'}})});expect(bridge.state.error).toBe('test error');
+ socket.onmessage({data:encodeFrame(created)});expect(bridge.state.error).toBeUndefined();
+ socket.onclose();expect(bridge.state.created).toBeUndefined();
+ socket.onmessage({data:encodeFrame(created)});
+ bridge.dispose();expect(bridge.state.created).toBeUndefined();
 });
 
 test('first invalid observation identifies the earlier displayed cube, not the invalid draft',async()=>{
@@ -122,7 +129,7 @@ test('failed connections back off, cap at a minute and reset after a valid relay
  try{
   for(let i=0;i<7;i++){socket.onclose();expect(retry).toBeDefined();retry!();}
   expect(delays).toEqual([2000,4000,8000,16000,32000,60000,60000]);
-  socket.onmessage({data:JSON.stringify({type:'grants',grants:[],pairings:[]})});
+  socket.onmessage({data:JSON.stringify({type:'connections',connections:[]})});
   socket.onclose();expect(delays.at(-1)).toBe(2000);
  }finally{bridge.dispose();}
 });
@@ -232,4 +239,15 @@ test('unopened writes validate dependencies, bindings and existence using storag
   const r=await observer.handle({id:'r',request_id:'x',grant_id:'g',access:'edit',workspace_id:'a',expected_revision:before.result.revision,...args}) as any;
   expect(r.error?.code).toBe(op==='delete_sequence'?'dependency_conflict':'unknown_id');expect(mutations).toBe(0);
  }
+});
+
+test('agent identity is local, independent of sync and shared by reloads and tabs',()=>{
+ const values=new Map<string,string>();
+ const storage={getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>{values.set(key,value);}};
+ const id=agentDeviceId(storage);
+ expect(id).toMatch(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
+ expect(id).not.toBe(local.deviceId);
+ expect(agentDeviceId(storage)).toBe(id);
+ expect(agentDeviceId({...storage})).toBe(id);
+ expect([...values.keys()]).toEqual(['furl.agent_device_id']);
 });
