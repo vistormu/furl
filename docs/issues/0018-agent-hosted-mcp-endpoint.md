@@ -30,3 +30,14 @@ acceptance: the checks above, plus the 0016 and 0017 acceptance items still pass
 gate: `bun install`, `bun test tests/unit`, strict tsc, the new e2e. the broad e2e failures recorded in status.md are known and not part of this gate.
 
 time: progress at 10 minutes, hard stop at 30 per slot.
+
+## batch record (2026-11-30)
+
+contract slot done: `furl-0018-contract` at `ff0b53a` (workspace `wks_56604e2ae0190675`, agent `e0c4f97b`). choices: sdk `WebStandardStreamableHTTPServerTransport`, stateless json responses; token `furl_<8-char id>.<43-char secret>` (256 bits, stored as sha256, constant-time compare); table `agent_connections` without a schema version bump; revoke deletes the row and ends in-flight commands; 10 failed tokens per minute per address then 429; the relay exposes `relay.link(connection)`; a hosted connection is shown as not used yet or last used, not live. open for the owner and the reviewer: a revoked token gets the same 401 as a wrong one; furl has no accounts, so anyone who sends a device id on `/agent/browser` from furl's own origin can manage that device's connections (same trust as the old pairing panel, review must check whether a device id can leak); https outside localhost is documentation plus a startup warning only. old agent-side frames stay unused in `wire.ts` until a cleanup after integration.
+
+writers launched from the contract commit, `codex/gpt-6.1-sol` medium, full-access mode:
+
+| slot | workspace | agent | branch |
+| --- | --- | --- | --- |
+| server | `wks_438dd166e36e5439` | `8b316daa` | `furl-0018-server` |
+| panel | `wks_cbfc127bd4691fa1` | `59fc618e` | `furl-0018-panel` (dev port 3104, `/tmp/furl-0018-panel`) |
