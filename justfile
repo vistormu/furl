@@ -79,3 +79,7 @@ release version="":
     git push origin "$v"
     echo "$v is on its way: https://github.com/vistormu/furl/actions"
     echo "then: ghcr.io/vistormu/furl:$v"
+
+# private agent sessions over stdio
+mcp:
+    bun src/mcp/server.ts

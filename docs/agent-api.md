@@ -1,0 +1,50 @@
+# private agent sessions
+
+contract version 1 implements increment 1 of [the agent api](decisions/0004-agent-api.md). each stdio subprocess owns its sessions and receipts. it reads no browser workspace, library, storage or sync data.
+
+## launch
+
+install dependencies with `bun install`. the generated bend modules under `src/generated/bend` must already exist, as for the app. from the repository root, run `just mcp` or `bun src/mcp/server.ts`. stdout carries only mcp messages.
+
+example client configuration (replace both absolute paths):
+
+```json
+{"mcpServers":{"furl":{"command":"/absolute/path/to/bun","args":["/absolute/path/to/furl/src/mcp/server.ts"]}}}
+```
+
+## tools
+
+the sdk negotiates stdio and publishes input and output json schemas through `tools/list`. `src/mcp/contract.ts` defines the fields; `tests/unit/mcp.test.ts` freezes their schema fingerprint. unknown input fields are rejected. every output contains `contract_version: 1` and either `result` or `error`; errors also set mcp `isError`.
+
+| tool | inputs | result |
+| --- | --- | --- |
+| list_targets | optional `kind`: `private` or `live` | `targets`, `next_cursor: null`; live returns an empty list |
+| describe_puzzle | optional `puzzle_id`; omit to list all | `puzzles` with ids, names, orbits, numbered slots, stable piece ids, views, legal moves, primitives and settings schema; `next_cursor: null` |
+| create_session | `request_id`, `source: {puzzle_id}` | target metadata, solved with default settings |
+| apply_sequence | `target`, `expected_revision`, `request_id`, `expression`, optional ordered `bindings: [{name, expression}]` | target metadata, `receipt: {request_id}`, expanded `turns` |
+| inspect_cube | `target`, optional `sections`, `orbit`, `piece`, numeric `slot`, `sticker` | target metadata and requested sections; all sections by default |
+| close_session | `target`, `expected_revision`, `request_id` | `target`, `closed: true`, `receipt: {request_id}` |
+
+target metadata contains `target`, `workspace_id` (the private target id), `puzzle_id`, `active_entry_id: null` and opaque `revision`. discovery adds `label`, `kind: private`, `access: edit`, `connection: connected`.
+
+inspection sections are `position`, `pieces`, `stickers`, `selection`, `view`, `playback`, `settings` and `editor`. position includes `solved` and domain orbit arrays: `pieces[slot]` is the stable piece index and `orientation[slot]` its puzzle-defined orientation. piece records expose `id`, `orbit`, `slot`, `orientation`. sticker records expose `id`, `piece_id`, `label`, `color`, and `location` with slot, orientation and original face. the slot and orientation together identify its current location. filters apply to piece and sticker records; position always reports the full state.
+
+private playback is paused at the last expanded turn after applying a sequence. its timeline starts at the previously displayed state. inspection exposes step, length, direction, playing and pending turn. view distinguishes the default camera direction from the notation frame; physical rotation is encoded by puzzle state and the separate physical_rotation field is null. selection is empty. settings report the defaults used by this increment. editor reports the last successful expression and bindings, no diagnostics and its displayed revision.
+
+identical successful writes retry to their original result, before revision checks. request ids belong to the connection, including after a session closes. different payloads with the same id fail. blocked or invalid sequences change no state or revision. idle sessions expire after one hour; directed reads and writes renew the lease, discovery does not. serialized sessions and receipts share a 64 mib budget. process exit releases all data.
+
+## errors
+
+these envelopes accompany `isError: true`:
+
+```json
+{"contract_version":1,"error":{"code":"unknown_id","message":"unknown private target"}}
+{"contract_version":1,"error":{"code":"invalid_input","message":"input does not match tool schema"}}
+{"contract_version":1,"error":{"code":"request_id_reused","message":"request id has a different payload"}}
+{"contract_version":1,"error":{"code":"revision_conflict","message":"target revision changed","revision":"current-opaque-revision"}}
+{"contract_version":1,"error":{"code":"scratch_limit","message":"connection scratch budget exceeded"}}
+```
+
+`invalid_sequence` includes `diagnostics` from the domain compiler: code, category, message, owner and half-open utf-16 `start`/`end` spans, plus `incomplete`. owner is the private target id. `blocked_turn` includes the zero-based expanded `index`, physical `move: {family, amount, reversed}`, and the puzzle's `reason`. state-dependent legality is checked against the entire candidate timeline before committing it.
+
+for `?` on a 3×3×3, the diagnostic is `bad-character`, category `syntax`, message `unexpected character`, span `[0,1)`, and `incomplete: false`. for `m s` on a solved mixup, the blocked index is 1, move is `{family:14, amount:1, reversed:false}`, and reason is `the UB edge stands in the U centre across the standing slice`. the contract tests freeze both examples.

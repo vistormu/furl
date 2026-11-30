@@ -1,0 +1,106 @@
+import {test,expect} from 'bun:test';
+import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
+import {z} from 'zod';
+import {inputs,outputs} from '../../src/mcp/contract.ts';
+// Freeze wire schemas independently of the runtime and generated domain artifacts.
+test('version 1 field schemas',()=>{
+ const schemas=Object.entries(inputs).map(([name,schema])=>({name,input:z.toJSONSchema(schema),output:z.toJSONSchema(outputs[name as keyof typeof inputs])}));
+ expect(Bun.hash(JSON.stringify(schemas)).toString()).toMatchInlineSnapshot(`"1494301640566807715"`);
+});
+test('real stdio discovery, lifecycle, errors, retries and isolation',async()=>{
+ const clients:Client[]=[];
+ async function connect(){const c=new Client({name:'contract-test',version:'1'});clients.push(c);await c.connect(new StdioClientTransport({command:'bun',args:['src/mcp/server.ts'],stderr:'pipe'}));return c;}
+ try {
+  const c=await connect(),other=await connect();
+  const call=async(name:string,args:Record<string,unknown>={})=>(await c.callTool({name,arguments:args})).structuredContent as any;
+  const tools=await c.listTools();expect(tools.tools.map(t=>t.name).sort()).toEqual(Object.keys(inputs).sort());
+  for(const t of tools.tools){expect(t.inputSchema).toEqual(z.toJSONSchema(inputs[t.name as keyof typeof inputs]) as any);expect(t.outputSchema).toEqual(z.toJSONSchema(outputs[t.name as keyof typeof inputs]) as any);}
+  expect(await call('inspect_cube',{target:'missing'})).toEqual({contract_version:1,error:{code:'unknown_id',message:'unknown private target'}});
+  expect(await call('create_session',{})).toEqual({contract_version:1,error:{code:'invalid_input',message:'input does not match tool schema'}});
+  const {puzzles}=(await call('describe_puzzle')).result;
+  const {getPuzzle}=await import('../../src/domain/builtin.ts');
+  const {compileSequence}=await import('../../src/domain/sequence.ts');
+  const {defaultCatalog,resolveWorkspaceMoves}=await import('../../src/domain/puzzles.ts');
+  for(const info of puzzles){
+   const p=getPuzzle(info.id)!;
+   expect((await call('describe_puzzle',{puzzle_id:p.id})).result.puzzles[0]).toEqual(info);
+   const args={request_id:crypto.randomUUID(),source:{puzzle_id:p.id}};
+   const created=await call('create_session',args),s=created.result;
+   expect(await call('create_session',args)).toEqual(created);
+   expect((await call('create_session',{...args,source:{puzzle_id:'other'}})).error.code).toBe('request_id_reused');
+   expect((await call('inspect_cube',{target:s.target})).result.position.solved).toBe(true);
+   expect(((await other.callTool({name:'list_targets',arguments:{}})).structuredContent as any).result.targets).toEqual([]);
+   expect((await other.callTool({name:'inspect_cube',arguments:{target:s.target}})).structuredContent).toEqual({contract_version:1,error:{code:'unknown_id',message:'unknown private target'}});
+   const expression=p.thumbnailSequence;
+   const comp=compileSequence({expression},[],{catalog:defaultCatalog(p)});expect(comp.ok).toBe(true);if(!comp.ok)throw Error('compile');
+   const direct=p.applyMoves(p.solvedState(),resolveWorkspaceMoves(p,p.defaultPrimitives,p.defaultView,comp.moves));
+   const apply={target:s.target,expected_revision:s.revision,request_id:crypto.randomUUID(),expression};
+   const applied=await call('apply_sequence',apply);expect(applied.error).toBeUndefined();expect(await call('apply_sequence',apply)).toEqual(applied);
+   expect((await call('inspect_cube',{target:s.target})).result.position.orbits).toEqual(direct);
+   const inverse=await call('apply_sequence',{...apply,request_id:crypto.randomUUID(),expected_revision:applied.result.revision,expression:`(${expression})'`});
+   expect((await call('inspect_cube',{target:s.target})).result.position.solved).toBe(true);
+   const invalid=await call('apply_sequence',{...apply,request_id:crypto.randomUUID(),expected_revision:inverse.result.revision,expression:'?'});
+   expect(invalid.error.code).toBe('invalid_sequence');expect(invalid.error.diagnostics[0]).toMatchObject({start:0,end:1});
+   if(p.id==='3x3x3')expect({...invalid.error,diagnostics:invalid.error.diagnostics.map((d:any)=>({...d,owner:'target'}))}).toMatchInlineSnapshot(`
+     {
+       "code": "invalid_sequence",
+       "diagnostics": [
+         {
+           "category": "syntax",
+           "code": "bad-character",
+           "end": 1,
+           "incomplete": false,
+           "message": "unexpected character",
+           "owner": "target",
+           "start": 0,
+         },
+       ],
+       "message": "sequence compilation failed",
+     }
+   `);
+   const closeArgs={target:s.target,expected_revision:inverse.result.revision,request_id:crypto.randomUUID()};
+   const closed=await call('close_session',closeArgs);expect(closed.error).toBeUndefined();expect(await call('close_session',closeArgs)).toEqual(closed);
+   expect((await call('inspect_cube',{target:s.target})).error.code).toBe('unknown_id');
+  }
+  const s=(await call('create_session',{request_id:'blocked',source:{puzzle_id:'mixup-3x3x3'}})).result;
+  if(!s)throw Error('mixup id unavailable');
+  const blocked=await call('apply_sequence',{target:s.target,expected_revision:s.revision,request_id:'block',expression:'m s'});
+  expect(blocked.error).toMatchObject({code:'blocked_turn',index:1});expect(blocked.error).toMatchInlineSnapshot(`
+    {
+      "code": "blocked_turn",
+      "index": 1,
+      "message": "puzzle blocks this turn",
+      "move": {
+        "amount": 1,
+        "family": 14,
+        "reversed": false,
+      },
+      "reason": "the UB edge stands in the U centre across the standing slice",
+    }
+  `);expect(blocked.error.move).toBeDefined();expect(blocked.error.reason).toBeString();
+  expect((await call('inspect_cube',{target:s.target})).result.revision).toBe(s.revision);
+ } finally {await Promise.all(clients.map(c=>c.close()));}
+},30000);
+
+test('idle expiry, discovery lease, quota atomicity and receipt conflicts',async()=>{
+ const {PrivateStore}=await import('../../src/mcp/store.ts');
+ let now=0;
+ const store=new PrivateStore(()=>now);
+ const args={request_id:'create',source:{puzzle_id:'3x3x3'}};
+ const created=store.call('create_session',args) as any;
+ expect(created.result).toBeDefined();
+ expect(store.call('create_session',{...args,source:{puzzle_id:'2x2x2'}})).toEqual({contract_version:1,error:{code:'request_id_reused',message:'request id has a different payload'}});
+ now=3599999;
+ expect((store.call('list_targets',{}) as any).result.targets).toHaveLength(1);
+ now=3600000;
+ expect(store.call('inspect_cube',{target:created.result.target})).toEqual({contract_version:1,error:{code:'unknown_id',message:'unknown private target'}});
+ const tiny=new PrivateStore(()=>0,1);
+ expect(tiny.call('create_session',args)).toEqual({contract_version:1,error:{code:'scratch_limit',message:'connection scratch budget exceeded'}});
+ expect(tiny.sessions.size).toBe(0);expect(tiny.receipts.size).toBe(0);
+ const fresh=(store.call('create_session',{...args,request_id:'fresh'}) as any).result;
+ expect(store.call('apply_sequence',{target:fresh.target,expected_revision:'stale',request_id:'bad-revision',expression:'R'})).toEqual({contract_version:1,error:{code:'revision_conflict',message:'target revision changed',revision:fresh.revision}});
+ now+=3599999;store.call('inspect_cube',{target:fresh.target});now+=3599999;
+ expect((store.call('inspect_cube',{target:fresh.target}) as any).result).toBeDefined();
+ store.clear();expect(store.sessions.size).toBe(0);expect(store.receipts.size).toBe(0);
+});

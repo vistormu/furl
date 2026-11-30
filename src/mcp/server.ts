@@ -1,0 +1,17 @@
+import {Server} from '@modelcontextprotocol/sdk/server/index.js';
+import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
+import {CallToolRequestSchema,ListToolsRequestSchema} from '@modelcontextprotocol/sdk/types.js';
+import {z} from 'zod';
+import {inputs,outputs,type Tool} from './contract.ts';
+import {PrivateStore} from './store.ts';
+const store=new PrivateStore();
+const server=new Server({name:'furl',version:'1'},{capabilities:{tools:{}}});
+server.setRequestHandler(ListToolsRequestSchema,async()=>({tools:Object.entries(inputs).map(([name,input])=>({name,description:`furl private sessions: ${name}`,inputSchema:z.toJSONSchema(input) as any,outputSchema:z.toJSONSchema(outputs[name as Tool]) as any}))}));
+server.setRequestHandler(CallToolRequestSchema,async request=>{
+ const name=request.params.name as Tool;
+ const result=Object.hasOwn(inputs,name)?store.call(name,request.params.arguments??{}):{contract_version:1,error:{code:'invalid_input',message:'unknown tool'}};
+ return {content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result,...(result.error?{isError:true}:{})};
+});
+const timer=setInterval(()=>store.sweep(),60000);timer.unref();
+server.onclose=()=>{clearInterval(timer);store.clear();};
+await server.connect(new StdioServerTransport());
