@@ -1,3 +1,4 @@
+import {createMcpHttp} from './mcpHttp';
 import {createRelay} from './relay';
 import {mkdirSync} from 'node:fs';
 import {dirname, resolve, sep} from 'node:path';
@@ -8,11 +9,14 @@ export function createServer(distDir:string, options:{dbPath?:string;port?:numbe
   if(options.dbPath&&options.dbPath!==':memory:')mkdirSync(dirname(resolve(options.dbPath)),{recursive:true});
   const store=new Store(options.dbPath??':memory:');
   const root=resolve(distDir);
-  const relay=createRelay();
+  const relay=createRelay({connections:store});
+  const mcpHttp=createMcpHttp({connections:store,relay});
   const server=Bun.serve({websocket:relay.websocket,hostname:options.hostname??'127.0.0.1',port:options.port??0,async fetch(request, server){
     const upgraded=relay.upgrade(request,server);
     if(upgraded!==null)return upgraded;
     const url=new URL(request.url),path=url.pathname;
+    if(path==='/mcp')return mcpHttp.handle(request,server.requestIP(request)?.address);
+    if(path==='/agent/link')return new Response('not found',{status:404});
     if(path==='/healthz'&&(request.method==='GET'||request.method==='HEAD')){
       return new Response(request.method==='HEAD'?null:'ok\n',{status:200,headers:{'cache-control':'no-store','content-type':'text/plain'}});
     }
@@ -86,6 +90,7 @@ if(import.meta.main){
       process.exit(1);
     }
   }else{
+    if(!['127.0.0.1','localhost','::1'].includes(process.env.HOST??'127.0.0.1')&&process.env.FURL_MCP_HTTPS!=='1')console.warn('furl: /mcp bearer tokens must travel over https. terminate tls in front of furl and set FURL_MCP_HTTPS=1 to silence this.');
     const server=createServer(process.env.FURL_DIST??'dist',{
       dbPath:process.env.FURL_DB,
       hostname:process.env.HOST??'127.0.0.1',

@@ -18,7 +18,7 @@ the sdk negotiates stdio and publishes input and output json schemas through `to
 
 | tool | inputs | result |
 | --- | --- | --- |
-| list_targets | optional `kind`: `private` or `live` | `targets`, `next_cursor: null`; live targets appear when the stdio process is paired, see live mode below |
+| list_targets | optional `kind`: `private` or `live` | `targets`, `next_cursor: null`; live targets use the hosted endpoint below |
 | describe_puzzle | optional `puzzle_id`; omit to list all | `puzzles` with ids, names, orbits, numbered slots, stable piece ids, views, legal moves, primitives and settings schema; `next_cursor: null` |
 | create_session | `request_id`, `source: {puzzle_id}` | target metadata, solved with default settings |
 | apply_sequence | `target`, `expected_revision`, `request_id`, `expression`, optional ordered `bindings: [{name, expression}]` | target metadata, `receipt: {request_id}`, expanded `turns` |
@@ -53,10 +53,18 @@ for `?` on a 3×3×3, the diagnostic is `bad-character`, category `syntax`, mess
 
 ## live mode
 
-start `FURL_PAIRING_CODE=ABCDEFGH FURL_RELAY_URL=wss://your-furl-host/agent/link bun src/mcp/server.ts`, replacing the code with the one shown in furl settings. `--pairing-code ABCDEFGH` also supplies the code. the relay defaults to `ws://127.0.0.1:3000/agent/link`; remote connections require tls. credentials stay in subprocess memory. paired launches extend discovery and observation with live targets, `list_sequences` and `read_sequence`; unpaired launches keep the private contract above. see [the wire contract](agent-wire.md) for availability and revocation.
+in furl settings, create an agent connection with observe or edit access. copy the command while it is shown; the token is shown only once. register the hosted endpoint with your client:
+
+```sh
+claude mcp add --transport http furl https://your-furl-host/mcp --header "Authorization: Bearer <token>"
+```
+
+replace the host and token with those shown in settings. use https outside loopback; localhost may use http. keep the token private. the server stores only its hash, and it remains valid after a restart. revoke it from settings to stop access immediately across all workspaces of that device. create another connection if the token is lost.
+
+the hosted endpoint exposes live discovery, puzzle description, inspection, sequence reads and the five write tools below. observe connections may read only; edit connections may also write. private tools remain on the local stdio server. closing the last furl tab makes live workspaces unavailable until a tab reopens. see [the hosted contract](agent-http.md) for authentication and [the wire contract](agent-wire.md) for commands, revisions and receipts.
 
 ## live writes
 
-paired launches expose `write_sequence`, `open_sequence`, `delete_sequence`, `playback` and `update_settings` for live targets with edit access. each takes `target`, `expected_revision` from the last read and a caller-chosen `request_id`; the other fields follow the [wire write contract](agent-wire.md#writes). camera pose writes are not supported yet; the settings tool accepts view selection only. private-session tools keep their existing inputs and behavior.
+the hosted endpoint exposes `write_sequence`, `open_sequence`, `delete_sequence`, `playback` and `update_settings` for live targets with edit access. each takes `target`, `expected_revision` from the last read and a caller-chosen `request_id`; the other fields follow the [wire write contract](agent-wire.md#writes). camera pose writes are not supported yet; the settings tool accepts view selection only. private-session tools keep their existing inputs and behavior.
 
-retry an uncertain write with the same request id and body. the mcp client uses that id as the command id, and the relay sends the retry to the original tab while it remains connected so the browser can replay its receipt. a timeout or tab loss after dispatch returns `outcome_unknown`; it does not mean the write failed. a revision conflict carries the latest revision. observe grants receive `access_denied` for writes without losing the connection. write results preserve the browser's receipt and report local save separately from pending sync.
+retry an uncertain write with the same request id and body. the mcp client uses that id as the command id, and the relay sends the retry to the original tab while it remains connected so the browser can replay its receipt. a timeout or tab loss after dispatch returns `outcome_unknown`; it does not mean the write failed. a revision conflict carries the latest revision. observe connections receive `access_denied` for writes without losing the connection. write results preserve the browser's receipt and report local save separately from pending sync.
