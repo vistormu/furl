@@ -92,10 +92,58 @@ export default async function agent(page:Page,url:string,errors:string[]) {
   assert.notEqual((await request('inspect_cube',{workspace_id})).result.settings.workspace.name,'must not apply');
   const patched=await write('update_settings',{patch:{workspace:{name:'agent workspace'},editor:{analytics:true,speed:2}}});
   assert.equal(patched.result.settings.workspace.name,'agent workspace');assert.equal(patched.result.settings.editor.speed,2);
+  // regression: selection writes agree with the visible sticker control; rejected piece-only patches preserve it.
+  const selection=selected.result.selection;
+  const selectedWrite=await write('update_settings',{patch:{view:{selection}}});assert(selectedWrite.ok);
+  assert.equal(await page.getByTestId('piece-swatches').getAttribute('data-sticker-id'),selection.sticker);
+  const pieceOnly=await write('update_settings',{patch:{view:{selection:{piece:selection.piece,sticker:null}}}});
+  assert.equal(pieceOnly.error.code,'invalid_input');assert.equal(pieceOnly.error.field,'view.selection');
+  assert.deepEqual((await request('inspect_cube',{workspace_id})).result.selection,selection);
+  assert.equal(await page.getByTestId('piece-swatches').getAttribute('data-sticker-id'),selection.sticker);
+  // regression: deleting an unrelated entry preserves the active editor and cursor.
+  await write('playback',{action:{kind:'seek',step:1}});
+  const activeBeforeDelete=(await request('inspect_cube',{workspace_id})).result;
   await write('delete_sequence',{entry_id:dependency.result.entry_id});
+  const activeAfterDelete=(await request('inspect_cube',{workspace_id})).result;
+  assert.equal(activeAfterDelete.active_entry_id,firstId,'unrelated delete preserves active entry');
+  assert.equal(activeAfterDelete.editor.expression,activeBeforeDelete.editor.expression,'unrelated delete preserves editor');
+  assert.equal(activeAfterDelete.playback.step,1,'unrelated delete preserves cursor');
+  // regression: ui auto-save keeps a recoverable draft when saveEntry throws.
+  await write('open_sequence',{entry_id:firstId});
+  await page.evaluate(async()=>{
+    const path='/src/storage/index.ts';const {StorageClient}=await import(path);
+    const proto=StorageClient.prototype;const original=proto.saveEntry;
+    (window as any).restoreAgentSave=()=>{proto.saveEntry=original;};
+    proto.saveEntry=async function(){(window as any).failedAgentDraft=(await this.read()).draft;throw new Error('injected saveEntry failure');};
+  });
+  await page.getByRole('textbox',{name:'Sequence notation'}).fill('U R');
+  await until('ui retains draft after failing saveEntry',async()=>page.evaluate(()=>(window as any).failedAgentDraft?.entry?.expression==='U R'));
+  assert.equal(await page.getByRole('textbox',{name:'Sequence notation'}).inputValue(),'U R');
+  await page.evaluate(()=>{(window as any).restoreAgentSave();});
+  // regression: mounted settings map wire names without leaking them into storage.
+  const defaultView=(await request('inspect_cube',{workspace_id})).result.settings.workspace.default_view;
+  await page.evaluate(()=>{
+    const original=Storage.prototype.setItem;
+    (window as any).agentWorkspaceWrites=[];
+    (window as any).restoreAgentStorage=()=>{Storage.prototype.setItem=original;};
+    Storage.prototype.setItem=function(key,value){if(key==='furl.workspaces.v1')(window as any).agentWorkspaceWrites.push(JSON.parse(value));return original.call(this,key,value);};
+  });
+  await write('update_settings',{patch:{workspace:{default_view:defaultView}}});
+  const checkWorkspace=async()=>{
+    const stored=await page.evaluate(id=>JSON.parse(localStorage.getItem('furl.workspaces.v1')!).workspaces.find((w:any)=>w.id===id),workspace_id);
+    assert.equal(stored.defaultView,defaultView);assert.equal(Object.hasOwn(stored,'default_view'),false,'wire default_view must not be stored');
+    const writes=await page.evaluate(()=>(window as any).agentWorkspaceWrites);
+    assert(writes.length);for(const envelope of writes)for(const record of envelope.workspaces)assert.equal(Object.hasOwn(record,'default_view'),false,'wire default_view must never enter a storage write');
+    await page.evaluate(()=>{(window as any).agentWorkspaceWrites=[];});
+  };
+  await checkWorkspace();
   assert.equal((await write('open_sequence',{entry_id:dependency.result.entry_id})).error.code,'unknown_id');
   await page.getByRole('textbox',{name:'Sequence notation'}).fill('(');
   await page.getByRole('link',{name:'settings',exact:true}).click();await ready(page);
+  // regression: the unopened-workspace settings path uses the same explicit mapping.
+  await write('update_settings',{patch:{workspace:{default_view:defaultView}}});
+  await checkWorkspace();
+  await page.evaluate(()=>{(window as any).restoreAgentStorage();});
   const panel=page.getByRole('region',{name:'agent access',includeHidden:true});
   await panel.getByRole('button',{name:'pair agent',exact:true}).click();
   await until('pairing code',()=>panel.innerText(),s=>s.includes('ABCDEFGH'));

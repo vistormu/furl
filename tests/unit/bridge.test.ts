@@ -179,3 +179,57 @@ test('local save failure records no receipt and a retry is evaluated again',asyn
  const second=await f.observer.handle(command) as any;
  expect(second.result.receipt.replayed).toBe(false);expect(calls).toBe(2);
 });
+
+async function edit(f:ReturnType<typeof fixture>,op:string,args:Record<string,unknown>){
+ const expected_revision=(await f.call('inspect_cube',{workspace_id:'a'})).result.revision;
+ const reply=await f.observer.handle({id:'r',grant_id:'g',request_id:crypto.randomUUID(),access:'edit',workspace_id:'a',expected_revision,op,...args}) as any;
+ expect(decodeReply(reply).ok).toBe(true);return reply;
+}
+test('selection writes reject piece-only and mismatched selections without invoking ui',async()=>{
+ const f=fixture();let calls=0;f.live.actions={execute(){calls++;}};
+ for(const selection of [{piece:'CORNERS:0',sticker:null},{piece:'CORNERS:1',sticker:'CORNERS:0/U'},{piece:null,sticker:'missing'}]){
+  const r=await edit(f,'update_settings',{patch:{view:{selection}}});
+  expect(r.error).toMatchObject({code:'invalid_input',field:'view.selection'});expect(calls).toBe(0);expect(f.live.selected).toBe('CORNERS:0/U');
+ }
+ for(const selection of [{piece:'CORNERS:0',sticker:'CORNERS:0/U'},{piece:null,sticker:null}])expect((await edit(f,'update_settings',{patch:{view:{selection}}})).ok).toBe(true);
+ expect(calls).toBe(2);
+});
+test('blank names cannot unname an existing draft or entry destination',async()=>{
+ const f=fixture();let calls=0;f.live.actions={execute(){calls++;}};
+ const e={...entry,name:'saved',expression:'R'};f.live.entry=e;f.live.local=structuredClone(local);
+ f.live.local.records=[{id:e.id,puzzle:e.puzzle,revision:1,operationId:crypto.randomUUID(),deviceId:local.deviceId,deleted:false,entry:e}];
+ for(const destination of [{kind:'draft'},{kind:'entry',id:e.id}]){
+  const r=await edit(f,'write_sequence',{destination,name:'  ',expression:'U'});expect(r.error).toMatchObject({code:'invalid_input',field:'name'});
+ }
+ expect(calls).toBe(0);expect(f.live.entry.name).toBe('saved');
+});
+test('write save status shares observation status, including settled and rejected saves',async()=>{
+ for(const status of ['saved','pending','rejected'] as const){
+  const f=fixture();const e={...entry,name:'saved',expression:'R'};f.live.entry=e;f.live.local=structuredClone(local);
+  f.live.local.records=[{id:e.id,puzzle:e.puzzle,revision:1,operationId:crypto.randomUUID(),deviceId:local.deviceId,deleted:false,entry:e}];
+  if(status!=='saved')f.live.local.outbox=[{status,operation:{version:1,id:crypto.randomUUID(),deviceId:local.deviceId,kind:'put',entry:e}}];
+  f.live.actions={execute(){}};
+  const r=await edit(f,'write_sequence',{destination:{kind:'draft'},expression:'R'});expect(r.result.save.sync).toBe(status);
+ }
+});
+test('settings applied lists changed fields only with their persistence scopes',async()=>{
+ const f=fixture();f.live.actions={execute(a){if(a.op==='update_settings'&&a.patch.editor?.speed)f.live.editor.speed=a.patch.editor.speed;}};
+ const r=await edit(f,'update_settings',{patch:{editor:{speed:2,analytics:false,inverse:false},workspace:{name:'a'}}});
+ expect(r.result.applied).toEqual([{field:'editor.speed',scope:'view'}]);
+});
+test('unopened writes validate dependencies, bindings and existence using storage read after revision',async()=>{
+ for(const op of ['delete_sequence','binding','existence']){
+  const e={...entry,name:'first',expression:'R'};
+  const state=structuredClone(local);state.records=[{id:e.id,puzzle:e.puzzle,revision:1,operationId:crypto.randomUUID(),deviceId:local.deviceId,deleted:false,entry:e}];
+  const bindingTarget={...e,id:crypto.randomUUID(),name:'binding target'};
+  if(op==='binding')state.records.push({...state.records[0]!,id:bindingTarget.id,entry:bindingTarget});
+  let reads=0,mutations=0,writing=false;
+  const storage={read:async()=>{reads++;const next=structuredClone(state);if(writing&&reads>=3){if(op==='delete_sequence'){const dep={...e,id:crypto.randomUUID(),name:'dependent',bindings:[{kind:'saved' as const,name:'first',targetId:e.id}]};next.records.push({...next.records[0]!,id:dep.id,entry:dep});}else if(op==='binding')next.records=next.records.filter(r=>r.id!==bindingTarget.id);else next.records=[];}return next;},saveEntry:async()=>{mutations++;},deleteEntry:async()=>{mutations++;}};
+  const observer=new BrowserObserver(storage,'tab',new Map(),()=>[w('a')],()=>true);
+  const before=await observer.handle({id:'r',op:'inspect_cube',access:'observe',workspace_id:'a'}) as any;
+  writing=true;reads=0;
+  const args=op==='delete_sequence'?{op,entry_id:e.id}:{op:'write_sequence',destination:{kind:'entry',id:e.id},expression:'R',...(op==='binding'?{bindings:[{kind:'library',alias:'first',entry_id:bindingTarget.id}]}:{})};
+  const r=await observer.handle({id:'r',request_id:'x',grant_id:'g',access:'edit',workspace_id:'a',expected_revision:before.result.revision,...args}) as any;
+  expect(r.error?.code).toBe(op==='delete_sequence'?'dependency_conflict':'unknown_id');expect(mutations).toBe(0);
+ }
+});

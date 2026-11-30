@@ -21,6 +21,17 @@ export function registerAgentView(id: string, read: () => LiveView) {
   return () => { views.delete(id); activeBridge?.presence(); };
 }
 const bindings = (e?: Entry) => (e?.bindings ?? []).map(b => b.kind === 'local' ? b : {kind:'library' as const, alias:b.name, entry_id:b.targetId});
+/** Map wire names explicitly: wire-only keys must never enter the stored record. */
+export function patchWorkspace(w:Workspace, patch:Extract<WriteCommand,{op:'update_settings'}>['patch']['workspace']):Workspace {
+  return {...w, name:patch?.name??w.name, background:patch?.background??w.background,
+    defaultView:patch?.default_view??w.defaultView, primitives:patch?.primitives??w.primitives};
+}
+function entrySync(local:LocalState,e:Entry) {
+  const rows=local.outbox.filter(o=>o.operation.kind==='put'?o.operation.entry.id===e.id:o.operation.entryId===e.id);
+  if(rows.some(o=>o.status==='rejected'))return 'rejected' as const;
+  if(projection(local).blocked.some(b=>rows.some(o=>o.operation.id===b.operationId)))return 'blocked' as const;
+  return rows.length?'pending' as const:'saved' as const;
+}
 export class BrowserObserver {
   private receipts = new Map<string,{body:string; reply:BrowserToRelay}>();
   private writes = Promise.resolve();
@@ -69,12 +80,7 @@ export class BrowserObserver {
       this.revisions.set(w.id,r);
     }
     const base = {workspace_id:w.id,puzzle_id:w.puzzleId,revision:r.revision};
-    const sync = (e:Entry) => {
-      const rows = local.outbox.filter(o=>o.operation.kind==='put' && o.operation.entry.id===e.id);
-      if (rows.some(o=>o.status==='rejected')) return 'rejected' as const;
-      if (projection(local).blocked.some(b=>rows.some(o=>o.operation.id===b.operationId))) return 'blocked' as const;
-      return rows.length ? 'pending' as const : 'saved' as const;
-    };
+    const sync = (e:Entry) => entrySync(local,e);
     const compiled = (e:Entry) => D.compileLibrary(library.map(entrySource),e.id,{catalog:D.buildCatalog(p,w.primitives)});
     let result: unknown;
     if (a.op==='describe_puzzle') result={...base,notation_version:1,settings};
@@ -120,14 +126,15 @@ export class BrowserObserver {
     if(!admitted.ok)return fail(admitted.error);
     const a=admitted.command as WriteCommand, body=canonicalBody(args), old=this.receipts.get(key);
     if(old){if(old.body!==body)return fail({code:'request_id_reused',message:'request id has another body'});const reply=structuredClone(old.reply) as any;reply.id=id;reply.result.receipt.replayed=true;return reply;}
-    // All awaits precede the live revision check and synchronous action dispatch.
+    // Live revision checks and action dispatch share a synchronous section.
+    // Unopened workspaces re-read storage below before validating entry references.
     const stored=await this.storage.read();
     const snapshot=await this.observe({id,op:'inspect_cube',workspace_id:a.workspace_id,access:'observe'});
     if(snapshot.type!=='reply'||!snapshot.ok)return snapshot;
-    const before=(snapshot as any).result;
+    const before=structuredClone((snapshot as any).result);
     if(!(a.op==='playback'&&a.action.kind==='pause')&&before.revision!==a.expected_revision)return fail({code:'revision_conflict',message:'workspace changed',revision:before.revision});
     const w=this.workspaces().find(w=>w.id===a.workspace_id)!;
-    const live=this.open.get(w.id)?.(), local=live?.local??stored;
+    const live=this.open.get(w.id)?.(), local=live?.local??await this.storage.read();
     const all=projection(local).library, library=all.filter(e=>e.puzzle===workspaceLibraryKey(w));
     const needsView=a.op==='open_sequence'||a.op==='playback'||a.op==='write_sequence'&&a.destination.kind!=='entry'||a.op==='update_settings'&&(!!a.patch.editor||!!a.patch.view);
     if(needsView&&!live?.actions)return fail({code:'target_unavailable',reason:'no_open_view',message:'workspace has no open view'});
@@ -136,7 +143,10 @@ export class BrowserObserver {
       const existing=a.destination.kind==='draft'?live?.entry:a.destination.kind==='entry'?library.find(e=>e.id===(a.destination as {id:string}).id):undefined;
       if(a.destination.kind!=='new'&&!existing)return fail({code:'unknown_id',message:'sequence does not exist'});
       entry={...(existing??{version:1,id:crypto.randomUUID(),puzzle:workspaceLibraryKey(w),notation:1,name:null,bindings:[]}),expression:a.expression};
-      if(a.name!==undefined)entry.name=a.name.trim()||null;
+      if(a.name!==undefined){
+        if(a.destination.kind!=='new'&&!a.name.trim())return fail({code:'invalid_input',field:'name',message:'name must not be empty'});
+        entry.name=a.name.trim()||null;
+      }
       if(a.bindings){
         for(const b of a.bindings)if(b.kind==='library'&&!library.some(e=>e.id===b.entry_id))return fail({code:all.some(e=>e.id===b.entry_id)?'incompatible_puzzle':'unknown_id',entry_id:b.entry_id,message:'binding is outside workspace library'});
         entry.bindings=a.bindings.map(b=>b.kind==='local'?b:{kind:'saved',name:b.alias,targetId:b.entry_id});
@@ -162,19 +172,20 @@ export class BrowserObserver {
       else if(ws?.primitives&&(ws.primitives.length>40||ws.primitives.some((v,i,arr)=>!D.isPrimitiveSymbol(v.symbol)||!D.legalMove(p,v.move)||arr.findIndex(x=>x.symbol===v.symbol)!==i)))field='workspace.primitives';
       else if(patch.editor?.speed!==undefined&&!(D.PLAYBACK_SPEEDS as readonly number[]).includes(patch.editor.speed))field='editor.speed';
       else if(patch.view?.camera_pose)field='view.camera_pose';
-      else if(patch.view?.selection){const sel=patch.view.selection;const sticker=sel.sticker?p.describeSticker(sel.sticker):null;const pieces=Object.entries(p.solvedState()).flatMap(([o,v])=>v.pieces.map(n=>o+':'+n));if(sel.piece&&!pieces.includes(sel.piece)||sel.sticker&&(!sticker||sel.piece!==sticker.pieceId))field='view.selection';}
+      else if(patch.view?.selection){const sel=patch.view.selection;const sticker=sel.sticker?p.describeSticker(sel.sticker):null;const pieces=Object.entries(p.solvedState()).flatMap(([o,v])=>v.pieces.map(n=>o+':'+n));if(sel.piece&&(!sel.sticker||!pieces.includes(sel.piece))||sel.sticker&&(!sticker||sel.piece!==sticker.pieceId))field='view.selection';}
       if(field)return fail({code:'invalid_input',field,message:'invalid setting'});
     }
     try {
       if(live?.actions) await live.actions.execute(a,entry);
       else if(a.op==='write_sequence')await (this.storage as StorageClient).saveEntry(entry!);
       else if(a.op==='delete_sequence')await (this.storage as StorageClient).deleteEntry(entry!.id,entry!.puzzle);
-      else if(a.op==='update_settings'){const v=a.patch.workspace!;putWorkspace({...w,...v,defaultView:v.default_view??w.defaultView});}
+      else if(a.op==='update_settings')putWorkspace(patchWorkspace(w,a.patch.workspace));
     } catch {return fail({code:'target_unavailable',reason:'storage_failed',message:'local save failed'});}
+    const savedLocal=this.open.get(w.id)?.().local??await this.storage.read();
     const after=await this.observe({id,op:'inspect_cube',workspace_id:w.id,access:'observe'}) as any;
     const now=after.result, current=this.open.get(w.id)?.();
     const base={workspace_id:w.id,puzzle_id:w.puzzleId,revision:now.revision,receipt:{request_id,replayed:false}};
-    const save={local:entry?.name===null?'draft':'saved',sync:entry?.name===null?null:'pending'};
+    const save={local:entry?.name===null?'draft':'saved',sync:entry?.name===null?null:entry?entrySync(savedLocal,entry):'pending'};
     let result:unknown;
     if(a.op==='write_sequence'){
       const c=D.compileLibrary([...library.filter(e=>e.id!==entry!.id),entry!].map(entrySource),entry!.id,{catalog:D.buildCatalog(D.getPuzzle(w.puzzleId)!,w.primitives)});
@@ -183,7 +194,7 @@ export class BrowserObserver {
     if(a.op==='open_sequence')result={...base,entry_id:entry!.id,name:entry!.name,playback:now.playback};
     if(a.op==='delete_sequence')result={...base,entry_id:entry!.id,save};
     if(a.op==='playback')result={...base,playback:now.playback};
-    if(a.op==='update_settings')result={...base,settings:now.settings,applied:Object.entries(a.patch).flatMap(([g,v])=>Object.keys(v??{}).map(k=>({field:g+'.'+k,scope:g==='workspace'?'workspace':'view'}))),save:a.patch.workspace?{local:'saved',sync:'pending'}:null};
+    if(a.op==='update_settings')result={...base,settings:now.settings,applied:Object.entries(a.patch).flatMap(([g,v])=>Object.keys(v??{}).filter(k=>canonical(g==='view'?(before as any)[k]:(before.settings as any)[g][k])!==canonical(g==='view'?(now as any)[k]:(now.settings as any)[g][k])).map(k=>({field:g+'.'+k,scope:g==='workspace'?'workspace':'view'}))),save:a.patch.workspace?{local:'saved',sync:'pending'}:null};
     const reply={type:'reply',id,op:a.op,ok:true,result} as BrowserToRelay;
     this.receipts.set(key,{body,reply});const keys=[...this.receipts.keys()].filter(k=>JSON.parse(k)[0]===raw.grant_id);if(keys.length>1000)this.receipts.delete(keys[0]!);
     return reply;

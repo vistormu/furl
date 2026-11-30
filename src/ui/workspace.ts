@@ -1,4 +1,4 @@
-import {registerAgentView} from "../agent/bridge.ts";
+import {patchWorkspace, registerAgentView} from "../agent/bridge.ts";
 import * as D from "../domain/index.ts";
 
 /** Cassette transport icons: one 16x16 box, solid fills, so every glyph shares the same weight and optical size. */
@@ -298,8 +298,8 @@ export async function mountWorkspace(
   }
 
   async function saveTab(entry: Entry) {
+    await storage.saveDraft(entry);
     if (entry.name?.trim()) await storage.saveEntry(entry);
-    else await storage.saveDraft(entry);
     await refresh(false);
   }
 
@@ -830,14 +830,16 @@ export async function mountWorkspace(
   async function deleteSequence(e: Entry) {
     await storage.deleteEntry(e.id,e.puzzle);
     tabs = tabs.filter(t=>t.entry.id!==e.id);
-    active = tabs[0]?.entry.id??'';
-    if (!tabs.length) libraryOpen = true;
-    load();
+    if (active === e.id) {
+      active = tabs[0]?.entry.id??'';
+      if (!tabs.length) libraryOpen = true;
+      load();
+    } else { showTabs(true); recover(); }
     banner.undo(`sequence "${e.name??'New sequence'}" deleted`,()=>{void storage.saveEntry(e).then(()=>refresh(false)).catch(fail);});
-    await refresh(false);
+    await refresh(false, true);
   }
 
-  async function refresh(remote: boolean) {
+  async function refresh(remote: boolean, preserveEditor = false) {
     if (disposed) return;
     if (remote) await storage.sync();
     if (disposed) return;
@@ -887,7 +889,7 @@ export async function mountWorkspace(
       if (!libraryOpen) {
         const cur = current();
         if (cur && activeReplacedRemotely) editor.value = cur.text;
-        compile();
+        if (!preserveEditor || activeReplacedRemotely) compile();
       }
       showTabs(activeReplacedRemotely);
       recover();
@@ -1112,7 +1114,11 @@ export async function mountWorkspace(
         const saved = serialize(tab);
         recover();
         // Dispatch in the same section as the revision check; storage completes asynchronously.
-        const pending = saving.then(() => saveTab(saved));
+        const pending = saving.then(async () => {
+          if (saved.name?.trim()) await storage.saveEntry(saved);
+          else await storage.saveDraft(saved);
+          await refresh(false);
+        });
         saving = pending.catch(fail);
         return pending.catch(async e => { tabs = before; active = oldActive; libraryOpen = oldLibrary; load(); throw e; });
       }
@@ -1132,7 +1138,7 @@ export async function mountWorkspace(
         const patch = a.patch;
         if (patch.workspace) {
           const ws = patch.workspace;
-          const next = {...workspace,...ws,defaultView:ws.default_view??workspace.defaultView};
+          const next = patchWorkspace(workspace,ws);
           putWorkspace(next); Object.assign(workspace,next);
           catalog = D.buildCatalog(puzzle,workspace.primitives);
           el('.cube-well').style.background = workspace.background;
