@@ -56,7 +56,7 @@ apply a new snapshot and retire covered operations in one local transaction. nev
 
 an incoming winning record from another device replaces the active draft for that entry. a receipt confirming this device's own prior save preserves edits made after that save. those are confirmations of an existing intent, not competing edits from another device. a winning deletion removes the active deleted entry. no merge or conflict-resolution interface is introduced.
 
-request delivery after a durable explicit save, on reconnection/startup and when returning to the app. the research adapter also polls while foregrounded and coalesces triggers during an in-flight attempt. transport failure retains the intent and reports failure; rejected intents are not automatically resent with new identities. service-worker caches cover app resources, not sync responses or mutation requests.
+request delivery after a durable explicit save, on reconnection/startup and when returning to the app. the research adapter also polls while foregrounded and coalesces triggers during an in-flight attempt. transport failure retains the intent and reports failure; rejected intents are not automatically resent with new identities. service-worker caches cover app resources, not sync responses or mutation requests. pages and the manifest are network-first so an installed app picks up each release, with the cache as the offline fallback; hashed `/assets/` files are cache-first. bumping the cache name in `public/sw.ts` drops every older cache on activation.
 
 ## backup and deployment boundary
 

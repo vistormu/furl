@@ -3,6 +3,7 @@ import furlWordmarkSvg from '../assets/furl-wordmark.svg?raw';
 import {StorageClient, ensureLegacyWorkspaces, getWorkspace, onWorkspacesChanged, startWorkspaceSync, syncWorkspaces} from '../storage/index.ts';
 import * as D from '../domain/index.ts';
 import {NAV_ICONS} from './icons.ts';
+import {version} from '../../package.json';
 import {GITHUB_URL} from './links.ts';
 import {mountHome, mountPuzzles, mountCollection, mountNotFound} from './pages.ts';
 import {mountSettings} from './settings.ts';
@@ -57,7 +58,7 @@ const esc = (text: string) => text.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': 
 
 export async function mountApp(root: HTMLElement, storage: StorageClient) {
   root.innerHTML = `<div class="shell">
-    <div class="site-band"><strong>Welcome to furl!</strong><span class="sep">|</span>v0.2.1<span class="hide-mobile"><span class="sep">|</span>best viewed in any browser</span></div>
+    <div class="site-band"><strong>Welcome to furl!</strong><span class="sep">|</span>v${version}<span class="hide-mobile"><span class="sep">|</span>best viewed in any browser</span></div>
     <div class="page">
       <header class="banner">
         <div class="wordmark-wrap">
@@ -83,7 +84,7 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
         </div>
       </footer>
     </div>
-    <div class="site-band site-band-bottom"><strong>furl v0.2.1</strong><span class="sep">|</span>powered by Bend &amp; Three.js<span class="sep">|</span>no ads, ever</div>
+    <div class="site-band site-band-bottom"><strong>furl v${version}</strong><span class="sep">|</span>powered by Bend &amp; Three.js<span class="sep">|</span>no ads, ever</div>
     <div class="undo-slot notice-slot"></div>
   </div>`;
 

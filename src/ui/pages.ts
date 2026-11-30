@@ -2,6 +2,7 @@ import * as D from '../domain/index.ts';
 import {loadWorkspaces} from '../storage/index.ts';
 import type {Page, PageContext} from './app.ts';
 import {GITHUB_URL} from './links.ts';
+import {version} from '../../package.json';
 import {previewState, thumbnailWell} from './thumbs.ts';
 
 const VISITED_KEY = 'furl.visited.v1';
@@ -77,8 +78,8 @@ export async function mountHome(ctx: PageContext): Promise<Page> {
         <section class="box news" aria-label="news">
           <h2>news</h2>
           <div class="box-body">
-            <p class="news-title">v0.2.1 (nov 2026)</p>
-            <p>cross-device workspace sync, 3×3×2 server sync fix, multi-puzzle workspaces, and 3×3×2 domino cube.</p>
+            <p class="news-title">v0.3.1 (nov 2026)</p>
+            <p>2×2×2, 4×4×4 to 9×9×9, 2×2×3 and 3×3×4 with big-cube layer notation (2R, 3Rw), super and mixup 3×3×3, playback that keeps its step while you edit, installed apps that update, and home-screen icons.</p>
             <p class="muted-note">puzzles shipped: ${D.PUZZLES.map(p => p.name).join(', ')}.</p>
           </div>
         </section>
@@ -87,7 +88,7 @@ export async function mountHome(ctx: PageContext): Promise<Page> {
           <div class="box-body">
             <table class="sunken-table spec-table">
               <tbody>
-                <tr><th scope="row">version</th><td>v0.2.1</td></tr>
+                <tr><th scope="row">version</th><td>v${version}</td></tr>
                 <tr><th scope="row">engine</th><td>Bend + Three.js</td></tr>
                 <tr><th scope="row">offline</th><td>pwa</td></tr>
                 <tr><th scope="row">ads</th><td>none</td></tr>
