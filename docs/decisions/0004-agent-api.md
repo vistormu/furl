@@ -72,3 +72,11 @@ each increment implements a subset of this contract. check sdk compatibility wit
 ## pairing panel without figma (owner, 2026-11-30)
 
 the owner waived the desktop and mobile figma references for the pairing interface. build a minimal panel in the existing settings area: show the pairing code entry or confirmation, the access level (observe or edit), the connected agent state and a revoke button, using the app's existing styles and components, with no new visual language. the owner will iterate on the design once it works. every other rule of [the workflow](../process.md), including live desktop and mobile screenshots, still applies, but the reviewer compares them against the existing screens instead of figma frames.
+
+## live access over a hosted endpoint (owner, 2026-11-30)
+
+furl is public and has no accounts, so live access must be simple and independent of any hosting stack. this replaces the pairing code and the outbound relay connection from a local stdio process described in the stack section above, for live access only.
+
+the furl server hosts a streamable-http mcp endpoint at `/mcp` on its own origin. the panel creates a connection for the current device: the owner picks observe or edit, and furl shows one ready-to-paste command containing the endpoint url and a bearer token. the token is long-lived, bound to that device and revocable from the panel; the server stores only its hash. the endpoint calls the relay in-process, so the browser bridge, the wire commands, revisions and receipts from [issue 0016](../issues/0016-agent-live-access-observe.md) and [issue 0017](../issues/0017-agent-live-access-write.md) stay as they are. remote use needs https, `localhost` does not. private sessions stay on the local stdio server and keep working offline. oauth consent can be added later on the same grants. the browser link stays a websocket until a proxy problem is shown.
+
+the rest of the decision, including tool names, revisions, receipts, errors and scratch limits, is unchanged.
