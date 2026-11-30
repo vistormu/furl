@@ -1,0 +1,11 @@
+# private sessions need the local stdio server
+
+status: planned, next session
+
+wanted: the [hosted private sessions decision](../decisions/0004-agent-api.md#private-sessions-on-the-hosted-endpoint-owner-2026-11-30). an agent with one url and one token can both experiment on a private cube and read or edit live workspaces. today private sessions exist only in the local `just mcp` server, and the hosted endpoint builds a fresh private store for every request, so it has nowhere to keep a scratch cube.
+
+scope: the six increment-1 tools from [agent api](../agent-api.md) on the hosted endpoint with the same inputs, outputs and errors as the stdio server; a per-token scratch store that persists between requests while the server runs (the 0015 `PrivateStore`, keyed by the token's connection id, reused as is); the existing limits (64 mib with receipts, one hour idle expiry, cleanup on close, request id receipts) plus a cap on open sessions per token; revoking a connection deletes its scratch store; observe tokens may also use private sessions (they never touch a workspace). `tools/list` on the hosted endpoint then shows private and live tools; `list_targets` keeps `kind` filtering. the stdio server stays and its tests keep passing.
+
+how to start: follow [process](../process.md). a contract slot (Sonnet, medium) amends `docs/agent-http.md` and `docs/agent-api.md`; one codex writer implements `server/mcpHttp.ts`, `src/mcp/*` and tests; one Sonnet review focused on isolation between tokens, the limits and the restart behaviour; at most one correction; integrate; rerun the real-stack check against the built bundle (`bun build server/index.ts --target=bun`, see [0019](0019-production-bundle-crashes.md)) with two tokens that must not see each other's sessions. no panel change except one sentence of copy if the panel mentions private sessions (it no longer does after [0020](0020-remove-filler-text.md)).
+
+acceptance: two tokens cannot address each other's scratch sessions; revoke deletes the store; a server restart returns `unknown_id` for old sessions; the size limit rejects writes atomically with `scratch_limit`; idle expiry works; results agree with the domain modules; live tools are unaffected; the bundle starts and passes the same checks as the source run.
