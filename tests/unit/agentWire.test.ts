@@ -16,13 +16,18 @@ const replies: Record<W.Op, unknown> = {
     pieces: [{id: 'c0', orbit: 'corners', slot: 0, orientation: 0}],
     stickers: [{id: 's0', piece_id: 'c0', label: 'U', color: 'white', location: {slot: 0, orientation: 0, face: 'U'}}],
     selection: {piece: null, sticker: 's0'},
-    view: {camera_pose: [0, 1, 2], notation_frame: 'default', physical_rotation: []},
+    view: {camera_pose: [0, 1, 2], notation_frame: 'default', physical_rotation: []}, // [] still decodes; null means untracked
     playback: {step: 2, length: 5, direction: -1, playing: true, pending_turn: {index: 2, move: {family: 1, amount: 1, reversed: false}}},
     settings,
     editor: {expression: '?', bindings: [{kind: 'local', name: 'a', expression: 'R'}, {kind: 'library', alias: 'b', entry_id: 'e1'}], diagnostics: [diag], valid: false, displayed_revision: 'r0'},
   },
   list_sequences: {...base, active: {entry_id: 'e1', is_draft: false}, entries: [{id: 'e1', name: null, status: 'invalid', sync: 'pending'}], next_cursor: null},
   read_sequence: {...base, entry_id: null, is_draft: true, name: null, expression: 'R U', bindings: [], diagnostics: [], notation_version: 1, sync: null},
+  write_sequence: {...base, receipt: {request_id: 'q1', replayed: false}, entry_id: null, is_draft: true, name: null, valid: false, diagnostics: [diag], notation_version: 1, cursor: {step: 0, length: 0}, save: {local: 'draft', sync: null}},
+  open_sequence: {...base, receipt: {request_id: 'q1', replayed: true}, entry_id: 'e1', name: 'sune', playback: {step: 0, length: 7, direction: 1, playing: false, pending_turn: null}},
+  delete_sequence: {...base, receipt: {request_id: 'q1', replayed: false}, entry_id: 'e1', save: {local: 'saved', sync: 'pending'}},
+  playback: {...base, receipt: {request_id: 'q1', replayed: false}, playback: {step: 3, length: 7, direction: 1, playing: true, pending_turn: null}},
+  update_settings: {...base, receipt: {request_id: 'q1', replayed: false}, settings, applied: [{field: 'workspace.name', scope: 'workspace'}, {field: 'editor.speed', scope: 'device'}, {field: 'view.camera_pose', scope: 'view'}], save: {local: 'saved', sync: 'saved'}},
 };
 const commands: Record<W.Op, object> = {
   list_targets: {op: 'list_targets'},
@@ -30,19 +35,24 @@ const commands: Record<W.Op, object> = {
   inspect_cube: {op: 'inspect_cube', workspace_id: 'w1', sections: ['position', 'editor'], slot: 0},
   list_sequences: {op: 'list_sequences', workspace_id: 'w1', limit: 10, cursor: 'c'},
   read_sequence: {op: 'read_sequence', workspace_id: 'w1', entry: {kind: 'draft'}},
+  write_sequence: {op: 'write_sequence', workspace_id: 'w1', expected_revision: 'r1', destination: {kind: 'new'}, name: 'sune', expression: 'a R', bindings: [{kind: 'local', name: 'a', expression: 'U'}, {kind: 'library', alias: 'b', entry_id: 'e1'}]},
+  open_sequence: {op: 'open_sequence', workspace_id: 'w1', expected_revision: 'r1', entry_id: 'e1'},
+  delete_sequence: {op: 'delete_sequence', workspace_id: 'w1', expected_revision: 'r1', entry_id: 'e1'},
+  playback: {op: 'playback', workspace_id: 'w1', expected_revision: 'r1', action: {kind: 'step', count: -2}},
+  update_settings: {op: 'update_settings', workspace_id: 'w1', expected_revision: 'r1', patch: {workspace: {name: 'b', primitives: [{symbol: 'R', move: 'r'}]}, editor: {speed: 2}, view: {camera_pose: [1, 2, 3], selection: {piece: null, sticker: 's0'}}}},
 };
 
-test('every observe command round-trips agent to relay to browser', () => {
-  for (const op of W.observeOps) {
+test('every command round-trips agent to relay to browser', () => {
+  for (const op of W.allOps) {
     const a = W.decodeAgentFrame(W.encodeFrame({type: 'command', id: 'q1', ...commands[op]} as W.AgentToRelay));
     expect(a.ok).toBe(true);
-    const fwd = {type: 'command', id: 'relay-9', request_id: 'q1', grant_id: 'g1', access: 'observe', ...commands[op]};
+    const fwd = {type: 'command', id: 'relay-9', request_id: 'q1', grant_id: 'g1', access: 'edit', ...commands[op]};
     const b = W.decodeRelayToBrowser(W.encodeFrame(fwd as W.RelayToBrowser));
     expect(b.ok && (b.frame as {op: string}).op).toBe(op);
   }
 });
 test('every reply round-trips browser to relay to agent and checks its result', () => {
-  for (const op of W.observeOps) {
+  for (const op of W.allOps) {
     const f = {type: 'reply', id: 'relay-9', op, ok: true, result: replies[op]};
     expect(W.decodeBrowserFrame(JSON.stringify(f)).ok).toBe(true);
     expect(W.decodeRelayToAgent(JSON.stringify({...f, id: 'q1'})).ok).toBe(true);
@@ -138,16 +148,104 @@ test('observe commands carry no write fields', () => {
     expect(r.ok, f).toBe(false);
   }
 });
-test('write ops are reserved: named, edit-only, no schema in v1', () => {
-  for (const op of W.reservedWriteOps) {
+test('write ops: edit-only, strict schemas, request ids and revisions required', () => {
+  expect(W.writeOps).toEqual(['write_sequence', 'open_sequence', 'delete_sequence', 'playback', 'update_settings']);
+  expect(W.reservedWriteOps).toEqual(W.writeOps);
+  for (const op of W.writeOps) {
     expect(W.opAccess[op]).toBe('edit');
     expect(W.observeOps as string[]).not.toContain(op);
-    expect(W.decodeAgentFrame(JSON.stringify({type: 'command', id: 'q', op, workspace_id: 'w'})).ok).toBe(false);
+    expect(W.isWriteOp(op)).toBe(true);
+    const {expected_revision: _drop, ...noRevision} = commands[op] as Record<string, unknown>;
+    expect(W.decodeAgentFrame(JSON.stringify({type: 'command', id: 'q', ...noRevision})).ok, op + ' needs expected_revision').toBe(false);
+    expect(W.decodeAgentFrame(JSON.stringify({type: 'command', id: 'q', ...commands[op], extra: 1})).ok, op + ' strict').toBe(false);
+    // the request id is the envelope id: a write without one is not a command at all
+    expect(W.decodeAgentFrame(JSON.stringify({...commands[op], type: 'command'})).ok).toBe(false);
   }
   expect(W.opAccess.nonsense).toBeUndefined();
-  // the envelope already allows write error codes and an access level of edit
-  for (const code of ['revision_conflict', 'request_id_reused', 'outcome_unknown']) expect(W.errorCodes as readonly string[]).toContain(code);
+  expect(W.isWriteOp('inspect_cube')).toBe(false);
   expect(W.access.options).toEqual(['observe', 'edit']);
+  const bad = [
+    {...commands.write_sequence, destination: {kind: 'entry'}},
+    {...commands.write_sequence, destination: {kind: 'nowhere'}},
+    {...commands.write_sequence, expression: undefined},
+    {...commands.write_sequence, bindings: [{kind: 'library', alias: 'b'}]},
+    {...commands.playback, action: {kind: 'step', count: 0}},
+    {...commands.playback, action: {kind: 'seek', step: -1}},
+    {...commands.playback, action: {kind: 'jump'}},
+    {...commands.update_settings, patch: {workspace: {nope: 1}}},
+    {...commands.update_settings, patch: {view: {selection: {piece: null}}}},
+    {...commands.update_settings, patch: {editor: {speed: '2'}}},
+  ];
+  for (const c of bad) expect(W.decodeAgentFrame(JSON.stringify({type: 'command', id: 'q', ...c})).ok, JSON.stringify(c)).toBe(false);
+  // an empty patch decodes; the bridge answers invalid_input/empty_patch
+  expect(W.decodeAgentFrame(JSON.stringify({type: 'command', id: 'q', ...commands.update_settings, patch: {}})).ok).toBe(true);
+});
+test('physical_rotation is nullable: null is untracked, an array stays legal', () => {
+  const f = (pr: unknown) => W.decodeReply({type: 'reply', id: 'q', op: 'inspect_cube', ok: true, result: {...base, active_entry_id: null, tab_id: null, view: {camera_pose: [0], notation_frame: 'default', physical_rotation: pr}}}).ok;
+  expect(f(null)).toBe(true);
+  expect(f([])).toBe(true);
+  expect(f([{family: 1, amount: 1, reversed: false}])).toBe(true);
+  expect(f('x')).toBe(false);
+});
+test('staged decoding: envelope, then access, then op, then body', () => {
+  const env = (o: unknown) => W.decodeAgentEnvelope(JSON.stringify(o));
+  // stage 1: only these close the link
+  for (const text of ['x', '[]', '{}', '{"type":"ack","id":"a"}', '{"type":"command","op":"list_targets"}', '{"type":"command","id":"q"}', '{"type":"command","id":"q","op":5}', '{"type":"command","id":"","op":"list_targets"}', '{"v":2,"type":"hello","auth":{"kind":"code","code":"ABCD2345"}}', 'x'.repeat(W.maxFrameBytes + 1)]) {
+    const r = W.decodeAgentEnvelope(text);
+    expect(r.ok, text.slice(0, 40)).toBe(false);
+    if (!r.ok) expect(r.error).toMatchObject({code: 'invalid_input', reason: 'bad_frame'});
+  }
+  const hello = env({v: 1, type: 'hello', auth: {kind: 'code', code: 'ABCD2345'}});
+  expect(hello.ok && hello.frame.type).toBe('hello');
+  // unknown ops and malformed bodies pass the envelope
+  const unk = env({type: 'command', id: 'q', op: 'frobnicate', x: 1});
+  expect(unk).toMatchObject({ok: true, frame: {type: 'command', id: 'q', op: 'frobnicate', args: {op: 'frobnicate', x: 1}}});
+  const args = (o: object) => {
+    const r = env({type: 'command', id: 'q', ...o});
+    if (!r.ok || r.frame.type !== 'command') throw new Error('envelope');
+    return r.frame.args;
+  };
+  const admit = (o: object, grant: W.Access) => W.admitCommand(args(o), grant);
+  // stage 3 order: unknown op, then access, then body
+  expect(admit({op: 'frobnicate'}, 'edit')).toMatchObject({ok: false, error: {code: 'invalid_input', reason: 'unknown_op'}});
+  expect(admit({op: 'frobnicate'}, 'observe')).toMatchObject({ok: false, error: {code: 'invalid_input', reason: 'unknown_op'}});
+  expect(admit({op: 'toString'}, 'edit')).toMatchObject({ok: false, error: {reason: 'unknown_op'}});
+  for (const op of W.writeOps) {
+    // observe grant, valid or garbage body: access_denied, and the workspace id is echoed when present
+    expect(admit({...commands[op]}, 'observe')).toMatchObject({ok: false, error: {code: 'access_denied', reason: 'observe_grant'}});
+    expect(admit({op, workspace_id: 'w1', junk: 1}, 'observe')).toMatchObject({ok: false, error: {code: 'access_denied', reason: 'observe_grant', workspace_id: 'w1'}});
+    expect(admit({op, junk: 1}, 'edit')).toMatchObject({ok: false, error: {code: 'invalid_input', reason: 'bad_frame'}});
+    expect(admit({...commands[op]}, 'edit')).toMatchObject({ok: true, command: {op}});
+  }
+  for (const op of W.observeOps) for (const g of W.access.options) expect(admit({...commands[op]}, g)).toMatchObject({ok: true, command: {op}});
+  expect(admit({op: 'inspect_cube', workspace_id: 'w1', sections: ['bogus']}, 'observe')).toMatchObject({ok: false, error: {code: 'invalid_input', reason: 'bad_frame', workspace_id: 'w1'}});
+  // an op with a name but no schema is unsupported_in_v1 (none ships; the path stays testable)
+  W.opAccess.__future = 'edit';
+  try { expect(admit({op: '__future'}, 'edit')).toMatchObject({ok: false, error: {reason: 'unsupported_in_v1'}}); } finally { delete W.opAccess.__future; }
+  // the strict decoder still accepts what the staged one admits, so fake peers can use either
+  expect(W.decodeAgentFrame(JSON.stringify({type: 'command', id: 'q', ...commands.write_sequence})).ok).toBe(true);
+});
+test('canonicalBody ignores key order and detects any difference', () => {
+  expect(W.canonicalBody({a: 1, b: {c: [1, {y: 1, x: 2}], d: null}})).toBe(W.canonicalBody({b: {d: null, c: [1, {x: 2, y: 1}]}, a: 1}));
+  expect(W.canonicalBody({a: 1})).not.toBe(W.canonicalBody({a: 2}));
+  expect(W.canonicalBody({a: [1, 2]})).not.toBe(W.canonicalBody({a: [2, 1]}));
+});
+test('write error examples', () => {
+  const examples = [
+    {code: 'revision_conflict', workspace_id: 'w1', revision: 'r7', message: 'the workspace changed since revision r1'},
+    {code: 'request_id_reused', message: 'request id was used with a different payload'},
+    {code: 'dependency_conflict', workspace_id: 'w1', entry_id: 'e1', dependent_ids: ['e2', 'e3'], message: 'entry is used by other entries'},
+    {code: 'incompatible_puzzle', workspace_id: 'w1', entry_id: 'e9', message: 'linked entry belongs to another puzzle'},
+    {code: 'unknown_id', workspace_id: 'w1', entry_id: 'e9', message: 'linked entry does not exist'},
+    {code: 'invalid_input', reason: 'empty_patch', message: 'patch has no fields'},
+    {code: 'invalid_input', reason: 'out_of_range', message: 'step 99 is beyond length 7'},
+    {code: 'invalid_input', field: 'workspace.primitives', message: 'unknown move', workspace_id: 'w1'},
+    {code: 'target_unavailable', reason: 'no_open_view', workspace_id: 'w1', message: 'playback needs an open view'},
+    {code: 'target_unavailable', reason: 'storage_failed', workspace_id: 'w1', message: 'local save failed; nothing was changed'},
+    {code: 'outcome_unknown', reason: 'tab_closed', workspace_id: 'w1', message: 'the tab closed after the command was sent'},
+    {code: 'outcome_unknown', reason: 'timeout', workspace_id: 'w1', message: 'no reply within 10 s after dispatch'},
+  ];
+  for (const error of examples) expect(W.decodeReply({type: 'reply', id: 'q', ok: false, error}).ok, JSON.stringify(error)).toBe(true);
 });
 test('secrets appear only where allowed', () => {
   const grant = W.decodeRelayToBrowser(JSON.stringify({type: 'grants', grants: [{grant_id: 'g', access: 'edit', state: 'connected', client_name: null, created_at: 1, secret}], pairings: []}));
