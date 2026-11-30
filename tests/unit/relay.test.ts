@@ -44,3 +44,25 @@ test('credentials reconnect only once, replacement closes old agent, browser fra
  }finally{x.stop();}});
 test('reserved writes never reach the browser with the frozen v1 decoder',async()=>{const x=await setup();try{const b=await x.browser('one');for(const op of w.reservedWriteOps){const a=await x.agent(await x.pair(b));await a.next('welcome');a.send({type:'command',id:'write',op});expect(await a.closed).toBe(4004);}}finally{x.stop();}});
 test('in-flight duplicate id rejected; partial discovery merges before timeout',async()=>{const x=await setup();try{const b=await x.browser('one');await x.browser('two');const a=await x.agent(await x.pair(b));await a.next('welcome');a.send({type:'command',id:'same',op:'list_targets'});const f=await b.next('command');a.send({type:'command',id:'same',op:'list_targets'});expect((await a.next('reply')).error.reason).toBe('duplicate_id');b.send({type:'reply',id:f.id,op:'list_targets',ok:true,result:{workspaces:[],views:[],next_cursor:null}});expect((await a.next('reply')).result.workspaces).toEqual([]);}finally{x.stop();}});
+test('malformed discovery and mismatched reply ops are dropped without consuming the request',async()=>{const x=await setup();try{
+ const b=await x.browser('one'),a=await x.agent(await x.pair(b));await a.next('welcome');
+ a.send({type:'command',id:'discovery',op:'list_targets'});const f=await b.next('command');
+ b.send({type:'reply',id:f.id,op:'inspect_cube',ok:true,result:{}});
+ b.send({type:'reply',id:f.id,op:'list_targets',ok:true,result:{workspaces:42}});
+ b.send({type:'reply',id:f.id,op:'list_targets',ok:true,result:{workspaces:[],views:[],next_cursor:null}});
+ expect((await a.next('reply')).result).toEqual({workspaces:[],views:[],next_cursor:null});
+ a.send({type:'command',id:'inspect',op:'inspect_cube',workspace_id:'w'});const read=await b.next('command');
+ b.send({type:'reply',id:read.id,op:'list_sequences',ok:false,error:{code:'unknown_id',message:'wrong op'}});
+ b.send({type:'reply',id:read.id,op:'inspect_cube',ok:false,error:{code:'unknown_id',message:'right op'}});
+ expect((await a.next('reply')).error.message).toBe('right op');
+ }finally{x.stop();}});
+test('expiry sweep purges code records and failed-address buckets',()=>{
+ let clock=0;const relay=createRelay({now:()=>clock});
+ const browser={data:{kind:'browser'},send(){},close(){}} as any;
+ relay.websocket.message(browser,JSON.stringify({v:1,type:'hello',device_id:'d',tab_id:'t'}));
+ relay.websocket.message(browser,JSON.stringify({type:'pair_open',id:'p',access:'observe'}));
+ for(const remoteAddress of ['a','b'])relay.websocket.message({data:{kind:'agent'},remoteAddress,send(){},close(){}} as any,JSON.stringify({v:1,type:'hello',auth:{kind:'code',code:'ABCDEFGH'}}));
+ expect((relay as any).sweep()).toEqual({codes:1,failed:2});clock=60000;
+ expect((relay as any).sweep()).toEqual({codes:1,failed:0});clock=w.codeTtlMs;
+ expect((relay as any).sweep()).toEqual({codes:0,failed:0});
+});

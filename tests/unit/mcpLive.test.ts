@@ -28,3 +28,14 @@ test('sequence tools and workspace puzzle description route explicit live target
  for(const [name,args] of [['list_sequences',{target:'workspace',limit:10}],['read_sequence',{target:'workspace',entry:{kind:'draft'}}],['describe_puzzle',{target:'workspace'}]] as const){const r=await paired.call(name,args);expect(r.error).toBeUndefined();expect(r.result.target).toBe('workspace');expect(liveOutputs[name]!.safeParse(r).success).toBe(true);}
  expect(calls.map(c=>c.op)).toEqual(['list_sequences','read_sequence','describe_puzzle']);expect((calls[0] as any).limit).toBe(10);
 });
+test('unsupported live description fields are rejected locally and all live inputs fit wire commands',async()=>{
+ const commands:w.Command[]=[];const live={async call(c:w.Command){commands.push(c);return {ok:false,error:{code:'unknown_id',message:'fixture'}};}} as unknown as LiveClient;
+ const router=new ToolRouter(undefined,live);
+ expect((await router.call('describe_puzzle',{target:'w',puzzle_id:'p'})).error.code).toBe('invalid_input');expect(commands).toHaveLength(0);
+ for(const [name,args] of [['describe_puzzle',{target:'w'}],['inspect_cube',{target:'w',sections:['editor'],slot:0}],['list_sequences',{target:'w',cursor:'c',limit:10}],['read_sequence',{target:'w',entry:{kind:'draft'}}],['list_targets',{kind:'live'}]] as const)await router.call(name,args);
+ expect(commands).toHaveLength(5);for(const command of commands)expect(w.command.safeParse(command).success).toBe(true);
+});
+test('connection failures are target unavailable',async()=>{
+ const server=Bun.serve({port:0,hostname:'127.0.0.1',fetch(){return new Response('unavailable',{status:503});}});
+ const live=new LiveClient(`ws://127.0.0.1:${server.port}/agent/link`,'ABCDEFGH');try{expect((await live.call({op:'list_targets'})).error.code).toBe('target_unavailable');}finally{live.close();server.stop(true);}
+});

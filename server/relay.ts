@@ -9,6 +9,12 @@ export function createRelay(options:{now?:()=>number;timeoutMs?:number}={}) {
  const codes=new Map<string,{device:string;access:w.Access;expires:number;id:string;used?:boolean}>();
  const failed=new Map<string,number[]>();
  const pending=new Map<string,{socket:Socket;agent:Socket;request:string;op:string;done:(frame:any)=>void}>();
+ const sweep=()=>{
+  const time=now();
+  for(const [key,c] of codes)if(c.expires<=time)codes.delete(key);
+  for(const [ip,times] of failed){const recent=times.filter(t=>time-t<60000);if(recent.length)failed.set(ip,recent);else failed.delete(ip);}
+  return {codes:codes.size,failed:failed.size};
+ };
  let stamp=0;
  const send=(s:Socket,f:unknown)=>s.send(JSON.stringify(f));
  const online=(d:string)=>[...tabs].filter(t=>t.data.device===d);
@@ -41,6 +47,7 @@ export function createRelay(options:{now?:()=>number;timeoutMs?:number}={}) {
   for(const t of chosen){const id=randomUUID();ids.push(id);pending.set(id,{socket:t,agent:s,request:f.id,op:f.op,done:r=>{replies.set(t,r);if(--remaining===0)finish();}});send(t,{...f,id,request_id:f.id,grant_id:g.id,access:g.access});}
  }
  return {
+  sweep,
   upgrade(request:Request,server:{upgrade:(r:Request,o:{data:Peer})=>boolean}){
    const u=new URL(request.url);if(u.pathname!==w.agentPath&&u.pathname!==w.browserPath)return null;
    const kind=u.pathname===w.browserPath?'browser':'agent';
@@ -58,6 +65,9 @@ export function createRelay(options:{now?:()=>number;timeoutMs?:number}={}) {
     if(typeof raw!=='string'||Buffer.byteLength(raw)>w.maxFrameBytes){s.close(w.closeCodes.badFrame);return;}
     const decoded=s.data.kind==='browser'?w.decodeBrowserFrame(raw):w.decodeAgentFrame(raw);
     if(!decoded.ok){s.close(w.closeCodes.badFrame);return;}const f=decoded.frame as any;
+    // Preserve the immediate expiry diagnostic while removing expired records.
+    const expiredCode=f.type==='hello'&&f.auth?.kind==='code'?codes.get(hash(f.auth.code)):undefined;
+    sweep();
     if(s.data.kind==='browser'){
      if(f.type==='hello'&&!s.data.device){s.data.device=f.device_id;s.data.tab=f.tab_id;s.data.stamp=++stamp;tabs.add(s);broadcast(f.device_id);if(online(f.device_id).length===1)state(f.device_id);return;}
      if(!s.data.device){s.close(w.closeCodes.badFrame);return;}
@@ -69,13 +79,16 @@ export function createRelay(options:{now?:()=>number;timeoutMs?:number}={}) {
       send(s,{type:'pair_code',id:f.id,code,pairing_id:c.id,access:c.access,expires_at:c.expires});broadcast(c.device);return;
      }
      if(f.type==='revoke'){const g=grants.get(f.grant_id);if(g?.device===s.data.device){g.revoked=true;if(g.socket){send(g.socket,{type:'revoked',grant_id:g.id});g.socket.close(w.closeCodes.revoked);g.socket=undefined;}for(const [id,p] of pending)if(p.agent.data.grant===g.id)pending.delete(id);}send(s,{type:'ack',id:f.id});broadcast(s.data.device);return;}
-     if(f.type==='reply'){const p=pending.get(f.id);if(p?.socket===s){pending.delete(f.id);p.done(f);}return;}
+     if(f.type==='reply'){const p=pending.get(f.id);if(p?.socket===s){
+      if(f.op!==undefined&&f.op!==p.op)return;
+      if(f.ok&&p.op==='list_targets'&&!w.results.list_targets.safeParse(f.result).success)return;
+      pending.delete(f.id);p.done(f);}return;}
     }else{
      if(f.type==='hello'&&!s.data.grant){let g:Grant|undefined,secret:string|undefined;
       if(f.auth.kind==='code'){
-       const ip=s.remoteAddress??'', recent=(failed.get(ip)??[]).filter(t=>now()-t<60000);failed.set(ip,recent);
-       const c=codes.get(hash(f.auth.code));let reason=recent.length>=5?'bad_code':!c?'bad_code':c.used?'used_code':c.expires<=now()?'expired_code':null;
-       if(reason){recent.push(now());error(s,reason);return;}
+       const ip=s.remoteAddress??'', recent=failed.get(ip)??[];
+       const c=codes.get(hash(f.auth.code))??expiredCode;let reason=recent.length>=5?'bad_code':!c?'bad_code':c.used?'used_code':c.expires<=now()?'expired_code':null;
+       if(reason){recent.push(now());failed.set(ip,recent);error(s,reason);return;}
        c!.used=true;secret=randomBytes(32).toString('base64url');g={id:randomUUID(),device:c!.device,hash:hash(secret),access:c!.access,name:f.auth.client_name??null,created:now()};grants.set(g.id,g);
       }else{g=grants.get(f.auth.grant_id);if(!g||g.hash!==hash(f.auth.secret)){error(s,'bad_grant');return;}if(g.revoked){error(s,'revoked');return;}}
       g.socket?.close(w.closeCodes.replaced);g.socket=s;s.data.grant=g.id;

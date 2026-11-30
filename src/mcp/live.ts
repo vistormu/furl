@@ -35,7 +35,9 @@ export class LiveClient {
   });return this.ready;
  }
  async call(command:w.Command):Promise<any>{
-  try{await this.connect();}catch{return {ok:false,error:{code:'access_denied',message:'live connection unavailable'}};}
+  const parsed=w.command.safeParse(command);
+  if(!parsed.success)return {ok:false,error:{code:'invalid_input',message:'input cannot be represented by the live wire schema'}};
+  try{await this.connect();}catch{return {ok:false,error:{code:'target_unavailable',message:'live connection unavailable'}};}
   const id=crypto.randomUUID();return new Promise(resolve=>{const timer=setTimeout(()=>{this.pending.delete(id);resolve({ok:false,error:{code:'target_unavailable',reason:'timeout',message:'live reply timed out'}});},w.commandTimeoutMs);this.pending.set(id,{resolve,timer});this.socket!.send(w.encodeFrame({type:'command',id,...command}));});
  }
  close(){this.socket?.close();}
@@ -54,7 +56,9 @@ export class ToolRouter {
    return {contract_version:1,result:{targets:[...local.result.targets,...r.result.workspaces.map((x:any)=>({...x,target:x.workspace_id,label:x.name,kind:'live',access:this.live!.access,connection:this.live!.connection}))],views:r.result.views,next_cursor:null}};
   }
   if(this.live&&a.target&&!this.store.sessions.has(a.target)&&['inspect_cube','describe_puzzle','list_sequences','read_sequence'].includes(name)){
-   const {target,...args}=a;const r=await this.live.call({op:name,workspace_id:target,...args} as w.Command);
+   const {target,...args}=a;const command=w.command.safeParse({op:name,workspace_id:target,...args});
+   if(!command.success)return {contract_version:1,error:{code:'invalid_input',message:'input cannot be represented by the live wire schema'}};
+   const r=await this.live.call(command.data);
    if(!r.ok)return {contract_version:1,error:r.error};
    if(name==='describe_puzzle'){const local=this.store.call('describe_puzzle',{puzzle_id:r.result.puzzle_id}) as any;return {contract_version:1,result:{...r.result,...local.result,target}};}
    return {contract_version:1,result:{...r.result,target}};
