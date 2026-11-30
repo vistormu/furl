@@ -37,7 +37,10 @@ test('docker bundle starts standalone and vite proxies live access', async()=>{
     expect(health.exitCode).toBe(0);
 
     const vitePort=randomPort(), origin=`http://127.0.0.1:${vitePort}`;
-    vite=Bun.spawn(['bun','node_modules/vite/bin/vite.js','--host','127.0.0.1','--port',String(vitePort),'--strictPort'],{cwd:root,env:{...process.env,FURL_API:url},stdout:'ignore',stderr:'pipe'});
+    // Isolate both dependency cache and config loading from an owner's running Vite.
+    const config=join(dir,'vite.config.ts');
+    await Bun.write(config,`import config from ${JSON.stringify(join(root,'vite.config.ts'))};\nexport default {...config, cacheDir:${JSON.stringify(join(dir,'vite-cache'))}};\n`);
+    vite=Bun.spawn(['bun','node_modules/vite/bin/vite.js','--host','127.0.0.1','--port',String(vitePort),'--strictPort','--bypass-lock','--config',config,'--configLoader','native'],{cwd:root,env:{...process.env,FURL_API:url},stdout:'ignore',stderr:'pipe'});
     await ready(origin,vite);
     expect((await fetch(`${origin}/mcp`,{method:'POST'})).status).toBe(401);
     const socket=new WebSocket(`ws://127.0.0.1:${vitePort}/agent/browser`,{headers:{Origin:origin}} as any);
