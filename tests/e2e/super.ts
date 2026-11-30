@@ -40,7 +40,7 @@ export default async function superCube(page: Page, url: string, errors: string[
 
   // R twists the corners off the circle, so a U right after it is blocked
   await app.type('R U');
-  await until('blocked move reported', () => app.diagnostic.textContent(), t => /move U at step 2 is blocked: top circle is not aligned/.test(t ?? ''));
+  await until('blocked move reported', () => app.diagnostic.textContent(), t => /U is blocked at step 2: top circle not aligned/.test(t ?? ''));
   assert.equal(await app.editor.getAttribute('aria-invalid'), 'true');
   assert.equal(await app.cube.getAttribute('data-stale'), 'true');
   for (const name of ['Play', 'simplify', 'analytics']) assert.equal(await app.button(name).isDisabled(), true, `${name} is disabled while a turn is blocked`);

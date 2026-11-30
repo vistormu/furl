@@ -166,11 +166,13 @@ export default async function agent(page:Page,url:string,errors:string[]) {
   const shot=async(state:string)=>{if(dir)await page.screenshot({path:dir+'/'+(page.viewportSize()!.width<600?'mobile':'desktop')+'-'+state+'.png',fullPage:true});};
   await until('empty panel',()=>panel.innerText(),s=>s.includes('no connections yet.'));
   if(page.viewportSize()!.width<600){const nameBox=await panel.getByRole('textbox',{name:'connection name'}).boundingBox();assert(nameBox&&nameBox.width>=200,'mobile connection name should have room');}
-  await shot('empty');
+  assert.equal(await panel.getByRole("textbox",{name:"connection name"}).getAttribute("placeholder"),"name");
+  assert.equal((await panel.innerText()).includes("let an agent client"),false);
+  await shot("empty");
   await panel.evaluate(e=>{(e as HTMLElement).hidden=true;});await shot('settings');await panel.evaluate(e=>{(e as HTMLElement).hidden=false;});
   await panel.getByRole('textbox',{name:'connection name'}).fill('test agent');
   await panel.getByRole('button',{name:'create connection',exact:true}).click();
-  await panel.getByText('copy the command now. the token is shown only once.',{exact:true}).waitFor();
+  await panel.getByText('shown once',{exact:true}).waitFor();
   assert.equal(await panel.locator('pre').textContent(),'claude mcp add --transport http furl '+new URL(url).origin+'/mcp --header "Authorization: Bearer '+testToken+'"');
   assert.equal(await panel.getByRole('textbox',{name:'token',exact:true}).inputValue(),testToken);
   assert((await panel.innerText()).includes('not used yet'));
