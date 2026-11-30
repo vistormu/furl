@@ -1,3 +1,4 @@
+import {mountPairingPanel} from '../agent/panel.ts';
 import * as D from '../domain/index.ts';
 import type {CameraStep} from '../renderer/index.ts';
 import {createWorkspace, deleteWorkspace, putWorkspace, type Workspace} from '../storage/index.ts';
@@ -359,7 +360,9 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !picker.hidden) { closePicker(); trigger.focus(); } };
   document.addEventListener('keydown', onKey);
 
+  const disposePairing = settings ? mountPairingPanel(ctx.root) : () => {};
   return () => {
+    disposePairing();
     playing++;
     document.removeEventListener('keydown', onKey);
     renderer.dispose();

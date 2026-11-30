@@ -283,6 +283,8 @@ export class CubeRenderer {
 
   // ---- camera and picking -------------------------------------------------
 
+  /** Position, up vector and zoom, copied at the instant of observation. */
+  getCameraSnapshot(): number[] { return [...this.camera.position.toArray(), ...this.camera.up.toArray(), this.camera.zoom]; }
   getCameraPosition(): THREE.Vector3 { return this.camera.position.clone(); }
   setCameraPosition(position: THREE.Vector3): void {
     this.camera.position.copy(position);

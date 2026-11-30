@@ -1,3 +1,4 @@
+import {registerAgentView} from "../agent/bridge.ts";
 import * as D from "../domain/index.ts";
 
 /** Cassette transport icons: one 16x16 box, solid fills, so every glyph shares the same weight and optical size. */
@@ -114,6 +115,9 @@ export async function mountWorkspace(
     error: D.SequenceError | undefined;
   // each open sequence keeps its playback position and inverse toggle while the user switches tabs
   const positions = new Map<string, { cursor: number; inverse: boolean }>();
+  let displayedRevision = crypto.randomUUID();
+  let displayedPosition = JSON.stringify(puzzle.solvedState());
+  let lastCursor = 0, direction: 1 | -1 = 1;
   let shownId = "";
   let selected: string | null = null,
     labels = new Map<string, string>(),
@@ -323,6 +327,7 @@ export async function mountWorkspace(
   }
 
   function compile() {
+    pendingTurn = null;
     animation++;
     renderer.setState(renderer.getState());
     const tab = current();
@@ -453,10 +458,14 @@ export async function mountWorkspace(
   }
 
   function paint() {
+    if (state.cursor !== lastCursor) direction = state.cursor > lastCursor ? 1 : -1;
+    lastCursor = state.cursor;
     renderer.setStale(!state.valid);
     if (state.valid) {
       // analytics shows the cumulative effect of the prefix up to the current step
       const shown = puzzle.applyMoves(puzzle.solvedState(), moves.slice(0, state.cursor));
+      const position = JSON.stringify(shown);
+      if (position !== displayedPosition) { displayedPosition = position; displayedRevision = crypto.randomUUID(); }
       renderer.setState(shown);
       renderer.setPlaying(state.playing);
       renderer.setAnalytics(
@@ -488,11 +497,13 @@ export async function mountWorkspace(
   }
 
   function stopAndPaint() {
+    pendingTurn = null;
     animation++;
     renderer.setState(renderer.getState());
     paint();
   }
 
+  let pendingTurn: {index:number; move:D.Move} | null = null;
   async function run() {
     const token = ++animation;
     while (
@@ -502,11 +513,14 @@ export async function mountWorkspace(
     ) {
       const version = state.editVersion,
         next = state.cursor + 1;
+      direction = 1;
+      pendingTurn = {index:state.cursor, move:moves[state.cursor]!};
       const done = await renderer.animateTurn(
         puzzle.applyMoves(puzzle.solvedState(), moves.slice(0, state.cursor)),
         moves[state.cursor]!,
         300 / D.PLAYBACK_SPEEDS[state.speedIndex]!,
       );
+      if (token === animation) pendingTurn = null;
       if (!done || token !== animation) return;
       state = D.completeStep(state, version, next);
       paint();
@@ -1096,6 +1110,14 @@ export async function mountWorkspace(
   listenWindow("online", () => void refresh(true).catch(fail));
   listenWindow("focus", () => void refresh(true).catch(fail));
   const poll = setInterval(() => void refresh(false).catch(fail), 1500);
+  disposers.push(registerAgentView(workspace.id, () => ({
+    workspace, local, entry: current()?.entry, expression: current()?.text ?? "",
+    camera: renderer.getCameraSnapshot(), position: renderer.getState(), selected, labels, displayedRevision, valid: state.valid,
+    diagnostics: error ? [error] : [],
+    playback: {step: state.cursor, length: state.length, direction,
+      playing: state.playing, pending_turn: pendingTurn},
+    editor: {inverse, simplify: state.simplified, analytics: state.tab === "analytics", speed: D.PLAYBACK_SPEEDS[state.speedIndex]!},
+  })));
   load();
   void refresh(true).catch(fail);
   return () => {
