@@ -34,7 +34,9 @@ ordinary text copying preserves `$name` as text. after pasting into another sequ
 
 ## lexical and diagnostic contract
 
-use whitespace between adjacent letter-only primitive tokens; structural punctuation delimits itself. the 3×3 primitive catalog accepts `U R F D L B`, their `w` wide forms, lowercase face aliases for wide turns, `M E S` and `x y z`. catalogs belong to puzzle definitions, so these letters are not globally reserved move names and the parser takes the active puzzle's catalog rather than hardcoding move tokens (leaving room for user-defined per-puzzle notation tables later).
+use whitespace between adjacent letter-only primitive tokens; structural punctuation delimits itself. the 3×3 primitive catalog accepts `U R F D L B`, their `w` wide forms, lowercase face aliases for wide turns, `M E S` and `x y z`. bigger cubes use modern big-cube (WCA/SiGN) layer notation: `Rw` turns the outer 2 layers, `3Rw` the outer 3, and `2R`, `3R`, ... turn only that single inner layer, up to half the cube; `M E S` name an odd cube's middle. a layer number written directly before a letter belongs to the primitive, so `3Rw2` is one primitive turned twice, and a repetition count needs a space before a following primitive: `(R U)2 R`, not `(R U)2R`. catalogs belong to puzzle definitions, so these letters are not globally reserved move names and the parser takes the active puzzle's catalog rather than hardcoding move tokens (leaving room for user-defined per-puzzle notation tables later).
+
+`#` starts a comment that runs to the end of its line, in the sequence and in definition lines: `$a = R U # setup`. comment text is treated as whitespace, so a line holding only a comment is blank.
 
 primitive amounts stay attached to their turn: `R2` is one half-turn, while `(R)2` is two turns. the canonical inverse-half-turn spelling is `R2'`. amounts are interpreted by the selected puzzle; shared sequence logic does not reduce them modulo four.
 

@@ -16,7 +16,7 @@ const play = (puzzle: CuboidPuzzle, notation: string): PuzzleState =>
   puzzle.definition.applyMoves(puzzle.solved, notation.split(' ').map(token => {
     const reversed = token.endsWith("'");
     const body = reversed ? token.slice(0, -1) : token;
-    const m = /^(\D+)(\d*)$/.exec(body)!;
+    const m = /^(\d*\D+)(\d*)$/.exec(body)!;
     return move(index(puzzle, m[1]!), m[2] ? Number(m[2]) : 1, reversed);
   }));
 const isSolved = (puzzle: CuboidPuzzle, state: PuzzleState) => orbitStatesEqual(state, puzzle.solved);
@@ -26,7 +26,7 @@ const orderOf = (puzzle: CuboidPuzzle, notation: string): number => {
   for (let state = play(puzzle, notation); !isSolved(puzzle, state); n++) {
     state = puzzle.definition.applyMoves(state, notation.split(' ').map(token => {
       const reversed = token.endsWith("'");
-      const m = /^(\D+)(\d*)$/.exec(reversed ? token.slice(0, -1) : token)!;
+      const m = /^(\d*\D+)(\d*)$/.exec(reversed ? token.slice(0, -1) : token)!;
       return move(index(puzzle, m[1]!), m[2] ? Number(m[2]) : 1, reversed);
     }));
     if (n > 1000) throw new Error('order too large');
@@ -322,7 +322,7 @@ describe('createCuboidPuzzle', () => {
     expect(orderOf(CUBE_2, 'R U')).toBe(15);
     const moves = 'R U F2 L\' B D R2 U\''.split(' ').map(token => {
       const reversed = token.endsWith("'");
-      const m = /^(\D+)(\d*)$/.exec(reversed ? token.slice(0, -1) : token)!;
+      const m = /^(\d*\D+)(\d*)$/.exec(reversed ? token.slice(0, -1) : token)!;
       return move(index(CUBE_2, m[1]!), m[2] ? Number(m[2]) : 1, reversed);
     });
     expect(isSolved(CUBE_2, CUBE_2.definition.applyMoves(CUBE_2.solved, [...moves, ...invert(moves)]))).toBe(true);
@@ -414,9 +414,9 @@ describe('createCuboidPuzzle', () => {
   });
 
   test('building puzzles does not register anything in the app catalog', () => {
-    expect(getPuzzle('2x2x2')).toBeUndefined();
-    expect(getPuzzle('2x2x3')).toBeUndefined();
-    expect(PUZZLES.map(p => p.id).sort()).toEqual(['3x3x2', '3x3x3', 'mixup-3x3x3', 'super-3x3x3']);
+    expect(getPuzzle('10x10x10')).toBeUndefined();
+    expect(getPuzzle('3x4x6')).toBeUndefined();
+    expect(PUZZLES.length).toBe(4 + D.CUBOID_CATALOG.length);
   });
 });
 
@@ -447,17 +447,18 @@ describe('merge-only fallback under bandaged legality', () => {
   });
 });
 
-describe('wide turns of deep layers', () => {
+describe('big-cube layer notation', () => {
   const CUBE_6 = createCuboidPuzzle(6, 6, 6);
   const d = CUBE_6.definition;
-  const names = ['Uw', 'Uww', 'Dww', 'Rww', 'Lww', 'Fww', 'Bww'];
 
-  test('6×6×6 names a wide family for every depth up to half the size, letters only', () => {
-    for (const n of names) expect(CUBE_6.families.some(f => f.name === n)).toBe(true);
-    expect(CUBE_6.families.some(f => f.name === 'Uwww')).toBe(false);
-    expect(CUBE_6.families.every(f => /^\p{L}+$/u.test(f.name))).toBe(true);
-    expect(CUBE_6.families[index(CUBE_6, 'Uww')]!.layers).toEqual([2.5, 1.5, 0.5]);
-    expect(CUBE_6.families[index(CUBE_6, 'Dww')]!.layers).toEqual([-2.5, -1.5, -0.5]);
+  test('6×6×6 names wide and single inner layers up to half the size', () => {
+    for (const n of ['Uw', '3Uw', '3Dw', '3Rw', '3Lw', '3Fw', '3Bw', '2U', '3U', '2D', '3D']) expect(CUBE_6.families.some(f => f.name === n)).toBe(true);
+    for (const n of ['4Uw', '4U', '2Uw', '1U']) expect(CUBE_6.families.some(f => f.name === n)).toBe(false);
+    expect(CUBE_6.families.every(f => /^[1-9]?\p{L}+$/u.test(f.name))).toBe(true);
+    expect(CUBE_6.families[index(CUBE_6, '3Uw')]!.layers).toEqual([2.5, 1.5, 0.5]);
+    expect(CUBE_6.families[index(CUBE_6, '3Dw')]!.layers).toEqual([-2.5, -1.5, -0.5]);
+    expect(CUBE_6.families[index(CUBE_6, '2U')]!.layers).toEqual([1.5]);
+    expect(CUBE_6.families[index(CUBE_6, '3D')]!.layers).toEqual([-0.5]);
   });
 
   test('every layer on each axis is reached by some turn family', () => {
@@ -467,18 +468,84 @@ describe('wide turns of deep layers', () => {
     }
   });
 
-  test('depth-3 wide turns parse, execute, have order 4 and format back', () => {
+  test('layer-prefixed turns parse, execute, have order 4 and format back', () => {
     const catalog = D.buildCatalog(d, d.defaultPrimitives);
-    const result = D.compileLibrary([D.composerSource('a', "Uww Dww2 Rww'")], 'a', {catalog});
+    const result = D.compileLibrary([D.composerSource('a', "3Uw 3Dw2 3Rw' 2U 3R2 2F'")], 'a', {catalog});
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const real = D.resolveWorkspaceMoves(d, d.defaultPrimitives, d.defaultView, result.moves);
-    expect(real.map(m => D.formatPhysicalMove(d, d.defaultPrimitives, d.defaultView, m)).join(' ')).toBe("Uww Dww2 Rww'");
+    expect(real.map(m => D.formatPhysicalMove(d, d.defaultPrimitives, d.defaultView, m)).join(' ')).toBe("3Uw 3Dw2 3Rw' 2U 3R2 2F'");
     expect(isSolved(CUBE_6, d.applyMoves(CUBE_6.solved, real))).toBe(false);
-    expect(orderOf(CUBE_6, 'Uww')).toBe(4);
-    expect(orderOf(CUBE_6, 'Uww Uww\' Rww')).toBe(4);
-    // Uww moves layers the 2-layer Uw does not: Uww Uw' differs from the identity
-    expect(isSolved(CUBE_6, play(CUBE_6, "Uww Uw'"))).toBe(false);
-    expect(isSolved(CUBE_6, play(CUBE_6, "Uww Uww'"))).toBe(true);
+    expect(orderOf(CUBE_6, '3Uw')).toBe(4);
+    expect(orderOf(CUBE_6, '2U')).toBe(4);
+    // a wide turn is the outer face plus each inner layer
+    expect(orbitStatesEqual(play(CUBE_6, '3Uw'), play(CUBE_6, 'U 2U 3U'))).toBe(true);
+    expect(orbitStatesEqual(play(CUBE_6, 'Uw'), play(CUBE_6, 'U 2U'))).toBe(true);
+    expect(isSolved(CUBE_6, play(CUBE_6, "3Uw Uw'"))).toBe(false);
+  });
+});
+
+describe('4×4×4 and 2×2×3', () => {
+  const C4 = D.CUBOID_4X4X4, C223 = D.CUBOID_2X2X3;
+
+  test('4×4×4 has inner slices, wide turns and no middle slice', () => {
+    for (const n of ['2R', '2L', '2U', '2D', '2F', '2B', 'Rw', 'Uw']) expect(C4.families.some(f => f.name === n)).toBe(true);
+    for (const n of ['3R', '3Rw', 'M', 'E', 'S']) expect(C4.families.some(f => f.name === n)).toBe(false);
+    expect(orbitStatesEqual(play(C4, 'Rw'), play(C4, 'R 2R'))).toBe(true);
+    expect(orbitStatesEqual(play(C4, "Rw Lw'"), play(C4, 'x'))).toBe(true);
+    expect(orderOf(C4, '2R')).toBe(4);
+    expect(isSolved(C4, play(C4, "2R 2U 2R' 2U'"))).toBe(false);
+  });
+
+  test('2×2×3 stands upright: quarter turns on U, D and y, half turns on the sides', () => {
+    expect(getPuzzle('2x2x3')).toBe(C223.definition);
+    expect(C223.definition.name).toBe('2×2×3');
+    for (const n of ['U', 'D', 'y', 'E']) expect(C223.families[index(C223, n)]!.order).toBe(4);
+    for (const n of ['R', 'L', 'F', 'B', 'x', 'z']) expect(C223.families[index(C223, n)]!.order).toBe(2);
+    expect(orderOf(C223, 'U')).toBe(4);
+    expect(orderOf(C223, 'R')).toBe(2);
+  });
+});
+
+describe('2×2×2, 5×5×5 and 3×3×4', () => {
+  const has = (p: CuboidPuzzle, n: string) => p.families.some(f => f.name === n);
+
+  test('2×2×2 has only faces and rotations', () => {
+    const P = D.CUBOID_2X2X2;
+    expect(getPuzzle('2x2x2')).toBe(P.definition);
+    for (const n of ['Uw', '2U', 'M']) expect(has(P, n)).toBe(false);
+    expect(orderOf(P, "R U R' U'")).toBe(6);
+  });
+
+  test('5×5×5 has wide turns, single inner layers and middle slices', () => {
+    const P = D.CUBOID_5X5X5;
+    for (const n of ['Rw', '2R', '2L', 'M', 'E', 'S']) expect(has(P, n)).toBe(true);
+    for (const n of ['3R', '3Rw']) expect(has(P, n)).toBe(false);
+    expect(orbitStatesEqual(play(P, 'Rw'), play(P, 'R 2R'))).toBe(true);
+    expect(orbitStatesEqual(play(P, "R 2R M' 2L' L'"), play(P, 'x'))).toBe(true);
+  });
+
+  test('3×3×4 stands upright: quarter turns on U, D and y, half turns on the sides', () => {
+    const P = D.CUBOID_3X3X4;
+    expect(getPuzzle('3x3x4')).toBe(P.definition);
+    for (const n of ['U', 'D', 'y', 'Uw', '2U']) expect(P.families[index(P, n)]!.order).toBe(4);
+    for (const n of ['R', 'F', 'M', 'S', 'x', 'z']) expect(P.families[index(P, n)]!.order).toBe(2);
+    expect(has(P, 'E')).toBe(false);
+  });
+});
+
+describe('cuboid catalog', () => {
+  test('every catalog puzzle is registered once with an n×n×n or a×b×c id and name', () => {
+    const ids = D.CUBOID_CATALOG.map(p => p.definition.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toHaveLength(9);
+    for (const p of D.CUBOID_CATALOG) {
+      expect(getPuzzle(p.definition.id)).toBe(p.definition);
+      expect(p.definition.name).toBe(p.definition.id.replaceAll('x', '×'));
+    }
+  });
+
+  test('the catalog holds no cuboid whose real puzzle shape-shifts', () => {
+    for (const id of ['2x2x4', '3x3x5', '2x3x4', '3x4x5']) expect(getPuzzle(id)).toBeUndefined();
   });
 });

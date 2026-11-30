@@ -1,5 +1,6 @@
 // Character classification: the only text-dependent work typescript does. It maps each code point to the tagged
-// rune the bend lexer and composer expect, with half-open UTF-16 ranges.
+// rune the bend lexer and composer expect, with half-open UTF-16 ranges. A `#` starts a comment that runs to the end of
+// its line; comment characters classify as blanks, so the lexer and composer skip them and every range stays absolute.
 import {list, tag, type Data} from './bend.ts';
 
 const MARKS: Record<string, string> = {'(': 'ParenOpen', ')': 'ParenClose', '[': 'SquareOpen', ']': 'SquareClose', ',': 'CommaMark', ':': 'ColonMark', "'": 'PrimeMark'};
@@ -24,12 +25,18 @@ function lineKind(char: string): string {
   return 'OtherChar';
 }
 
+const isNewline = (char: string) => char === '\n' || char === '\r';
+
 function classified(text: string) {
   const out: {rune: Data; line: string}[] = [];
   let start = 0;
+  let comment = false;
   for (const char of text) {
     const end = start + char.length;
-    out.push({rune: tag('Rune', {char, kind: runeKind(char), start, end}), line: lineKind(char)});
+    if (char === '#') comment = true;
+    else if (isNewline(char)) comment = false;
+    const kind = comment ? tag('SpaceRune') : runeKind(char);
+    out.push({rune: tag('Rune', {char, kind, start, end}), line: comment ? 'BlankChar' : lineKind(char)});
     start = end;
   }
   return out;

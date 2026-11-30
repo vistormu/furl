@@ -322,6 +322,7 @@ export function registerMixupRenderer(factory: (options: PuzzleRendererOptions) 
 export const MIXUP_3X3X3: PuzzleDefinition = Object.freeze({
   id: 'mixup-3x3x3',
   name: 'mixup 3×3×3',
+  category: '3x3x3 modifications',
   defaultWorkspaceName: 'my mixup 3×3×3',
   defaultBackground: '#fdf1e6',
   defaultView: 'iso-ufr',

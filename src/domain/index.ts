@@ -19,7 +19,7 @@ export {
   switchTab, togglePlay, type PlaybackState, type PlaybackTab,
 } from './playback.ts';
 export {
-  validateMoves, type MoveCheck, type MovesValidation, buildCatalog, CUBE_3X3X3, formatPhysicalMove, formatWorkspaceMove, resolveWorkspaceMoves, registerPuzzle, registerPuzzleRenderer, type PuzzleAnalysis, type PuzzleCycle, type PuzzlePieceEffect, type PuzzleRenderer, type PuzzleRendererOptions, type PuzzleState, type StickerMeta, defaultCatalog, expandVirtualMoves, getPuzzle, getView, isPrimitiveSymbol, legalMove, PUZZLES,
+  validateMoves, type MoveCheck, type MovesValidation, buildCatalog, CUBE_3X3X3, formatPhysicalMove, formatWorkspaceMove, resolveWorkspaceMoves, registerPuzzle, registerPuzzleRenderer, type PuzzleAnalysis, type PuzzleCycle, type PuzzlePieceEffect, type PuzzleRenderer, type PuzzleRendererOptions, type PuzzleState, type StickerMeta, defaultCatalog, expandVirtualMoves, getPuzzle, getView, isPrimitiveSymbol, legalMove, PUZZLES, PUZZLE_CATEGORIES, type PuzzleCategory,
   type LegalMove, type Primitive, type PuzzleDefinition, type PuzzleView,
 } from './puzzles.ts';
 export {
@@ -27,7 +27,7 @@ export {
 } from './puzzle3x3x2.ts';
 export {simplifyWithSpec, type SimplifySpec} from './simplify-generic.ts';
 export {
-  analyzeEffectSuper, applyMoveSuper, applyMovesSuper, checkMoveSuper, circleFault, describeStickerSuper, IllegalSuperMoveError, isInnerOrbit, mapSuperMove,
+  analyzeEffectSuper, applyMoveSuper, applyMovesSuper, checkMoveSuper, circleAxis, circleFault, describeStickerSuper, IllegalSuperMoveError, isInnerOrbit, mapSuperMove,
   PIECE_BY_ID_SUPER, PIECES_SUPER, registerSuperRenderer, simplifySuper, SOLVED_SUPER, SPLIT_EDGE_COUNT, statesEqualSuper, stickerFaces, SUPER_3X3X3, SUPER_FAMILIES,
   SUPER_FAMILY_INDEX, SUPER_ORBITS, SUPER_PIECE_COUNT, SUPER_SLOTS, SUPER_WIDTH, turnedSlots, unmapSuperMove,
 } from './puzzleSuper3x3.ts';
@@ -50,3 +50,4 @@ export {
 export {
   createCuboidPuzzle, type CuboidFamilySpec, type CuboidPuzzle, type CuboidPuzzleOptions, type CuboidTurnData,
 } from './cuboidPuzzle.ts';
+export {CUBOID_2X2X2, CUBOID_2X2X3, CUBOID_3X3X4, CUBOID_4X4X4, CUBOID_5X5X5, CUBOID_CATALOG} from './cuboidCatalog.ts';

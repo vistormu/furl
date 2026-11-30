@@ -6,7 +6,7 @@ export function projection(state:LocalState){let library=state.records.filter(r=
   for(const row of state.outbox)if(row.status!=='rejected'){const decision=decide(library,row.operation);if(decision.accepted)library=decision.entries;else blocked.push({operationId:row.operation.id,reason:decision.reason});}
   return {library,blocked};
 }
-function validateState(value:LocalState){if(value.version!==1)throw new Error('unsupported local version');uuid(value.deviceId);decodeSnapshot({version:1,revision:value.revision,records:value.records});for(const row of value.outbox){decodeOperation(row.operation);if(!['pending','acknowledged','rejected'].includes(row.status))throw new Error('invalid outbox state');if(row.receipt)decodeReceipt(row.receipt,row.operation.id);}if(value.draft){if(value.draft.version!==1)throw new Error('unsupported draft version');decodeEntry(value.draft.entry,true);}return value;}
+function validateState(value:LocalState){if(value.version!==1)throw new Error('unsupported local version');uuid(value.deviceId);decodeSnapshot({version:1,revision:value.revision,records:value.records},false);for(const row of value.outbox){decodeOperation(row.operation,false);if(!['pending','acknowledged','rejected'].includes(row.status))throw new Error('invalid outbox state');if(row.receipt)decodeReceipt(row.receipt,row.operation.id);}if(value.draft){if(value.draft.version!==1)throw new Error('unsupported draft version');decodeEntry(value.draft.entry,true,false);}return value;}
 export class StorageClient{
   db!:IDBDatabase;abortNext=false;onQueued?:()=>void;onSynced?:()=>void;
   private again=false;
@@ -37,7 +37,7 @@ export class StorageClient{
   });}
   async deleteEntry(id:string,puzzle='3x3x3'){uuid(id);puzzleKey(puzzle);return this.queued(state=>{const operation:Operation={version:1,id:crypto.randomUUID(),deviceId:state.deviceId,kind:'delete',entryId:id,puzzle};const decision=decide(projection(state).library,operation);if(!decision.accepted)throw new Error(`${decision.reason}: ${decision.dependents.join(',')}`);state.outbox.push({operation,status:'pending'});return operation.id;});}
   async retryRejected(operationId:string){return this.queued(state=>{const at=state.outbox.findIndex(row=>row.operation.id===operationId);if(at<0)throw new Error('missing recovery');const old=state.outbox[at]!;if(old.status!=='rejected')return old.operation.id;const operation={...old.operation,id:crypto.randomUUID()};const decision=decide(projection(state).library,operation);if(!decision.accepted)throw new Error(decision.reason);state.outbox.splice(at,1);state.outbox.push({operation,status:'pending'});return operation.id;});}
-  async apply(raw:unknown){const snapshot=decodeSnapshot(raw),integrity=validate(snapshot.records.filter(r=>!r.deleted).map(r=>r.entry!));if(!integrity.valid)throw new Error('invalid remote library');
+  async apply(raw:unknown){const snapshot=decodeSnapshot(raw,false),integrity=validate(snapshot.records.filter(r=>!r.deleted).map(r=>r.entry!));if(!integrity.valid)throw new Error('invalid remote library');
     return this.change(state=>{
       const nextCheckpoint=checkpoint(snapshot.revision,state.revision);
       if(nextCheckpoint>state.revision){

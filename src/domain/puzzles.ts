@@ -89,9 +89,14 @@ export type PuzzleView = {
 /** Whether a turn can be made in a given state: puzzles with bandaging or jumbling block some turns. */
 export type MoveCheck = {readonly ok: true} | {readonly ok: false; readonly reason: string};
 
+/** Groups on the puzzles page, in display order. */
+export const PUZZLE_CATEGORIES = ['nxnxn', 'cuboids', '3x3x3 modifications'] as const;
+export type PuzzleCategory = (typeof PUZZLE_CATEGORIES)[number];
+
 export type PuzzleDefinition = {
   readonly id: string;
   readonly name: string;
+  readonly category: PuzzleCategory;
   readonly defaultWorkspaceName: string;
   readonly defaultBackground: string;
   readonly defaultView: string;
@@ -142,6 +147,7 @@ const cubeLegalMoves: LegalMove[] = CUBE_3X3_FAMILIES.flatMap((name, family) => 
 export const CUBE_3X3X3: PuzzleDefinition = Object.freeze({
   id: '3x3x3',
   name: '3×3×3',
+  category: 'nxnxn',
   defaultWorkspaceName: 'my 3×3×3',
   defaultBackground: '#e7f0fb',
   defaultView: 'iso-ufr',
@@ -206,8 +212,8 @@ export const getView = (puzzle: PuzzleDefinition, id: string): PuzzleView =>
   puzzle.views.find(v => v.id === id) ?? puzzle.views.find(v => v.id === puzzle.defaultView)!;
 export const legalMove = (puzzle: PuzzleDefinition, id: string): LegalMove | undefined => puzzle.legalMoves.find(m => m.id === id);
 
-/** A primitive symbol is letters only: the notation lexer reads digits as counts. */
-export const isPrimitiveSymbol = (symbol: string): boolean => /^\p{L}+$/u.test(symbol);
+/** A primitive symbol is letters with an optional layer number in front (`2R`, `3Rw`): the lexer reads trailing digits as counts. */
+export const isPrimitiveSymbol = (symbol: string): boolean => /^(?:[1-9][0-9]*)?\p{L}+$/u.test(symbol);
 
 /**
  * Alias → primitive-index table of a workspace's primitives, for the sequence compiler and the highlighter.

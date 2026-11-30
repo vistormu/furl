@@ -15,7 +15,7 @@ import {
   applyOrbitSteps, cross, deriveOrbitStep, dot, FACE_NORMALS, FACE_UPS, frameQuarterDelta, identityPermutation, inLayers, near, repeatStep, rotateVec as rotateAbout, stickerShift,
   turnAngle, turnCount, type OrbitStep, type Vec3,
 } from './rigid.ts';
-import type {LegalMove, Primitive, PuzzleDefinition, PuzzleRenderer, PuzzleRendererOptions, PuzzleState} from './puzzles.ts';
+import type {LegalMove, Primitive, PuzzleCategory, PuzzleDefinition, PuzzleRenderer, PuzzleRendererOptions, PuzzleState} from './puzzles.ts';
 import type {Move} from './sequence-types.ts';
 import {createSimplifier, type SimplifyFamily} from './simplify-legal.ts';
 import {createViewMapper, type SymmetryFamily} from './symmetry.ts';
@@ -43,6 +43,8 @@ export type CuboidTurnData = {
 export type CuboidPuzzleOptions = {
   readonly id?: string;
   readonly name?: string;
+  /** defaults to `nxnxn` for equal dimensions, else `cuboids` */
+  readonly category?: PuzzleCategory;
   readonly background?: string;
   /** notation in the default primitives (default `R U R U' R`, legal on every cuboid) */
   readonly thumbnailSequence?: string;
@@ -101,15 +103,24 @@ function buildFamilies(dims: readonly [number, number, number]): CuboidFamilySpe
     const h = (dims[f.axis] - 1) / 2;
     families.push(make(f.name, `${f.label} face`, 'face', f.axis, f.dir, [f.dir * h], f.dir === 1 ? -1 : 1));
   }
-  // wide turns of depth 2.. floor(n/2) (depth 2 at least on any dimension of 3 or more); names stay letters-only because primitive
-  // tokens cannot contain digits (trailing digits are repetition amounts): `Uw` is 2 layers, `Uww` 3, `Uwww` 4, ...
+  // modern big-cube (WCA/SiGN) notation: `Uw` turns the outer 2 layers, `3Uw` the outer 3, ...; `2U` turns only the second layer from
+  // U, `3U` only the third, ... A layer prefix needs no space before the face letter; the lexer reads `3Uw2` as one primitive with
+  // amount 2. Depths stop at half the dimension: beyond it the same layers are reached from the opposite face; an odd middle is M, E, S.
   const maxDepth = (axis: number) => Math.max(2, Math.floor(dims[axis]! / 2));
   for (let depth = 2; depth <= Math.max(...dims.map((_, a) => (dims[a]! >= 3 ? maxDepth(a) : 0))); depth++) {
     for (const f of FACES) {
       if (dims[f.axis]! < 3 || depth > maxDepth(f.axis)) continue;
       const h = (dims[f.axis]! - 1) / 2;
       const layers = Array.from({length: depth}, (_, i) => f.dir * (h - i));
-      families.push(make(`${f.name}${'w'.repeat(depth - 1)}`, `${f.label} ${depth} layers`, depth === 2 ? 'wide' : `wide${depth}`, f.axis, f.dir, layers, f.dir === 1 ? -1 : 1));
+      families.push(make(`${depth === 2 ? '' : depth}${f.name}w`, `${f.label} ${depth} layers`, depth === 2 ? 'wide' : `wide${depth}`, f.axis, f.dir, layers, f.dir === 1 ? -1 : 1));
+    }
+  }
+  for (let depth = 2; depth <= Math.max(...dims.map(n => Math.floor(n / 2))); depth++) {
+    for (const f of FACES) {
+      if (depth > Math.floor(dims[f.axis]! / 2)) continue;
+      const h = (dims[f.axis]! - 1) / 2;
+      const nth = depth === 2 ? '2nd' : depth === 3 ? '3rd' : `${depth}th`;
+      families.push(make(`${depth}${f.name}`, `${f.label} ${nth} layer only`, `inner${depth}`, f.axis, f.dir, [f.dir * (h - depth + 1)], f.dir === 1 ? -1 : 1));
     }
   }
   for (const s of SLICES) if (dims[s.axis] % 2 === 1 && dims[s.axis] >= 3) families.push(make(s.name, `${s.label} slice`, 'slice', s.axis, s.dir, [0], s.dir === 1 ? -1 : 1));
@@ -146,7 +157,7 @@ const KIND_OF_FACE_COUNT: Readonly<Record<number, string>> = {1: 'center', 2: 'e
 /**
  * Builds a cuboid puzzle of `nx × ny × nz` cubies: x is left to right, y bottom to top, z back to front. Each dimension must be at
  * least 2. Turn families are the six outer faces, two-layer wide turns (a dimension of at least 3), the middle slice (an odd dimension of
- * at least 3) and the three whole-puzzle rotations. Inner layers of larger puzzles are reached by composing wide turns.
+ * at least 3), single inner layers (`2U`, `3U`, ... up to half the dimension) and the three whole-puzzle rotations.
  */
 export function createCuboidPuzzle(nx: number, ny: number, nz: number, options: CuboidPuzzleOptions = {}): CuboidPuzzle {
   const dims = [nx, ny, nz] as const;
@@ -245,6 +256,7 @@ export function createCuboidPuzzle(nx: number, ny: number, nz: number, options: 
   const definition: PuzzleDefinition = Object.freeze({
     id,
     name,
+    category: options.category ?? (nx === ny && ny === nz ? 'nxnxn' : 'cuboids'),
     defaultWorkspaceName: `my ${name}`,
     defaultBackground: options.background ?? '#eef2f7',
     defaultView: 'iso-ufr',

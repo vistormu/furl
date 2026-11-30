@@ -104,3 +104,14 @@ test('server workspace sync persists, deletes, restores and enforces HTTP guards
   assert.equal(badRes.status,400);
  }finally{await server.stop(true);}
 });
+
+test('stored data for a puzzle this build no longer ships is rejected for writes but kept when read', () => {
+  const id = crypto.randomUUID();
+  const entry = {version: 1, id, puzzle: `2x2x4:${crypto.randomUUID()}`, notation: 1, name: null, expression: 'R', bindings: []};
+  const record = {id, puzzle: entry.puzzle, revision: 1, operationId: crypto.randomUUID(), deviceId: crypto.randomUUID(), deleted: false, entry};
+  assert.throws(() => decodeEntry(entry), /unsupported puzzle/);
+  assert.equal(decodeEntry(entry, false, false).puzzle, entry.puzzle);
+  assert.throws(() => decodeSnapshot({version: 1, revision: 1, records: [record]}), /unsupported puzzle/);
+  assert.equal(decodeSnapshot({version: 1, revision: 1, records: [record]}, false).records.length, 1);
+  assert.throws(() => decodeEntry({...entry, puzzle: 'Bad Id'}, false, false), /unsupported puzzle/);
+});

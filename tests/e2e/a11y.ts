@@ -17,7 +17,7 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
   // --- screen-reader names and states -------------------------------------------------------------------
   await app.type("R U R' U'");
   await app.waitExpansion("R U R' U'");
-  for (const name of ['Reset to start', 'Previous turn', 'Play', 'Next turn']) {
+  for (const name of ['Reset to start', 'Previous turn', 'Play', 'Next turn', 'Go to end']) {
     assert.equal(await app.button(name).count(), 1, name);
     assert.equal((await app.button(name).textContent())!.trim(), '', `${name} carries an svg icon, not text`);
     assert.equal(await app.button(name).locator('svg[aria-hidden="true"][viewBox="0 0 16 16"][fill="currentColor"]').count(), 1, `${name} svg icon`);
@@ -80,7 +80,7 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
   // programmatic focus after a key press counts as keyboard modality, so :focus-visible applies
   await page.keyboard.press('Shift');
   for (const selector of ['.tab-name-input', '.sequence-tabs button.seq-tab-close', 'textarea', '[data-action=invert]', '[data-action=simplify]',
-    '[data-action=reset]', '[data-action=previous]', '[data-action=play]', '[data-action=next]', 'button[aria-label="Playback speed"]', '[data-action=analytics]', '[data-step=up]', '[data-step=left]', '[data-step=right]', '[data-step=down]', '.turns button']) {
+    '[data-action=reset]', '[data-action=previous]', '[data-action=play]', '[data-action=next]', '[data-action=end]', 'button[aria-label="Playback speed"]', '[data-action=analytics]', '[data-step=up]', '[data-step=left]', '[data-step=right]', '[data-step=down]', '.turns button']) {
     const ring = await focusRing(selector);
     assert.ok(ring.focused, `${selector} is focusable`);
     assert.ok(ring.visible && ring.style !== 'none' && ring.width >= 2, `${selector} shows a focus ring: ${JSON.stringify(ring)}`);
@@ -231,7 +231,7 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
     );
     for (const {sel, size} of mobileFontSizes)
       assert.ok(size >= 16, `mobile ${sel} font-size >= 16px to prevent zoom-on-focus (got ${size}px)`);
-    for (const name of ['Reset to start', 'Previous turn', 'Play', 'Next turn', 'analytics']) {
+    for (const name of ['Reset to start', 'Previous turn', 'Play', 'Next turn', 'Go to end', 'analytics']) {
       const box = (await app.button(name).boundingBox())!;
       assert.ok(box.height >= 28 && box.width >= 23, `${name} tappable: ${box.width}x${box.height}`);
     }

@@ -5,9 +5,9 @@ these scenarios translate [the agreed product behavior](product.md) into observa
 ## compose and explore
 
 1. open furl on a desktop or phone. the 3×3×3 starts solved and the composer is available without entering an add-to-library flow.
-2. enter `R U R' U'` by typing or pasting. inspect the expanded notation, play and pause, change speed, navigate to the previous or next turn, scrub to any step, and reset to the starting state. using the composer alone creates no library entry.
+2. enter `R U R' U'` by typing or pasting. inspect the expanded notation, play and pause, change speed, navigate to the previous or next turn, jump to the end, scrub to any step, and reset to the starting state. switch to another open sequence and back: each keeps its own position. using the composer alone creates no library entry.
 3. type a saved reference, repetition, inversion, a conjugate and a commutator into the text field. the expanded sequence below the field reflects them; invert and simplify act on that expanded sequence.
-4. change valid input during playback. playback pauses and resets to the starting state, analysis updates, and nothing plays automatically. incomplete or invalid input retains the last valid cube marked out of date, identifies what needs fixing and disables playback, stepping and simplify. draft recovery still preserves the input, and named sequences still auto-save with their error shown on the library row.
+4. change valid input during playback. playback pauses and stays on the same step, or the last step when the sequence became shorter, analysis updates, and nothing plays automatically. incomplete or invalid input retains the last valid cube marked out of date, identifies what needs fixing and disables playback, stepping and simplify. draft recovery still preserves the input, and named sequences still auto-save with their error shown on the library row.
 5. preview the inverse directly from solved. the app does not first apply the forward sequence. compose that inverse inside a larger expression without saving it as a separate entry.
 6. embed an unsaved sequence in another composition. its expression is included without creating a library reference or entry. case-setup turns included this way remain part of playback and analysis.
 

@@ -4,7 +4,7 @@ furl helps the owner derive solutions to twisty puzzles by composing sequences a
 
 ## organization
 
-the app is organized by puzzle and named workspace. each puzzle defines its own geometry, piece identities, orientation rules, legal moves and default primitives. users can create multiple named workspaces per puzzle, each with its own saved sequence library, background color, default view (which orients its primitive faces) and editable primitive table. furl ships with the 3×3×3, 3×3×2 domino cube, super 3×3×3 (crazy 0:0) and mixup 3×3×3; later intended families include other ordinary cubes, cuboids, bandaged puzzles and crazy cubes.
+the app is organized by puzzle and named workspace. each puzzle defines its own geometry, piece identities, orientation rules, legal moves and default primitives. users can create multiple named workspaces per puzzle, each with its own saved sequence library, background color, default view (which orients its primitive faces) and editable primitive table. furl ships with the 3×3×3, 3×3×2 domino cube, super 3×3×3 (crazy 0:0) and mixup 3×3×3; later intended families include other ordinary cubes, cuboids, bandaged puzzles and crazy cubes. the puzzles page groups puzzles into categories, currently `nxnxn`, `cuboids` and `3x3x3 modifications`, each shown as its own window.
 
 the 3×3×3 limits release content, not the app's puzzle model. piece types, orientation rules, notation, move legality and geometry belong to each puzzle definition rather than being assumed globally. implementing later puzzle families is outside the first version.
 
@@ -82,7 +82,7 @@ the viewer area is a single view that combines playback and analytics for the ac
 
 the visualizer starts with the puzzle solved. play a sequence, control playback speed and step through it. toggling analytics preserves the current step and overlays piece effects for the prefix up to the current playback step, relative to the starting state.
 
-playback navigation provides reset to the starting state, previous and next turn, play/pause, speed selection and scrubbing via the turn strip.
+playback navigation provides reset to the starting state, previous and next turn, go to the end, play/pause, speed selection and scrubbing via the turn strip. each open sequence tab keeps its own playback position and inverse toggle, so switching tabs does not restart the sequence and positions can be compared across sequences.
 
 the viewing camera is independent of the puzzle state. moving the camera changes neither the sequence nor the piece-effect analysis. dragging orbits the cube freely and snaps on release to the nearest canonical isometric or face angle; a d-pad in the cube well also steps the camera between canonical angles. whole-puzzle rotations written in a sequence are puzzle operations, separate from camera controls.
 
@@ -92,7 +92,7 @@ preview the inverse of a sequence as well as the sequence itself, so the user ca
 
 preview an inverse from the same starting state as any other sequence, without automatically applying the forward sequence first. an inverse is also a composable part of larger expressions, such as `A B A'`; it does not imply returning the whole puzzle to solved.
 
-preview remains accessible while creating or editing a sequence. valid changes pause playback, update the active sequence and analytics, and reset playback to the starting state without playing automatically. this also applies when a linked sequence changes.
+preview remains accessible while creating or editing a sequence. valid changes pause playback, update the active sequence and analytics, and keep playback on the same step (the last step when the sequence became shorter) without playing automatically, so adding one turn at a time leaves the cube where it was and `|►` shows the new turn. toggling simplify keeps the step too, with the end staying the end. playback never returns to the start on its own: only `|◄` does, because resetting would undo where the user put the cube. this also applies when a linked sequence changes.
 
 incomplete, invalid or state-blocked notation pauses preview and shows what needs fixing. keep the last valid cube visible, marked as out of date, and disable playback, stepping, analytics and simplify until the expression is valid (keeping inverse toggleable when active so a blocked inverse can be turned back off). if there is no previous valid preview, retain the solved starting view. automatic draft recovery still preserves the invalid input, and named sequences still auto-save with their error shown on the library row.
 
@@ -100,7 +100,7 @@ the central task is finding useful effects on small sets of pieces and understan
 
 analytics is visual: highlight affected pieces, show directed paths for permutation cycles and indicate orientation changes such as twists and flips. there is no separate written cycle breakdown.
 
-analytics draws a move only while its whole path is in view; moves involving stickers the camera cannot see appear as the user rotates the camera. all paths and orientation marks are dimmed by default. hovering a piece focuses its permutation cycle: the cycle is drawn at full strength and the rest of the cube fades. clicking focuses the cycle until the focus is cleared or another piece is clicked. only one cycle is focused at a time.
+analytics draws a move only while its whole path is in view; moves involving stickers the camera cannot see appear as the user rotates the camera. all paths and orientation marks are dimmed by default. hovering a piece focuses its permutation cycle: the cycle is drawn at full strength and the rest of the cube fades. clicking focuses the cycle until the focus is cleared or another piece is clicked, and hides every other path and orientation mark. only one cycle is focused at a time.
 
 every piece whose orientation changed carries a mark in analytics, including pieces whose appearance does not change, such as a center turned in place. there is no switch for marks. visible center stickers also carry a subtle orientation tick on the cube itself so center rotation stays visible when analytics is off; in analytics, rotated centers show isometric curved rotation arcs (one 90° arc for quarter turns, twin symmetric arcs for 180° half turns). each puzzle defines meaningful orientation states and suitable marks; this is not a center-only or 3×3×3-only feature.
 

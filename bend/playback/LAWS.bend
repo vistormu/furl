@@ -13,7 +13,7 @@ law same_refl:
 law init_state:
   {M.init() == M.State{0n, 0n, 0n, False{}, True{}, False{}, M.PlaybackTab{}, False{}, 1n} : M.PlaybackState}
 
-law edit_valid_resets:
+law edit_valid_keeps_cursor:
   for v: Nat
   for c: Nat
   for l: Nat
@@ -24,7 +24,7 @@ law edit_valid_resets:
   for si: Bool
   for sp: Nat
   for nl: Nat
-  {M.edit_valid(M.State{v, c, l, p, ok, st, tab, si, sp}, nl) == M.State{1n+v, 0n, nl, False{}, True{}, False{}, tab, si, sp} : M.PlaybackState}
+  {M.edit_valid(M.State{v, c, l, p, ok, st, tab, si, sp}, nl) == M.State{1n+v, M.clamp(c, nl), nl, False{}, True{}, False{}, tab, si, sp} : M.PlaybackState}
 
 law edit_invalid_marks_stale:
   for v: Nat
@@ -272,7 +272,7 @@ law set_simplified_valid:
   for sp: Nat
   for enabled: Bool
   for nl: Nat
-  {M.set_simplified(M.State{v, c, l, p, True{}, st, tab, si, sp}, enabled, nl) == M.State{1n+v, 0n, nl, False{}, True{}, st, tab, enabled, sp} : M.PlaybackState}
+  {M.set_simplified(M.State{v, c, l, p, True{}, st, tab, si, sp}, enabled, nl) == M.State{1n+v, M.keep_step(M.same(c, l), c, nl), nl, False{}, True{}, st, tab, enabled, sp} : M.PlaybackState}
 
 law set_simplified_invalid_noop:
   for v: Nat

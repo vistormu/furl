@@ -110,10 +110,10 @@ def speed_index(+s: PlaybackState) -> Nat:
 def init() -> PlaybackState:
   State{0n, 0n, 0n, False{}, True{}, False{}, PlaybackTab{}, False{}, default_speed_index()}
 
-# Valid input: pause, restart from the start of the new sequence and clear the out-of-date mark.
-def edit_valid(+s: PlaybackState, new_length: Nat) -> PlaybackState:
+# Valid input: pause, keep the cursor (clamped to the new length so a shorter sequence shows its last step) and clear the out-of-date mark.
+def edit_valid(+s: PlaybackState, +new_length: Nat) -> PlaybackState:
   match s:
-    case State{+v, +c, +l, +p, +ok, +st, +tab, +si, +sp}: State{1n+v, 0n, new_length, False{}, True{}, False{}, tab, si, sp}
+    case State{+v, +c, +l, +p, +ok, +st, +tab, +si, +sp}: State{1n+v, clamp(c, new_length), new_length, False{}, True{}, False{}, tab, si, sp}
 
 # Invalid input: pause and keep the last valid cursor and length visible, marked out of date.
 def edit_invalid(+s: PlaybackState) -> PlaybackState:
@@ -168,11 +168,17 @@ def switch_tab(+s: PlaybackState, to: Tab) -> PlaybackState:
   match s:
     case State{+v, +c, +l, +p, +ok, +st, +tab, +si, +sp}: State{1n+v, c, l, False{}, ok, st, to, si, sp}
 
-def simplify_changed(+s: PlaybackState, enabled: Bool, new_length: Nat) -> PlaybackState:
-  match s:
-    case State{+v, +c, +l, +p, +ok, +st, +tab, +si, +sp}: State{1n+v, 0n, new_length, False{}, ok, st, tab, enabled, sp}
+# Simplify swaps the turn list under the cursor: the end stays the end (same final state), any other step is clamped.
+def keep_step(at_end: Bool, c: Nat, +new_length: Nat) -> Nat:
+  match at_end:
+    case True{}: new_length
+    case False{}: clamp(c, new_length)
 
-def set_simplified(+s: PlaybackState, enabled: Bool, new_length: Nat) -> PlaybackState:
+def simplify_changed(+s: PlaybackState, enabled: Bool, +new_length: Nat) -> PlaybackState:
+  match s:
+    case State{+v, +c, +l, +p, +ok, +st, +tab, +si, +sp}: State{1n+v, keep_step(same(c, l), c, new_length), new_length, False{}, ok, st, tab, enabled, sp}
+
+def set_simplified(+s: PlaybackState, enabled: Bool, +new_length: Nat) -> PlaybackState:
   when_valid(valid(s), s, simplify_changed(s, enabled, new_length))
 
 def set_speed(+s: PlaybackState, index: Nat) -> PlaybackState:

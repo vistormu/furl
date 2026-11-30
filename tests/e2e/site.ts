@@ -98,10 +98,13 @@ async function puzzlesAndSetup(page: Page, url: string) {
   await go(page, url, 'puzzles');
   assert.equal(await crumbs(page), 'you are here: furl » puzzles');
   const tiles = page.locator('.tile');
-  assert.equal(await tiles.count(), 2);
-  assert.deepEqual((await tiles.allInnerTexts()).map(t => t.trim()), ['3×3×3', '3×3×2'], 'each puzzle tile shows only its name');
+  assert.deepEqual(await page.locator('.puzzle-category h2').allInnerTexts(), ['nxnxn', 'cuboids', '3x3x3 modifications']);
+  const named = async (category: string) => (await page.getByRole('region', {name: category}).locator('.tile').allInnerTexts()).map(t => t.trim());
+  assert.deepEqual(await named('nxnxn'), ['3×3×3'], 'each puzzle tile shows only its name');
+  assert.deepEqual(await named('cuboids'), ['3×3×2']);
+  assert.deepEqual(await named('3x3x3 modifications'), ['super 3×3×3', 'mixup 3×3×3']);
   assert.equal(await tiles.first().locator('.thumb-well').count(), 1);
-  assert.equal(await columns(page, '.puzzles .grid'), mobile ? 2 : 3);
+  assert.equal(await columns(page, '.puzzle-category .grid'), mobile ? 2 : 3);
   await tiles.first().click();
   await page.waitForURL(/\/puzzles\/3x3x3\/setup$/);
   await page.locator('.prim-row').first().waitFor();
@@ -223,6 +226,21 @@ async function workspaceUsesSetup(page: Page, url: string, wsPath: string) {
   await app.waitExpansion('top flip');
   await app.button('Next turn').click();
   await app.button('Next turn').click();
+  assert.equal(await app.step(), '02/02');
+  // each open sequence keeps its own position across tab switches
+  await page.getByRole('button', {name: 'new sequence', exact: true}).click();
+  await app.type("R U R'");
+  await app.waitExpansion("R U R'");
+  await app.button('Go to end').click();
+  assert.equal(await app.step(), '03/03');
+  await app.button('Previous turn').click();
+  const tabButton = () => page.locator('.sequence-tabs .seq-tab-btn').first();
+  await tabButton().click();
+  assert.equal(await app.editor.inputValue(), 'top flip');
+  assert.equal(await app.step(), '02/02', 'the first sequence keeps its position');
+  await tabButton().click();
+  assert.equal(await app.step(), '02/03', 'the second sequence keeps its position');
+  await tabButton().click();
   assert.equal(await app.step(), '02/02');
   // a second workspace keeps its own tabs
   await go(page, url, 'puzzles/3x3x3/setup');

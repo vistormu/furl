@@ -178,9 +178,9 @@ export function createSuperVisualSpec(): PuzzleVisualSpec {
     if (progress > 0) {
       const angle = spec.sign * (turn.move.reversed ? -1 : 1) * turn.move.amount * ((2 * Math.PI) / spec.order) * progress;
       const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(...spec.axisVec), angle);
-      // only what the turn carries rotates: the outer ring for U/D (the 0-type inner circle and its centre stay put)
+      // only what the turn carries rotates: U/D turn their outer ring, E turns both 0-type circles with the middle slice
       for (const {pose, orbit, slot} of resting.values())
-        if (turnedSlots(turn.move.family, orbit)[slot]) {
+        if (turnedSlots(state, turn.move.family, orbit)[slot]) {
           pose.position.applyQuaternion(q);
           pose.quaternion.premultiply(q);
         }

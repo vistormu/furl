@@ -160,6 +160,17 @@ describe('composer text', () => {
     const e = firstError('F\n$a = R (U\nD');
     expect([e.code, e.start, e.end, e.incomplete]).toEqual(['missing-close', 11, 11, true]);
   });
+  test('# starts a comment to the end of its line, in definitions and in the sequence', () => {
+    expect(text("# sune\n$a = R U R' # setup, with $b and ( inside\n$a U # done\n# trailing")).toBe("R U R' U");
+    expect(text('R#U\nF')).toBe('R F');
+    expect(text('# $a = R\nU')).toBe('U');
+    const e = firstError('# note\nR (U');
+    expect([e.code, e.start, e.end]).toEqual(['missing-close', 11, 11]);
+    const input = '$a = R # x [\nU # y';
+    expect(tokenizeForHighlight(input).map(t => `${t.kind}:${input.slice(t.start, t.end)}`)).toEqual([
+      'definition:$a', 'assign:=', 'move:R', 'comment:# x [', 'move:U', 'comment:# y',
+    ]);
+  });
   test('a definition line may be empty and is then an empty sequence', () => {
     expect(text('$a =\n$a R')).toBe('R');
   });

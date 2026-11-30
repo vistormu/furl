@@ -29,7 +29,7 @@ law('init_state', {}, [], '{M.init() == M.State{0n, 0n, 0n, False{}, True{}, Fal
 laws = laws.replace(/\nlaw init_state:\n(?:  for .*\n)+/, '\nlaw init_state:\n');
 proof = proof.replace(/def L\.init_state\([^)]*\)/, 'def L.init_state()');
 
-law('edit_valid_resets', {}, ['nl'], eq(`M.edit_valid(${st()}, nl)`, `M.State{1n+v, 0n, nl, ${F}, ${T}, ${F}, tab, si, sp}`));
+law('edit_valid_keeps_cursor', {}, ['nl'], eq(`M.edit_valid(${st()}, nl)`, `M.State{1n+v, M.clamp(c, nl), nl, ${F}, ${T}, ${F}, tab, si, sp}`));
 law('edit_invalid_marks_stale', {}, [], eq(`M.edit_invalid(${st()})`, `M.State{1n+v, c, l, ${F}, ${F}, ${T}, tab, si, sp}`));
 law('switch_tab_pauses_keeps_cursor', {}, ['to'], eq(`M.switch_tab(${st()}, to)`, `M.State{1n+v, c, l, ${F}, ok, st, to, si, sp}`));
 law('complete_invalid_noop', {ok: F}, ['ev', 'nc'], eq(`M.complete_step(${st({ok: F})}, ev, nc)`, st({ok: F})));
@@ -52,7 +52,7 @@ law('reset_invalid_noop', {ok: F}, [], eq(`M.reset(${st({ok: F})})`, st({ok: F})
 law('pause_bumps_version', {}, [], eq(`M.pause(${st()})`, `M.State{1n+v, M.clamp(c, l), l, ${F}, ok, st, tab, si, sp}`));
 law('play_invalid_noop', {ok: F}, [], eq(`M.play(${st({ok: F})})`, st({ok: F})));
 law('play_empty_noop', {l: '0n'}, [], eq(`M.play(${st({l: '0n'})})`, st({l: '0n'})), 'match ok:\n  case False{}: {==}\n  case True{}: {==}');
-law('set_simplified_valid', {ok: T}, ['enabled', 'nl'], eq(`M.set_simplified(${st({ok: T})}, enabled, nl)`, `M.State{1n+v, 0n, nl, ${F}, ${T}, st, tab, enabled, sp}`));
+law('set_simplified_valid', {ok: T}, ['enabled', 'nl'], eq(`M.set_simplified(${st({ok: T})}, enabled, nl)`, `M.State{1n+v, M.keep_step(M.same(c, l), c, nl), nl, ${F}, ${T}, st, tab, enabled, sp}`));
 law('set_simplified_invalid_noop', {ok: F}, ['enabled', 'nl'], eq(`M.set_simplified(${st({ok: F})}, enabled, nl)`, st({ok: F})));
 await Bun.write(join(import.meta.dir, 'LAWS.bend'), laws);
 await Bun.write(join(import.meta.dir, 'PROOF.bend'), proof);

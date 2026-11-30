@@ -169,6 +169,7 @@ export function registerDominoRenderer(factory: (options: PuzzleRendererOptions)
 export const CUBOID_3X3X2: PuzzleDefinition = Object.freeze({
   id: '3x3x2',
   name: '3×3×2',
+  category: 'cuboids',
   defaultWorkspaceName: 'my 3×3×2',
   defaultBackground: '#eef6e7',
   defaultView: 'iso-ufr',

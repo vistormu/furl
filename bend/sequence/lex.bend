@@ -62,7 +62,7 @@ type LexMode is Data:
   NameLex{reversed: String, start: Nat, end: Nat}
   MoveLex{reversed: String, start: Nat, end: Nat}
   MoveAmountLex{reversed: String, count: Nat, start: Nat, end: Nat}
-  CountLex{count: Nat, start: Nat, end: Nat}
+  CountLex{reversed: String, count: Nat, start: Nat, end: Nat}
 
 type LexState is Data:
   Scanning{runes: Runes, mode: LexMode, reversed: Tokens}
@@ -80,11 +80,11 @@ def lex_finish(mode: LexMode, reversed: Tokens, eof: Nat) -> LexResult:
     case NameLex{text, start, end}: Lexed{reverse_tokens(Tokens{NameToken{String.reverse(text), start, end}, reversed}, NoTokens{})}
     case MoveLex{text, start, end}: Lexed{reverse_tokens(Tokens{MoveToken{String.reverse(text), 1n, start, end}, reversed}, NoTokens{})}
     case MoveAmountLex{text, n, start, end}: Lexed{reverse_tokens(Tokens{MoveToken{String.reverse(text), n, start, end}, reversed}, NoTokens{})}
-    case CountLex{n, start, end}: Lexed{reverse_tokens(Tokens{CountToken{n, start, end}, reversed}, NoTokens{})}
+    case CountLex{text, n, start, end}: Lexed{reverse_tokens(Tokens{CountToken{n, start, end}, reversed}, NoTokens{})}
 
-def counted(ok: Bool, n: Nat, start: Nat, end: Nat, tail: Runes, tokens: Tokens) -> LexState:
+def counted(ok: Bool, text: String, n: Nat, start: Nat, end: Nat, tail: Runes, tokens: Tokens) -> LexState:
   match ok:
-    case True{}: Scanning{tail, CountLex{n, start, end}, tokens}
+    case True{}: Scanning{tail, CountLex{text, n, start, end}, tokens}
     case False{}: LexError{Diagnostic{NumericLimit{}, start, end, False{}}}
 
 def move_counted(ok: Bool, text: String, n: Nat, start: Nat, end: Nat, tail: Runes, tokens: Tokens) -> LexState:
@@ -96,7 +96,7 @@ def lex_step(mode: LexMode, rune: Rune, tail: Runes, tokens: Tokens) -> LexState
   match mode rune:
     case IdleLex{} Rune{c, SpaceRune{}, start, end}: Scanning{tail, IdleLex{}, tokens}
     case IdleLex{} Rune{c, LetterRune{}, start, end}: Scanning{tail, MoveLex{Char.show(c), start, end}, tokens}
-    case IdleLex{} Rune{c, DigitRune{n}, start, end}: Scanning{tail, CountLex{n, start, end}, tokens}
+    case IdleLex{} Rune{c, DigitRune{n}, start, end}: Scanning{tail, CountLex{Char.show(c), n, start, end}, tokens}
     case IdleLex{} Rune{c, DollarRune{}, start, end}: Scanning{tail, AwaitName{start}, tokens}
     case IdleLex{} Rune{c, MarkRune{mark}, start, end}: Scanning{tail, IdleLex{}, Tokens{MarkToken{mark, start, end}, tokens}}
     case IdleLex{} Rune{c, kind, start, end}: LexError{Diagnostic{BadCharacter{}, start, end, False{}}}
@@ -111,8 +111,9 @@ def lex_step(mode: LexMode, rune: Rune, tail: Runes, tokens: Tokens) -> LexState
     case MoveAmountLex{text, +n, start, previous} Rune{c, DigitRune{+digit}, at, end}: move_counted(Nat.is_le(Nat.add(Nat.mul(n, 10n), digit), 1000000n), text, Nat.add(Nat.mul(n, 10n), digit), start, end, tail, tokens)
     case MoveAmountLex{text, n, start, previous} rune: Scanning{Runes{rune, tail}, IdleLex{}, Tokens{MoveToken{String.reverse(text), n, start, previous}, tokens}}
     case MoveLex{text, start, previous} rune: Scanning{Runes{rune, tail}, IdleLex{}, Tokens{MoveToken{String.reverse(text), 1n, start, previous}, tokens}}
-    case CountLex{+n, +start, previous} Rune{c, DigitRune{+digit}, at, +end}: counted(Nat.is_le(Nat.add(Nat.mul(n, 10n), digit), 10000n), Nat.add(Nat.mul(n, 10n), digit), start, end, tail, tokens)
-    case CountLex{n, start, previous} rune: Scanning{Runes{rune, tail}, IdleLex{}, Tokens{CountToken{n, start, previous}, tokens}}
+    case CountLex{text, +n, +start, previous} Rune{c, DigitRune{+digit}, at, +end}: counted(Nat.is_le(Nat.add(Nat.mul(n, 10n), digit), 10000n), SCon{c, text}, Nat.add(Nat.mul(n, 10n), digit), start, end, tail, tokens)
+    case CountLex{text, n, start, previous} Rune{c, LetterRune{}, at, end}: Scanning{tail, MoveLex{SCon{c, text}, start, end}, tokens}
+    case CountLex{text, n, start, previous} rune: Scanning{Runes{rune, tail}, IdleLex{}, Tokens{CountToken{n, start, previous}, tokens}}
 
 def lex_loop(work: Nat, state: LexState, +eof: Nat) -> LexResult:
   match work state:

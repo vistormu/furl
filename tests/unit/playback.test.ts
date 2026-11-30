@@ -20,7 +20,7 @@ describe('playback transitions', () => {
     s = scrub(s, 3);
     s = play(s);
     const edited = editValid(s, 7);
-    expect(edited).toEqual({...s, editVersion: s.editVersion + 1, cursor: 0, length: 7, playing: false, valid: true, stale: false});
+    expect(edited).toEqual({...s, editVersion: s.editVersion + 1, cursor: 3, length: 7, playing: false, valid: true, stale: false});
   });
 
   test('an invalid edit pauses, keeps the last valid cursor and marks the cube stale', () => {
@@ -28,7 +28,8 @@ describe('playback transitions', () => {
     const playing = play(s);
     const bad = editInvalid(playing);
     expect(bad).toMatchObject({cursor: 3, length: 5, playing: false, valid: false, stale: true, editVersion: playing.editVersion + 1});
-    expect(editValid(bad, 4)).toMatchObject({valid: true, stale: false, cursor: 0, length: 4});
+    expect(editValid(bad, 4)).toMatchObject({valid: true, stale: false, cursor: 3, length: 4});
+    expect(editValid(bad, 2)).toMatchObject({cursor: 2, length: 2});
   });
 
   test('play, pause and toggle', () => {
@@ -87,11 +88,12 @@ describe('playback transitions', () => {
     expect(switchTab(analytics, 'playback')).toMatchObject({tab: 'playback', cursor: 3});
   });
 
-  test('simplify toggle restarts, bumps the version and is ignored while invalid', () => {
+  test('simplify toggle keeps the step (the end stays the end), bumps the version and is ignored while invalid', () => {
     const s = play(scrub(ready(5), 3));
     const simple = setSimplified(s, true, 2);
-    expect(simple).toEqual({...s, simplified: true, cursor: 0, length: 2, playing: false, editVersion: s.editVersion + 1});
-    expect(setSimplified(simple, false, 5)).toMatchObject({simplified: false, length: 5, cursor: 0});
+    expect(simple).toEqual({...s, simplified: true, cursor: 2, length: 2, playing: false, editVersion: s.editVersion + 1});
+    expect(setSimplified(simple, false, 5)).toMatchObject({simplified: false, length: 5, cursor: 5});
+    expect(setSimplified(scrub(ready(5), 1), true, 3)).toMatchObject({cursor: 1, length: 3});
     const bad = editInvalid(s);
     expect(setSimplified(bad, true, 2)).toEqual(bad);
   });

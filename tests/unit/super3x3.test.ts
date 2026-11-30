@@ -1,7 +1,7 @@
 import {describe, expect, test} from 'bun:test';
 import * as THREE from 'three';
 import {
-  analyzeEffectSuper, applyMoveSuper, applyMovesSuper, buildCatalog, checkMoveSuper, compileLibrary, composerSource, CUBE_3X3X3, CUBOID_3X3X2, defaultCatalog,
+  analyzeEffectSuper, applyMoveSuper, applyMovesSuper, buildCatalog, checkMoveSuper, circleAxis, compileLibrary, composerSource, CUBE_3X3X3, CUBOID_3X3X2, defaultCatalog,
   formatPhysicalMove, getPuzzle, IllegalSuperMoveError, legalMove, mapSuperMove, PIECE_BY_ID_SUPER, PIECES_SUPER, PUZZLES, resolveWorkspaceMoves,
   simplifySuper, SOLVED_SUPER, SPLIT_EDGE_COUNT, statesEqualSuper, SUPER_3X3X3, SUPER_FAMILIES, SUPER_ORBITS, unmapSuperMove, validateMoves, type Move,
   type PuzzleState,
@@ -22,14 +22,15 @@ function notation(text: string): Move[] {
 }
 const play = (text: string, from: PuzzleState = SOLVED_SUPER) => applyMovesSuper(from, notation(text));
 const SOLVED_PIECES = [0, 1, 2, 3, 4, 5, 6, 7];
+const CENTER_INDEX = {U: 0, L: 1, F: 2, R: 3, B: 4, D: 5} as const;
 
 /** Deterministic pseudo-random numbers. */
 function rng(seed: number) {
   let s = seed >>> 0;
   return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 2 ** 32);
 }
-/** A random playable sequence: at each step any turn the puzzle currently allows (with a lean toward same-axis repeats). */
-function randomLegal(length: number, seed: number): Move[] {
+/** A random playable sequence: at each step any turn the puzzle currently allows (optionally only of `families`). */
+function randomLegal(length: number, seed: number, families?: readonly number[]): Move[] {
   const next = rng(seed);
   const moves: Move[] = [];
   let state = SOLVED_SUPER;
@@ -37,6 +38,7 @@ function randomLegal(length: number, seed: number): Move[] {
     const family = Math.floor(next() * SUPER_FAMILIES.length);
     const spec = SUPER_FAMILIES[family]!;
     const move: Move = {family, amount: 1 + Math.floor(next() * 3), reversed: next() < 0.5};
+    if (families && !families.includes(family)) continue;
     if (spec.order === 2 && move.amount > 2) continue;
     if (!checkMoveSuper(state, move).ok) continue;
     moves.push(move);
@@ -67,7 +69,7 @@ describe('super 3×3×3', () => {
   test('is registered everywhere with its contract identity', () => {
     expect(getPuzzle('super-3x3x3')).toBe(P);
     expect(getBuiltinPuzzle('super-3x3x3')).toBe(P);
-    expect(PUZZLES.map(p => p.id)).toEqual(['3x3x3', '3x3x2', 'super-3x3x3', 'mixup-3x3x3']);
+    expect(PUZZLES.map(p => p.id).slice(0, 4)).toEqual(['3x3x3', '3x3x2', 'super-3x3x3', 'mixup-3x3x3']);
     expect(P).toMatchObject({
       id: 'super-3x3x3', name: 'super 3×3×3', defaultWorkspaceName: 'my super 3×3×3', defaultBackground: '#f3e8fa', defaultView: 'iso-ufr',
       views: CUBOID_VIEWS, thumbnailSequence: "U R2 U' R2", heroSequence: "U R2 U' R2",
@@ -113,12 +115,16 @@ describe('super 3×3×3', () => {
 
   test('legal moves cover each family and follow the notation table', () => {
     expect(legalMove(P, 'R2')).toMatchObject({family: fam('R'), amount: 2, order: 4});
-    expect(legalMove(P, 'M2')).toMatchObject({family: fam('M2'), amount: 1, order: 2});
-    expect(legalMove(P, 'x2')).toMatchObject({amount: 1, order: 2});
-    expect(P.familyCount).toBe(14);
-    expect(P.familyOrder(fam('U'))).toBe(4);
-    expect(P.familyOrder(fam('S2'))).toBe(2);
-    expect(Object.keys(buildCatalog(P, P.defaultPrimitives)).sort()).toEqual(['B', 'D', 'Dw', 'E', 'F', 'L', 'M', 'R', 'S', 'U', 'Uw', 'x', 'y', 'z']);
+    expect(legalMove(P, 'M')).toMatchObject({family: fam('M'), amount: 1, order: 4});
+    expect(legalMove(P, 'M2')).toMatchObject({family: fam('M'), amount: 2, order: 4});
+    expect(legalMove(P, 'S2')).toMatchObject({family: fam('S'), amount: 2, order: 4});
+    expect(legalMove(P, 'x2')).toMatchObject({family: fam('x'), amount: 2, order: 4});
+    expect(legalMove(P, 'Rw')).toMatchObject({family: fam('Rw'), amount: 1, order: 4});
+    expect(P.familyCount).toBe(18);
+    expect(SUPER_FAMILIES.every(f => f.order === 4)).toBe(true);
+    expect(Object.keys(buildCatalog(P, P.defaultPrimitives)).sort()).toEqual(
+      ['B', 'Bw', 'D', 'Dw', 'E', 'F', 'Fw', 'L', 'Lw', 'M', 'R', 'Rw', 'S', 'U', 'Uw', 'x', 'y', 'z'],
+    );
   });
 
   test('R and F turns move pieces as on a 3×3×3, carrying inner wedges and petals with their slab', () => {
@@ -137,9 +143,7 @@ describe('super 3×3×3', () => {
     expect(f.CORNERS!.orientation.filter(o => o !== 0)).toHaveLength(4);
     expect(f.INNER_CORNERS!.pieces).toEqual(f.CORNERS!.pieces);
     expectInvariants(f);
-    // equator and rotations carry everything of their layers
-    expectInvariants(play('E'));
-    expect(play('E').INNER_EDGES!.pieces).toEqual(SOLVED_SUPER.INNER_EDGES!.pieces);
+    // rotations carry everything
     expectInvariants(play('y'));
   });
 
@@ -161,14 +165,88 @@ describe('super 3×3×3', () => {
       expect(turned.CENTERS).toEqual(scrambled.CENTERS);
     });
 
-    test('Uw and Dw carry the equator (its centres and edges) with the ring but not the inner circle', () => {
+    test('E turns both circles with the middle slice, since the circle centres are fixed to the core', () => {
+      for (const t of ['E', "E'", 'E2']) {
+        const s = play(t);
+        expect(s.CORNERS).toEqual(SOLVED_SUPER.CORNERS);
+        expect(s.EDGES!.pieces.slice(0, 8)).toEqual(SOLVED_PIECES);
+        expect(s.INNER_CORNERS!.pieces).not.toEqual(SOLVED_PIECES);
+        expect(s.INNER_EDGES!.pieces.slice(0, 8)).not.toEqual(SOLVED_PIECES);
+        expect(s.CENTERS!.orientation[0]).not.toBe(0);
+        expect(s.CENTERS!.orientation[5]).not.toBe(0);
+      }
+      // E is U D' y' with the rings held: the circles and the middle slice turn, the rings stay
+      expect(statesEqualSuper(play('E'), play("U D' y'"))).toBe(true);
+      const e = play('E');
+      expect(e.INNER_CORNERS!.orientation.every(o => o === 0)).toBe(true);
+      expect(e.INNER_EDGES!.orientation.every(o => o === 0)).toBe(true);
+    });
+
+    test('Uw and Dw turn everything but the opposite ring', () => {
       const uw = play('Uw');
       expect(statesEqualSuper(uw, play("U E'"))).toBe(true);
+      expect(statesEqualSuper(uw, play('D y'))).toBe(true);
       expect(statesEqualSuper(play('Dw'), play('D E'))).toBe(true);
+      expect(statesEqualSuper(play('Dw'), play("U y'"))).toBe(true);
       expect(uw.CENTERS!.pieces).toEqual([0, 2, 3, 4, 1, 5]);
-      expect(uw.INNER_CORNERS).toEqual(SOLVED_SUPER.INNER_CORNERS);
-      expect(uw.CENTERS!.pieces[0]).toBe(0);
-      expect(uw.CENTERS!.orientation[0]).toBe(0);
+      expect(uw.INNER_CORNERS!.pieces).not.toEqual(SOLVED_PIECES);
+      expect(uw.CENTERS!.orientation[0]).not.toBe(0);
+    });
+
+    test('a quarter M moves the circle centres to F and B; a face then turns as a whole layer unless its centre is a circle centre', () => {
+      const m = play('M');
+      expectInvariants(m);
+      expect(circleAxis(m)).toBe(2);
+      expect(m.CENTERS!.pieces[CENTER_INDEX.F]).toBe(0);
+      // U now holds the old B centre, so U turns the whole layer, wedges and petals included
+      expect(validateMoves(P, notation('M U')).ok).toBe(true);
+      const mu = play('M U');
+      expectInvariants(mu);
+      expect(mu.INNER_CORNERS!.pieces).toEqual(mu.CORNERS!.pieces);
+      expect(statesEqualSuper(play("M U M'"), applyMovesSuper(SOLVED_SUPER, notation("M U M'")))).toBe(true);
+      // F holds the U circle centre, whose circle is not formed on F
+      const blocked = validateMoves(P, notation('M F'));
+      expect(blocked.ok).toBe(false);
+      if (!blocked.ok) expect(blocked.reason).toContain('front circle is not aligned');
+      expect(validateMoves(P, notation('M B')).ok).toBe(false);
+      // R and L stay plain, and M2 brings the circles back onto U and D
+      expect(validateMoves(P, notation('M R L')).ok).toBe(true);
+      expect(circleAxis(play('M2'))).toBe(1);
+      expect(validateMoves(P, notation('M2 U D')).ok).toBe(true);
+      // S moves them to R and L the same way
+      expect(circleAxis(play('S'))).toBe(0);
+      expect(validateMoves(P, notation('S R')).ok).toBe(false);
+      expect(validateMoves(P, notation('S U')).ok).toBe(true);
+    });
+
+    test('quarter x and z carry the circles intact; side wide turns split them like M and S', () => {
+      expect(circleAxis(play('x'))).toBe(2);
+      expect(circleAxis(play('z'))).toBe(0);
+      expect(statesEqualSuper(play('x'), play("R M' L'"))).toBe(true);
+      expect(statesEqualSuper(play('z'), play("F S B'"))).toBe(true);
+      // after x the D circle sits whole on F, so F turns its ring; R then twists it off
+      expect(validateMoves(P, notation("x F B U D")).ok).toBe(true);
+      const xr = validateMoves(P, notation('x R F'));
+      expect(xr.ok).toBe(false);
+      if (!xr.ok) expect(xr.reason).toContain('front circle is not aligned');
+      // Rw is R M': it leaves a plain centre on U and a split circle on F
+      expect(statesEqualSuper(play('Rw'), play("R M'"))).toBe(true);
+      expect(statesEqualSuper(play('Fw'), play('F S'))).toBe(true);
+      expect(validateMoves(P, notation('Rw U')).ok).toBe(true);
+      expect(validateMoves(P, notation('Rw F')).ok).toBe(false);
+      for (const t of ['Rw', 'Lw', 'Fw', 'Bw', 'x', 'z']) expectInvariants(play(t));
+    });
+
+    test('wherever the circle centres sit, only turns about their axis can be blocked', () => {
+      // after M and a quarter y they sit on R and L: E and U are plain turns there, R is a ring turn
+      const my = play('M y');
+      expect(circleAxis(my)).toBe(0);
+      expect(validateMoves(P, notation('M y E U')).ok).toBe(true);
+      expect(validateMoves(P, notation('M y R')).ok).toBe(false);
+      // a zero net turn of a blocked face is never blocked
+      const s = play('M');
+      expect(checkMoveSuper(s, {family: fam('F'), amount: 1, reversed: false}).ok).toBe(false);
+      expect(checkMoveSuper(s, {family: fam('F'), amount: 4, reversed: false}).ok).toBe(true);
     });
 
     test('whole-puzzle y turns the U/D centres (they are 0-type only against U and D)', () => {
@@ -196,10 +274,14 @@ describe('super 3×3×3', () => {
     test.each([
       ['R U', 1, 'top circle is not aligned'],
       ['F D', 1, 'bottom circle is not aligned'],
-      ['R Uw', 1, 'top circle is not aligned'],
-      ['F Dw', 1, 'bottom circle is not aligned'],
+      ['R Uw', 1, 'bottom circle is not aligned'],
+      ['F Dw', 1, 'top circle is not aligned'],
       ['R U2', 1, 'top circle is not aligned'],
       ['E F U', 2, 'top circle is not aligned'],
+      ['R E', 1, 'circle is not aligned'],
+      ["F E'", 1, 'circle is not aligned'],
+      ['M F', 1, 'front circle is not aligned'],
+      ["S' L", 1, 'left circle is not aligned'],
     ])('%s is blocked at step index %i', (text, index, reason) => {
       const moves = notation(text);
       const result = validateMoves(P, moves);
@@ -220,11 +302,15 @@ describe('super 3×3×3', () => {
       expect(c.ok).toBe(false);
     });
 
-    test('every always-legal family turns in any state', () => {
-      const scrambled = applyMovesSuper(SOLVED_SUPER, randomLegal(40, 7));
+    test('with the circles on U and D, every turn off their axis and every rotation turns in any state', () => {
+      // turns about U/D and side face turns keep the circle centres on U and D
+      const homeAxis = SUPER_FAMILIES.flatMap((f, i) => (f.axisIndex === 1 || f.group === 'face-side' ? [i] : []));
+      const scrambled = applyMovesSuper(SOLVED_SUPER, [...randomLegal(40, 7, homeAxis), ...notation('M2 S2')]);
+      expect(circleAxis(scrambled)).toBe(1);
       const bent = play('R F', scrambled);
       expect(checkMoveSuper(bent, {family: fam('U'), amount: 1, reversed: false}).ok).toBe(false);
-      for (const id of ['R', 'L', 'F', 'B', 'E', 'M2', 'S2', 'y', 'x2', 'z2']) {
+      expect(checkMoveSuper(bent, {family: fam('E'), amount: 1, reversed: false}).ok).toBe(false);
+      for (const id of ['R', 'L', 'F', 'B', 'Rw', 'Lw', 'Fw', 'Bw', 'M', 'S', 'y', 'x', 'z']) {
         for (const amount of [1, 2, 3]) {
           const move: Move = {family: fam(id), amount, reversed: amount === 3};
           expect(checkMoveSuper(bent, move).ok).toBe(true);
@@ -235,7 +321,7 @@ describe('super 3×3×3', () => {
       expect(checkMoveSuper(bent, {family: fam('U'), amount: 4, reversed: false}).ok).toBe(true);
     });
 
-    test.each(['R2 U', 'R2 U R2 U2', 'R2 D', 'L2 Uw', 'R R2 R U', "R R' U", "F F' D", 'x U', 'y U D', 'z U', 'M U D', 'S Uw Dw', 'E U', "R2 U' R2 U"])(
+    test.each(['R2 U', 'R2 U R2 U2', 'R2 D', 'L2 Uw', 'R R2 R U', "R R' U", "F F' D", 'x U', 'y U D', 'z U', 'M2 U D', 'S2 Uw Dw', 'E U', "R2 U' R2 U", 'M U', "M U M'", 'R2 E', "U R2 U' Dw"])(
       '%s stays playable',
       text => {
         expect(validateMoves(P, notation(text))).toEqual({ok: true});
@@ -279,7 +365,8 @@ describe('super 3×3×3', () => {
       expect(simplifySuper(notation('R R'))).toEqual(notation('R2'));
       expect(simplifySuper(notation('U U U'))).toEqual(notation("U'"));
       expect(simplifySuper(notation("U D U'"))).toEqual(notation('D'));
-      expect(simplifySuper(notation('M M R'))).toEqual(notation('R'));
+      expect(simplifySuper(notation('M M R'))).toEqual(notation('R M2'));
+      expect(simplifySuper(notation("M R M'"))).toEqual(notation('R'));
       expect(simplifySuper([])).toEqual([]);
     });
 
@@ -334,8 +421,9 @@ describe('super 3×3×3', () => {
       expect(mapSuperMove('bottom', {family: fam('U'), amount: 1, reversed: false})).toEqual({family: fam('D'), amount: 1, reversed: false});
       expect(mapSuperMove('bottom', {family: fam('y'), amount: 1, reversed: false})).toEqual({family: fam('y'), amount: 1, reversed: true});
       expect(mapSuperMove('iso-ufr', {family: fam('U'), amount: 2, reversed: true})).toEqual({family: fam('U'), amount: 2, reversed: true});
-      // an order-4 axis never turns into an order-2 one: wide turns stay wide, slices stay slices
-      expect(mapSuperMove('iso-ubl', {family: fam('M2'), amount: 1, reversed: false})).toEqual({family: fam('M2'), amount: 1, reversed: false});
+      // wide turns stay wide, slices stay slices; seen from the back M follows R
+      expect(mapSuperMove('iso-ubl', {family: fam('M'), amount: 1, reversed: false})).toEqual({family: fam('M'), amount: 1, reversed: true});
+      expect(mapSuperMove('iso-ubr', {family: fam('M'), amount: 1, reversed: false})).toMatchObject({family: fam('S')});
     });
 
     test('a view-relative sequence plays the conjugated physical moves', () => {
@@ -380,8 +468,8 @@ describe('super 3×3×3', () => {
     });
 
     test('a petal cycle among the ring slots is reported when the petals themselves swap', () => {
-      // M swaps the UF and DB petals
-      const analysis = analyzeEffectSuper(play('M'));
+      // M2 swaps the UF and DB petals
+      const analysis = analyzeEffectSuper(play('M2'));
       const petals = analysis.cycles.filter(c => c.orbit === 'INNER_EDGES');
       expect(petals.map(c => [...c.cycle].sort())).toEqual(expect.arrayContaining([[0, 6]]));
     });
@@ -468,6 +556,11 @@ describe('super 3×3×3', () => {
       expect(moved('INNER_CORNERS:0')).toBe(false);
       expect(moved('INNER_EDGES:1')).toBe(false);
       expect(moved('CENTERS:0')).toBe(false);
+      // E turns both circles with the middle slice, not the rings
+      const e = spec.computePoses(SOLVED_SUPER, {move: {family: fam('E'), amount: 1, reversed: false}, progress: 0.5});
+      const eMoved = (id: string) => !e.get(id)!.position.equals(solved.get(id)!.position) || e.get(id)!.quaternion.angleTo(solved.get(id)!.quaternion) > 1e-6;
+      for (const id of ['INNER_CORNERS:0', 'INNER_EDGES:4', 'CENTERS:0', 'CENTERS:5', 'EDGES:8']) expect(eMoved(id)).toBe(true);
+      for (const id of ['CORNERS:0', 'EDGES:1']) expect(eMoved(id)).toBe(false);
       const r = spec.computePoses(SOLVED_SUPER, {move: {family: fam('R'), amount: 1, reversed: false}, progress: 0.5});
       const rMoved = (id: string) => !r.get(id)!.position.equals(solved.get(id)!.position) || r.get(id)!.quaternion.angleTo(solved.get(id)!.quaternion) > 1e-6;
       for (const id of ['CORNERS:0', 'INNER_CORNERS:0', 'EDGES:1', 'INNER_EDGES:1', 'EDGES:8', 'CENTERS:3']) expect(rMoved(id)).toBe(true);

@@ -492,7 +492,9 @@ export class PuzzleSceneRenderer {
     const camera = this.camera.position;
     this.overlay.innerHTML =
       this.analytics && overlayVisible(this.analytics, !!this.turn, this.playing)
-        ? itemsToSvg(this.spec.computeOverlay(this.analytics.analysis, focus, camera), project)
+        ? itemsToSvg(this.spec.computeOverlay(this.analytics.analysis, focus, camera)
+          // a clicked (locked) piece shows only its own cycle and marks; hovering keeps the other paths dimmed
+          .filter(item => !this.selected || focus.size === 0 || item.focused), project)
         : '';
   }
 

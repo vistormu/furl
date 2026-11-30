@@ -22,7 +22,7 @@ def L.same_refl(n):
 def L.init_state():
   {==}
 
-def L.edit_valid_resets(v, c, l, p, ok, st, tab, si, sp, nl):
+def L.edit_valid_keeps_cursor(v, c, l, p, ok, st, tab, si, sp, nl):
   {==}
 
 def L.edit_invalid_marks_stale(v, c, l, p, ok, st, tab, si, sp):

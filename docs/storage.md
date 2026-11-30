@@ -65,3 +65,5 @@ homelab backups cover committed records, tombstones and processed-operation rece
 use a database-aware consistent snapshot, not an uncoordinated copy of the main SQLite file while WAL writes are active. the experiment verifies `VACUUM INTO` and restoration, including receipt replay after restoration. deployment must finish and verify a snapshot before making it available to the actual backup system.
 
 retention, schedule, tailnet/TLS routing, filesystem location and deployment packaging remain integration work. no real backup job or homelab service has been configured. the reference endpoints run only on loopback with temporary test data; they do not establish deployed authentication or operational durability.
+
+stored data (the local library, outbox and draft, and snapshots from the server) may name a puzzle this build no longer ships. such records are kept but not shown, so removing a puzzle never makes the library unreadable; new writes must still name a known puzzle.

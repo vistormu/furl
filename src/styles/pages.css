@@ -58,7 +58,6 @@ button.danger {
   background: var(--sticker-green);
 }
 .box.does h2,
-.box.puzzles h2,
 .box.primitives-box h2 {
   background: var(--color-blue);
 }
@@ -232,6 +231,19 @@ button.danger {
 }
 
 /* ---- puzzles and collection grids ---- */
+/* each puzzle category is its own window with a coloured title banner */
+.puzzle-category.category-nxnxn h2 {
+  background: var(--color-navy);
+}
+.puzzle-category.category-cuboids h2 {
+  background: var(--sticker-green);
+}
+.puzzle-category.category-3x3x3-modifications h2 {
+  background: #e0701a;
+}
+.puzzle-category > .grid.box-body {
+  display: grid;
+}
 .grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

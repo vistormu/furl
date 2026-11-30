@@ -123,20 +123,32 @@ export async function mountHome(ctx: PageContext): Promise<Page> {
 }
 
 export function mountPuzzles(ctx: PageContext): Page {
-  ctx.root.innerHTML = `<section class="box puzzles" aria-label="puzzles"><h2>puzzles</h2><div class="box-body"><div class="grid"></div></div></section>`;
-  const grid = ctx.root.querySelector('.grid')!;
-  for (const puzzle of D.PUZZLES) {
-    const link = document.createElement('a');
-    link.className = 'tile';
-    link.href = `/puzzles/${puzzle.id}/setup`;
-    link.dataset.link = '';
-    link.dataset.puzzle = puzzle.id;
-    link.append(thumbnailWell(puzzle, puzzle.defaultView, puzzle.defaultBackground));
-    const name = document.createElement('span');
-    name.className = 'tile-name';
-    name.textContent = puzzle.name;
-    link.append(name);
-    grid.append(link);
+  ctx.root.replaceChildren();
+  for (const category of D.PUZZLE_CATEGORIES) {
+    const puzzles = D.PUZZLES.filter(p => p.category === category).sort((a, b) => a.name.localeCompare(b.name, 'en', {numeric: true}));
+    if (!puzzles.length) continue;
+    const group = document.createElement('section');
+    group.className = `box puzzle-category category-${category.replace(/\W+/g, '-')}`;
+    group.setAttribute('aria-label', category);
+    const heading = document.createElement('h2');
+    heading.textContent = category;
+    const grid = document.createElement('div');
+    grid.className = 'grid box-body';
+    group.append(heading, grid);
+    ctx.root.append(group);
+    for (const puzzle of puzzles) {
+      const link = document.createElement('a');
+      link.className = 'tile';
+      link.href = `/puzzles/${puzzle.id}/setup`;
+      link.dataset.link = '';
+      link.dataset.puzzle = puzzle.id;
+      link.append(thumbnailWell(puzzle, puzzle.defaultView, puzzle.defaultBackground));
+      const name = document.createElement('span');
+      name.className = 'tile-name';
+      name.textContent = puzzle.name;
+      link.append(name);
+      grid.append(link);
+    }
   }
 }
 

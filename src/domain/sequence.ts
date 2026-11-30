@@ -77,7 +77,7 @@ function validateCatalog(catalog: PrimitiveCatalog) {
   const entries = Object.entries(catalog);
   if (entries.length > 64) throw new RangeError('primitive catalog is too large');
   for (const [alias, family] of entries)
-    if (!/^\p{L}+$/u.test(alias) || !Number.isSafeInteger(family) || family < 0) throw new TypeError(`invalid primitive catalog entry ${alias}`);
+    if (!/^(?:[1-9][0-9]*)?\p{L}+$/u.test(alias) || !Number.isSafeInteger(family) || family < 0) throw new TypeError(`invalid primitive catalog entry ${alias}`);
   return entries.reduceRight<Data>((tail, [alias, family]) => tag('Aliases', {alias, family, tail}), tag('NoAliases'));
 }
 

@@ -4,10 +4,11 @@ import {
 } from '../domain/puzzle3x3x2.ts';
 import {registerPuzzleRenderer} from '../domain/puzzles.ts';
 import {registerMixupRenderer} from '../domain/puzzleMixup3x3.ts';
+import {CUBOID_CATALOG} from '../domain/cuboidCatalog.ts';
 import {registerSuperRenderer} from '../domain/puzzleSuper3x3.ts';
 import {CubeRenderer as CubeRendererClass} from './renderer.ts';
 import {createCuboidVisualSpec, PuzzleSceneRenderer} from './scene.ts';
-import {toTurnDef} from './cuboid.ts';
+import {registerCuboidPuzzleRenderer, toTurnDef} from './cuboid.ts';
 import {createMixupVisualSpec} from './mixup3x3.ts';
 import {createSuperVisualSpec} from './super3x3.ts';
 
@@ -46,6 +47,7 @@ const createMixupRenderer = (options: Parameters<typeof registerMixupRenderer>[0
 
 registerMixupRenderer(createMixupRenderer);
 registerPuzzleRenderer('mixup-3x3x3', createMixupRenderer);
+for (const p of CUBOID_CATALOG) registerCuboidPuzzleRenderer(p);
 
 export {CubeRenderer, createCubeRenderer, STICKER_COLORS, type CubeRendererOptions, type TurnAnimation} from './renderer.ts';
 export {createCuboidVisualSpec, PuzzleSceneRenderer, type CuboidTurnDef, type CuboidVisualConfig, type PieceVisual, type PuzzleVisualSpec} from './scene.ts';

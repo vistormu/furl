@@ -631,7 +631,8 @@ textarea {
   text-decoration-skip-ink: none;
 }
 
-.token-equals {
+.token-equals,
+.token-comment {
   color: var(--color-shade);
 }
 

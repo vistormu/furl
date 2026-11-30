@@ -166,7 +166,7 @@ describe('per-workspace library keys', () => {
     const key = `3x3x3:${crypto.randomUUID()}`;
     expect(decodeEntry(entry('3x3x3')).puzzle).toBe('3x3x3');
     expect(decodeEntry(entry(key)).puzzle).toBe(key);
-    for (const bad of ['4x4x4', '3x3x3:', '3x3x3:nope', `${key}:x`, `nope:${crypto.randomUUID()}`, 3]) expect(() => decodeEntry(entry(bad as string))).toThrow();
+    for (const bad of ['10x10x10', '3x3x3:', '3x3x3:nope', `${key}:x`, `nope:${crypto.randomUUID()}`, 3]) expect(() => decodeEntry(entry(bad as string))).toThrow();
   });
   test('operations and snapshots carry the same keys', () => {
     const key = `3x3x3:${crypto.randomUUID()}`, id = crypto.randomUUID();

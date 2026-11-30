@@ -9,6 +9,7 @@ const TRANSPORT_ICONS = {
   play: icon('<path d="M4 2.5v11L13.5 8z"/>'),
   pause: icon('<rect x="3" y="3" width="3.5" height="10"/><rect x="9.5" y="3" width="3.5" height="10"/>'),
   next: icon('<rect x="2" y="3" width="2.5" height="10"/><path d="M5 3v10l9-5z"/>'),
+  end: icon('<path d="M2 3v10L10.5 8z"/><rect x="11.5" y="3" width="2.5" height="10"/>'),
 };
 import type { CameraStep } from "../renderer/index.ts";
 import { StorageClient, getWorkspace, setTabState, loadWorkspaces, workspaceLibraryKey, type Entry, type Workspace } from "../storage/index.ts";
@@ -111,6 +112,9 @@ export async function mountWorkspace(
     moveLabels: string[] = [],
     inverse = false,
     error: D.SequenceError | undefined;
+  // each open sequence keeps its playback position and inverse toggle while the user switches tabs
+  const positions = new Map<string, { cursor: number; inverse: boolean }>();
+  let shownId = "";
   let selected: string | null = null,
     labels = new Map<string, string>(),
     popupChoices: Entry[] = [],
@@ -161,6 +165,7 @@ export async function mountWorkspace(
           <button type="button" class="icon" data-action="previous" aria-label="Previous turn">${TRANSPORT_ICONS.previous}</button>
           <button type="button" class="icon" data-action="play" aria-label="Play">${TRANSPORT_ICONS.play}</button>
           <button type="button" class="icon" data-action="next" aria-label="Next turn">${TRANSPORT_ICONS.next}</button>
+          <button type="button" class="icon" data-action="end" aria-label="Go to end">${TRANSPORT_ICONS.end}</button>
           <output aria-label="Playback step" data-testid="step-counter">00/00</output>
           <div class="speed-control">
             <button type="button" class="speed-btn" aria-label="Playback speed" aria-haspopup="listbox" aria-expanded="false"><span class="speed-val">1×</span><span aria-hidden="true">▾</span></button>
@@ -461,7 +466,7 @@ export async function mountWorkspace(
     strip(".turns", expandedLabels, state.simplified || !state.valid);
     el(".simplified").hidden = !state.simplified;
     if (state.simplified) strip(".simplified", moveLabels, !state.valid);
-    for (const a of ["invert", "simplify", "reset", "previous", "play", "next", "analytics"])
+    for (const a of ["invert", "simplify", "reset", "previous", "play", "next", "end", "analytics"])
       el<HTMLButtonElement>(`[data-action="${a}"]`).disabled = !state.valid;
     // a blocked inverse must stay undoable: the toggle is the only way back to the valid forward sequence
     if (inverse) el<HTMLButtonElement>('[data-action="invert"]').disabled = false;
@@ -675,11 +680,18 @@ export async function mountWorkspace(
     el(".composer").hidden = libraryOpen;
     el(".library").hidden = !libraryOpen;
     editor.value = tab?.text ?? "";
-    inverse = false;
+    if (shownId) positions.set(shownId, { cursor: state.cursor, inverse });
+    const saved = tab ? positions.get(tab.entry.id) : undefined;
+    shownId = tab?.entry.id ?? "";
+    inverse = saved?.inverse ?? false;
     popup.hidden = true;
     showTabs(true);
     if (libraryOpen) renderLibrary();
     compile();
+    if (saved?.cursor && state.valid) {
+      state = D.scrub(state, saved.cursor);
+      paint();
+    }
     recover();
     updateBreadcrumb();
   }
@@ -1029,6 +1041,9 @@ export async function mountWorkspace(
             break;
           case "next":
             state = D.stepNext(state);
+            break;
+          case "end":
+            state = D.scrub(state, state.length);
             break;
           case "analytics":
             state = D.switchTab(state, state.tab === "analytics" ? "playback" : "analytics");

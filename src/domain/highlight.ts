@@ -3,7 +3,7 @@ import {parseComposerText} from './composer.ts';
 import type {PrimitiveCatalog} from './sequence-types.ts';
 
 export type HighlightKind =
-  | 'move' | 'unknown-move' | 'reference' | 'definition' | 'assign' | 'count' | 'inverse' | 'group' | 'separator' | 'invalid';
+  | 'move' | 'unknown-move' | 'reference' | 'definition' | 'assign' | 'count' | 'inverse' | 'group' | 'separator' | 'comment' | 'invalid';
 export type HighlightToken = {readonly kind: HighlightKind; readonly start: number; readonly end: number};
 
 const isLetter = (c: string) => /^[\p{L}_]$/u.test(c);
@@ -39,6 +39,7 @@ function scan(line: string, from: number, base: number, catalog: PrimitiveCatalo
       k += count;
     };
     if (/^\s$/u.test(c)) { i += c.length; k++; }
+    else if (c === '#') { let n = 1; while (chars[k + n] !== undefined && chars[k + n] !== '\n' && chars[k + n] !== '\r') n++; push('comment', n); }
     else if (c === '$') {
       let n = 1;
       if (chars[k + 1] !== undefined && isLetter(chars[k + 1]!)) { n = 2; while (chars[k + n] !== undefined && isNameChar(chars[k + n]!)) n++; push('reference', n); }
@@ -46,9 +47,12 @@ function scan(line: string, from: number, base: number, catalog: PrimitiveCatalo
     } else if ('()[]'.includes(c)) push('group', 1);
     else if (c === ',' || c === ':') push('separator', 1);
     else if (c === "'") push('inverse', 1);
-    else if (isDigit(c)) { let n = 1; while (chars[k + n] !== undefined && isDigit(chars[k + n]!)) n++; push('count', n); }
-    else if (isLetter(c)) {
-      let n = 1;
+    else if (isDigit(c) || isLetter(c)) {
+      // a layer number directly before a letter belongs to the move (`2R`, `3Rw2`); otherwise digits are a count
+      let n = 0;
+      while (chars[k + n] !== undefined && isDigit(chars[k + n]!)) n++;
+      if (n > 0 && (chars[k + n] === undefined || !isLetter(chars[k + n]!))) { push('count', n); continue; }
+      n++;
       while (chars[k + n] !== undefined && isLetter(chars[k + n]!)) n++;
       const alias = chars.slice(k, k + n).join('');
       let digits = 0;
