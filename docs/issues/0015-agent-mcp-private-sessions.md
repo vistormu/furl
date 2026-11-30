@@ -1,6 +1,6 @@
 # agents cannot try sequences on a cube for the owner
 
-status: planned
+status: done locally (merged to main, unpushed; review found no blocking issues; minor test gaps: no 2×3×4 blocked-turn test, request_id_reused over stdio only for create_session)
 
 wanted: [increment 1 of the agent api](../decisions/0004-agent-api.md#implementation-increments), so an agent can help the owner solve any puzzle registered in furl. the owner gives a scramble as a move sequence, the agent replays it in a private session, tries its own sequences, inspects the result and reports back. no live workspace access (increments 3 and 4 need the pairing design first).
 
