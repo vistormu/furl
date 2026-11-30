@@ -103,3 +103,58 @@ you are the single correction writer for furl issue 0014 (shape-shifting cuboids
 - oracle gap (review finding 1): the frozen laws accept a mutant that rotates each `R2` piece in place without moving its centre. needs a contract-author slot that adds a law pinning piece centres after half turns, then a check that the implementation still passes.
 - the product defaults chosen by the coach (identical-internals version, existing layer notation, id and orientation, analytics labels) await owner confirmation; the other physical version of the 2×3×4 (hidden bandaged internals) is not modelled.
 - 2×2×4, 3×3×5 (by mechanism) and the other shape-shifting cuboids still need their mechanisms verified before scoping. `createBoxPuzzle` builds unit-cube pieces only.
+
+## batch 2 (owner approved 2026-11-30)
+
+owner decisions: (a) add the centre-pinning law from review finding 1 now; (b) the 2×3 faces are the top and bottom (U and D), which replaces the earlier default of "4-long axis along x". the puzzle itself does not change: this is a proper rotation of the whole puzzle, so the 4-long axis is vertical, U and D (2×3 faces) turn by half turns only, and the 2×4 faces become the sides that quarter-turn and change the shape. coach choice inside that: rotate about z so old +x (long axis) becomes +y, which makes the old U/D quarter-turn faces become L/R and leaves F/B (3×4 faces) as half-turn faces; the contract author keeps the physical puzzle identical and moves only labels, orientation and fixtures. every other default from batch 1 stays.
+
+base `495e76a` on `main`. commits on task branches only, owner identity, no agent attribution, no push, no merge by workers. no guard (as in batch 1), same slots, time limits (progress 10 min, stop 30 min) and single correction round.
+
+| slot | workspace | branch | provider | writes |
+| --- | --- | --- | --- | --- |
+| contract 2 | `CONTRACT_WS` | `furl-0014b-contract` | `claude/claude-opus-5-5` medium | `docs/shape-shifting.md`, `src/domain/boxPieceContract.ts`, `tests/unit/boxPieceLaws.test.ts` (all revised; they are the contract files, and this is the only slot allowed to edit them) |
+| implementation 2 | `IMPL_WS` | `furl-0014b-impl` | `claude/claude-sonnet-5-5` medium | whatever the revised contract needs in `src/domain/boxPuzzle.ts`, `src/renderer/box.ts`, registration, ordinary tests, `docs/puzzles.md` |
+| review 2 | `IMPL_WS` | read only | `codex/gpt-6.1-sol` medium | nothing |
+| correction 2 | `IMPL_WS` | `furl-0014b-impl` | `claude/claude-sonnet-5-5` medium | only what findings name |
+
+### launch: contract 2
+
+```text
+you are the contract and test author for the second batch of furl issue 0014 (shape-shifting cuboids, 2x3x4). you work alone and must not delegate or launch agents. never use rm; deleting goes through `tin trash -y <path>`. read first: /Users/vistor/piwa/academy/rubiks/furl/AGENTS.md, then in the same checkout docs/issues/0014-shape-shifting-cuboids.md (whole file: batch 1 outcome, review findings, batch 2 decisions). your workspace is your own git worktree on branch furl-0014b-contract, based on main at 495e76a, which already contains the batch 1 contract, implementation and correction. read the main checkout only at absolute paths and never write there.
+
+you are the only slot allowed to edit the three contract files: docs/shape-shifting.md, src/domain/boxPieceContract.ts, tests/unit/boxPieceLaws.test.ts. make exactly two changes and nothing else.
+
+change 1, orientation: apply the owner's decision in "batch 2": the 2x3 faces are the top and bottom. the physical puzzle does not change. relabel the whole puzzle by a proper rotation so the 4-long axis is vertical (+y), U and D are the 2x3 faces (half turns only), the 2x4 faces are the sides that quarter-turn and change the shape, and the 3x4 faces are the other half-turn sides (rotate about z so old +x becomes +y, old U/D quarter-turn faces become L/R). update the piece layout, slot coordinates, move names, notation examples, shape descriptions and every fixture in the doc, the contract types and the tests consistently, and keep the reference model in the test file in sync. every law must still pass on the reference model, and the two wrong models must still be rejected. verify the relabeling by checking that each old fixture maps onto the new one under the rotation (show the mapping in the doc).
+
+change 2, close review finding 1: add laws that pin where pieces go. an in-memory mutant that rotates each R2 piece in place without moving its centre passed all laws before; after your change a mutant of that kind must be rejected, for half turns and quarter turns of every move family, using exact expected piece positions and orientations from the reference model (derive them from the mechanism, not from the model's own output alone: cross-check at least the half turns against geometric rotation of the piece centres). add that mutant, and a second one that moves centres correctly but rotates pieces in place wrongly, to the file as deliberately wrong reference models and assert both are rejected.
+
+do not touch any other file. keep the stub-free setup: src/domain/boxPuzzle.ts already holds the real implementation, so the real tests will FAIL against it until orientation changes land in the next slot; that is expected. the reference-model checks must all pass on their own. run `bun install` (and copy the gitignored src/generated from /Users/vistor/piwa/academy/rubiks/furl/src/generated into your worktree if it is missing, without committing it), then `bun test tests/unit/boxPieceLaws.test.ts` and report which tests fail by design. commit once at the end on furl-0014b-contract with the owner's configured git identity, no Co-Authored-By and no agent attribution. do not push or merge. send a progress report when asked at about 10 minutes. final report: files, commit id, which laws are new, what the old-to-new mapping is, results, open product questions (stop and list any product choice instead of making it).
+```
+
+### launch: implementation 2
+
+```text
+you are the implementation writer for the second batch of furl issue 0014 (shape-shifting cuboids, 2x3x4). you work alone and must not delegate or launch agents. never use rm; deleting goes through `tin trash -y <path>`. read first: /Users/vistor/piwa/academy/rubiks/furl/AGENTS.md, then in the same checkout docs/issues/0014-shape-shifting-cuboids.md (whole file), docs/puzzles.md, docs/architecture.md. your workspace is your own git worktree on branch furl-0014b-impl, based on main at 495e76a.
+
+step 1: run `git merge --no-edit furl-0014b-contract`. if it does not merge cleanly or has no new contract commit, stop and report. step 2: read the revised docs/shape-shifting.md, src/domain/boxPieceContract.ts and tests/unit/boxPieceLaws.test.ts. these three files are frozen again: do not edit them. if you believe a law or the contract is wrong, stop and report a concrete counterexample; do not weaken it.
+
+goal: make the real implementation satisfy the revised contract (orientation: the 2x3 faces are the top and bottom, the 4-long axis is vertical, the 2x4 sides quarter-turn and change the shape; plus the new piece-position laws). fix src/domain/boxPuzzle.ts, src/renderer/box.ts, registration, sequences (thumbnail and hero must still be valid moves in the new notation), view mapping (recompute which views are exact symmetries of the new orientation), analytics labels and ordinary tests in tests/unit/boxPuzzle.test.ts, and docs/puzzles.md and any comments that mention the old orientation. if a new piece-position law exposes a real bug in the model, fix the bug in the implementation. keep src/domain free of three.js. do not change existing puzzles' behavior. do not add or move any UI control; if the work seems to need one, stop and report.
+
+checks to run and report with exact output summaries: `bun install` (copy the gitignored src/generated from /Users/vistor/piwa/academy/rubiks/furl/src/generated if missing, without committing it), `bun test tests/unit`, the strict typecheck `bun node_modules/typescript/bin/tsc --noEmit`. do not claim `bun run check`, e2e or a browser render ran unless it did; render a quick headless screenshot of the 2x3x4 in chromium via playwright if it works without installing anything globally, and report the outcome either way. commit once at the end on furl-0014b-impl with the owner's configured git identity, no Co-Authored-By and no agent attribution; do not push or merge into main. send a progress report when asked at about 10 minutes. final report: files changed, commit id, command results, anything not done, open questions.
+```
+
+### launch: review 2
+
+```text
+you are the independent reviewer for the second batch of furl issue 0014 (shape-shifting cuboids, 2x3x4). do not edit files and do not delegate or launch agents. your workspace is the implementation worktree on branch furl-0014b-impl; the revised contract is on branch furl-0014b-contract, the base is main at 495e76a. read /Users/vistor/piwa/academy/rubiks/furl/AGENTS.md and docs/issues/0014-shape-shifting-cuboids.md in that main checkout (absolute paths) for scope and the batch 2 decisions. you have not been given the writer's report on purpose: inspect the actual diff (`git diff 495e76a..HEAD`; `git diff furl-0014b-contract..HEAD -- docs/shape-shifting.md src/domain/boxPieceContract.ts tests/unit/boxPieceLaws.test.ts` must be empty).
+
+check: the contract change is exactly the two decided changes (orientation relabeling by a proper rotation that keeps the physical puzzle identical, and the new piece-position laws) and nothing else; every old fixture maps onto its new one under that rotation; the new laws reject an in-place-rotation mutant and a wrong-centre mutant (try to build more mutants that pass: wrong permutation on quarter turns, wrong orientation index, legality ignoring shape) and report any that pass; the implementation, renderer, sequences, view mapping and analytics are consistent with the new orientation and with real 2x3x4 mechanics (https://www.jaapsch.net/puzzles/cube234.htm); legality stays state-dependent; existing puzzles unchanged; no UI controls added; src/domain has no three.js; docs match the code. run `bun test tests/unit` outside the sandbox if needed and the strict typecheck and report results.
+
+report findings only, each with file, line and consequence, ordered by severity, or state plainly that there are none. do not praise or summarize the work.
+```
+
+### launch: correction 2
+
+```text
+you are the single correction writer for the second batch of furl issue 0014 (shape-shifting cuboids, 2x3x4). do not delegate or launch agents. never use rm; deleting goes through `tin trash -y <path>`. your workspace is the implementation worktree on branch furl-0014b-impl. read /Users/vistor/piwa/academy/rubiks/furl/AGENTS.md and the "review 2 findings" section of /Users/vistor/piwa/academy/rubiks/furl/docs/issues/0014-shape-shifting-cuboids.md (absolute path, read only). fix only what those findings name. docs/shape-shifting.md, src/domain/boxPieceContract.ts and tests/unit/boxPieceLaws.test.ts remain frozen; if a finding requires changing them, stop and report. rerun `bun test tests/unit` and the strict typecheck, commit once on furl-0014b-impl with the owner's configured git identity, no Co-Authored-By and no agent attribution, do not push or merge. final report: what each finding became, commit id, command results.
+```
