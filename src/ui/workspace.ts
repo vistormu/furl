@@ -40,6 +40,13 @@ const fresh = (puzzleKey: string): Tab => ({
   text: "",
 });
 
+export function blockedMoveMessage(puzzleId: string, move: string, index: number, reason: string): string {
+  const shortReason = puzzleId === "super-3x3x3"
+    ? reason.replace(/ circle is not aligned:.*$/, " circle not aligned")
+    : puzzleId === "mixup-3x3x3" ? "an edge blocks the slice" : "cut would split a piece";
+  return `${move} is blocked at step ${index + 1}: ${shortReason}`;
+}
+
 export type WorkspaceHooks = { setCrumb(text: string): void };
 
 /** Mounts the composer and cube view of one saved workspace into `root`; resolves to a disposer for route changes. */
@@ -372,7 +379,7 @@ export async function mountWorkspace(
         error = {
           code: "blocked-move" as D.SequenceError["code"],
           category: "syntax",
-          message: `move ${label(own[blocked.index]!)} at step ${blocked.index + 1} is blocked: ${blocked.reason}`,
+          message: blockedMoveMessage(puzzle.id, label(own[blocked.index]!), blocked.index, blocked.reason),
           owner: tab.entry.id,
           start: 0,
           end: 0,

@@ -191,15 +191,14 @@ and the methods `createConnection(access, label?)`, `revokeConnection(connection
 layout and exact copy (all strings are literal):
 
 - heading: `agent connections`.
-- intro: `let an agent client read your workspaces, or edit them if you allow it. private experiments stay on the agent's own machine.`
-- create row (`field-row`): a text input, `aria-label` `connection name`, placeholder `name, for example claude on my laptop`, `maxlength` 60; a `select` labelled `access` with options `observe` (text `observe: read only`) and `edit` (text `edit: read and change`); a button `create connection`.
+- create row (`field-row`): a text input, `aria-label` `connection name`, placeholder `name`, `maxlength` 60; a `select` labelled `access` with options `observe` (text `observe: read only`) and `edit` (text `edit: read and change`); a button `create connection`.
 - status line (`aria-live="polite"`), by state:
   - not connected to furl: `not connected to furl. trying again.` create and revoke buttons disabled.
   - connected, no connections, nothing just created: `no connections yet.`
   - connected with connections: no status line.
   - bridge error: the error message as sent by the relay. the connection limit message from the relay is `this device already has 10 connections. revoke one first.`
 - just created (replaces the status line until dismissed):
-  - `copy the command now. the token is shown only once.`
+  - `shown once`
   - a read-only `pre` holding exactly: `claude mcp add --transport http furl <origin>/mcp --header "Authorization: Bearer <token>"` where `<origin>` is `location.origin`.
   - two labelled read-only inputs: `url` with `<origin>/mcp` and `token` with the token.
   - buttons `copy command` (label becomes `copied` for 2 s after `navigator.clipboard.writeText` resolves; if it rejects, select the text and show `copy failed. select the command and copy it.`) and `i have saved it`, which calls `dismissCreated()`.

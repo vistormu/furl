@@ -12,8 +12,7 @@ function usage(at:number|null) {
 export function mountConnectionsPanel(root:HTMLElement) {
   const section=document.createElement('section');section.className='box';section.ariaLabel='agent connections';
   section.innerHTML=`<h2>agent connections</h2><div class="box-body">
-    <p>let an agent client read your workspaces, or edit them if you allow it. private experiments stay on the agent's own machine.</p>
-    <div class="field-row"><input size="40" aria-label="connection name" placeholder="name, for example claude on my laptop" maxlength="60"><label class="field-label" for="agent-access">access</label><select class="select" id="agent-access"><option value="observe">observe: read only</option><option value="edit">edit: read and change</option></select><button type="button">create connection</button></div>
+    <div class="field-row" style="flex-wrap:wrap"><input size="40" aria-label="connection name" placeholder="name" maxlength="60"><label class="field-label" for="agent-access" style="width:auto;color:#5c6482">access</label><select class="select" id="agent-access"><option value="observe">observe: read only</option><option value="edit">edit: read and change</option></select><button type="button">create connection</button></div>
     <p aria-live="polite"></p><div class="agent-created"></div><div class="agent-connections"></div></div>`;
   root.append(section);
   const bridge=activeBridge, select=section.querySelector('select')!, name=section.querySelector('input')!, create=section.querySelector('button')!;
@@ -29,7 +28,7 @@ export function mountConnectionsPanel(root:HTMLElement) {
     if(shown!==created){
       shown=created;block.replaceChildren();clearTimeout(copyTimer);
       if(created){
-        const notice=document.createElement('p');notice.textContent='copy the command now. the token is shown only once.';
+        const notice=document.createElement('p');notice.textContent='shown once';
         const command=`claude mcp add --transport http furl ${location.origin}/mcp --header "Authorization: Bearer ${created.token}"`;
         const pre=document.createElement('pre');pre.textContent=command;pre.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;';
         block.append(notice,pre);
