@@ -94,3 +94,22 @@ test('known unsupported operations get typed errors with the link open',async()=
  const schema=w.commandSchemas.playback;try{w.commandSchemas.playback=undefined;a.send({type:'command',id:'unsupported',op:'playback',workspace_id:'w'});expect((await a.next('reply')).error).toMatchObject({code:'invalid_input',reason:'unsupported_in_v1',workspace_id:'w'});}finally{w.commandSchemas.playback=schema;}
  a.send({type:'command',id:'still-open',op:'unknown'});expect((await a.next('reply')).id).toBe('still-open');
  }finally{x.stop();}});
+
+test('revocation removes old grant routing pins and isolates its receipts from a new grant',async()=>{const x=await setup();try{
+ const b=await x.browser('old-tab'),c=await x.browser('new-tab');
+ b.send({type:'presence',focused:true,open_workspaces:['w'],active_workspace_id:'w'});
+ const a=await x.agent(await x.pair(b,'edit')),old=await a.next('welcome');
+ const command={type:'command',id:'same-request',op:'delete_sequence',workspace_id:'w',expected_revision:'old',entry_id:'entry'};
+ a.send(command);const original=await b.next('command');
+ const receipt={workspace_id:'w',puzzle_id:'3x3',revision:'new',entry_id:'entry',save:{local:'saved',sync:'pending'},receipt:{request_id:command.id,replayed:false}};
+ const receipts=new Map([[old.grant_id+':'+command.id,receipt]]);
+ b.send({type:'reply',id:original.id,op:command.op,ok:true,result:receipt});await a.next('reply');
+ b.send({type:'revoke',id:'revoke',grant_id:old.grant_id});await b.next('ack');await a.next('revoked');expect(await a.closed).toBe(4001);
+ b.send({type:'presence',focused:false,open_workspaces:[],active_workspace_id:null});
+ c.send({type:'presence',focused:true,open_workspaces:['w'],active_workspace_id:'w'});
+ const fresh=await x.agent(await x.pair(c,'edit')),grant=await fresh.next('welcome');expect(grant.grant_id).not.toBe(old.grant_id);
+ fresh.send(command);const forwarded=await c.next('command');
+ expect(forwarded.grant_id).toBe(grant.grant_id);expect(receipts.has(forwarded.grant_id+':'+forwarded.request_id)).toBe(false);
+ c.send({type:'reply',id:forwarded.id,ok:false,error:{code:'revision_conflict',revision:'new',message:'fresh revision check'}});
+ expect((await fresh.next('reply')).error).toMatchObject({code:'revision_conflict',revision:'new'});
+ }finally{x.stop();}});

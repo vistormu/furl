@@ -57,6 +57,6 @@ start `FURL_PAIRING_CODE=ABCDEFGH FURL_RELAY_URL=wss://your-furl-host/agent/link
 
 ## live writes
 
-paired launches expose `write_sequence`, `open_sequence`, `delete_sequence`, `playback` and `update_settings` for live targets with edit access. each takes `target`, `expected_revision` from the last read and a caller-chosen `request_id`; the other fields follow the [wire write contract](agent-wire.md#writes). private-session tools keep their existing inputs and behavior.
+paired launches expose `write_sequence`, `open_sequence`, `delete_sequence`, `playback` and `update_settings` for live targets with edit access. each takes `target`, `expected_revision` from the last read and a caller-chosen `request_id`; the other fields follow the [wire write contract](agent-wire.md#writes). camera pose writes are not supported yet; the settings tool accepts view selection only. private-session tools keep their existing inputs and behavior.
 
 retry an uncertain write with the same request id and body. the mcp client uses that id as the command id, and the relay sends the retry to the original tab while it remains connected so the browser can replay its receipt. a timeout or tab loss after dispatch returns `outcome_unknown`; it does not mean the write failed. a revision conflict carries the latest revision. observe grants receive `access_denied` for writes without losing the connection. write results preserve the browser's receipt and report local save separately from pending sync.

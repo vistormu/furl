@@ -1,3 +1,5 @@
+import {createRelay} from '../../server/relay';
+import {liveInputs} from '../../src/mcp/contract';
 import {test,expect} from 'bun:test';
 import {LiveClient,ToolRouter,liveOutputs} from '../../src/mcp/live';
 import * as w from '../../src/agent/wire';
@@ -72,4 +74,52 @@ test('all live write tools preserve request ids, receipts, save status and typed
  expect((await router.call('inspect_cube',{target:session.target})).result.position.solved).toBe(true);
  expect(JSON.stringify(await router.call('playback',{target:'w',expected_revision:'old',request_id:'error',action:{kind:'pause'}}))).not.toContain('a'.repeat(43));
  }finally{live.close();server.stop(true);}
+});
+
+test('settings input rejects unsupported camera pose writes',()=>{
+ const input={target:'w',expected_revision:'r',request_id:'camera',patch:{view:{camera_pose:[0,0,1]}}};
+ expect(liveInputs.update_settings.safeParse(input).success).toBe(false);
+ expect(liveInputs.update_settings.safeParse({...input,patch:{view:{selection:{piece:null,sticker:null}}}}).success).toBe(true);
+});
+
+test('mcp reconnect retries a dispatched write on the receipt-owning browser tab exactly once',async()=>{
+ const relay=createRelay();let agentSocket:any;
+ const server=Bun.serve({port:0,hostname:'127.0.0.1',fetch(r,s){return relay.upgrade(r,s)??new Response('no');},websocket:{...relay.websocket,open(s){relay.websocket.open(s);if(s.data.kind==='agent')agentSocket=s;}}});
+ const origin=`http://127.0.0.1:${server.port}`,base=origin.replace('http','ws');
+ const browsers:WebSocket[]=[];
+ async function browser(tab:string){
+  const socket=new WebSocket(base+w.browserPath,{headers:{Origin:origin}} as any);browsers.push(socket);
+  const queue:any[]=[];const waiters:((f:any)=>void)[]=[];
+  socket.onmessage=e=>{const f=JSON.parse(String(e.data));expect(w.decodeRelayToBrowser(String(e.data)).ok).toBe(true);const waiter=waiters.shift();if(waiter)waiter(f);else queue.push(f);};
+  await new Promise<void>(resolve=>socket.onopen=()=>resolve());
+  const send=(f:any)=>socket.send(JSON.stringify(f));
+  const next=async(type:string):Promise<any>=>{for(;;){const f=queue.length?queue.shift():await new Promise(r=>waiters.push(r));if(f.type===type)return f;}};
+  send({v:1,type:'hello',device_id:'device',tab_id:tab});await next('grants');
+  return {send,next};
+ }
+ let live:LiveClient|undefined;
+ try{
+  const b=await browser('receipt-tab'),c=await browser('other-tab');
+  b.send({type:'presence',focused:true,open_workspaces:['w'],active_workspace_id:'w'});
+  b.send({type:'pair_open',id:'pair',access:'edit'});const code=(await b.next('pair_code')).code;
+  live=new LiveClient(base+w.agentPath,code);const router=new ToolRouter(undefined,live);
+  const input={target:'w',expected_revision:'old',request_id:'retry',entry_id:'entry'};
+  const first=router.call('delete_sequence',input),dispatched=await b.next('command');
+  // Fake browser commits once and keeps its receipt; the agent link loses the reply.
+  let mutations=1;
+  const receipts=new Map([[dispatched.grant_id+':'+dispatched.request_id,{workspace_id:'w',puzzle_id:'3x3',revision:'new',entry_id:'entry',save:{local:'saved',sync:'pending'},receipt:{request_id:'retry',replayed:false}}]]);
+  agentSocket.close();
+  expect((await first).error).toMatchObject({code:'outcome_unknown',workspace_id:'w'});
+  b.send({type:'presence',focused:false,open_workspaces:[],active_workspace_id:null});
+  c.send({type:'presence',focused:true,open_workspaces:['w'],active_workspace_id:'w'});
+  // An ack on c establishes that the new presence was processed before retrying.
+  c.send({type:'revoke',id:'barrier',grant_id:'missing'});await c.next('ack');
+  const retry=router.call('delete_sequence',input),forwarded=await b.next('command');
+  expect(forwarded.request_id).toBe(dispatched.request_id);expect(forwarded.grant_id).toBe(dispatched.grant_id);
+  const saved=receipts.get(forwarded.grant_id+':'+forwarded.request_id);
+  if(!saved)mutations++;
+  expect(saved).toBeDefined();
+  b.send({type:'reply',id:forwarded.id,op:'delete_sequence',ok:true,result:{...saved,receipt:{request_id:'retry',replayed:true}}});
+  const result=await retry;expect(result.result.receipt).toEqual({request_id:'retry',replayed:true});expect(result.result.revision).toBe('new');expect(mutations).toBe(1);
+ }finally{live?.close();for(const b of browsers)b.close();server.stop(true);}
 });

@@ -33,7 +33,7 @@ const liveWriteInputs={
  open_sequence:z.object({...write,entry_id:id}).strict(),
  delete_sequence:z.object({...write,entry_id:id}).strict(),
  playback:z.object({...write,action:z.discriminatedUnion('kind',[z.object({kind:z.literal('seek'),step:z.number().int().nonnegative()}).strict(),z.object({kind:z.literal('step'),count:z.number().int().refine(n=>n!==0)}).strict(),z.object({kind:z.literal('play')}).strict(),z.object({kind:z.literal('pause')}).strict()])}).strict(),
- update_settings:z.object({...write,patch:z.object({workspace:settings.shape.workspace.partial().strict().optional(),editor:settings.shape.editor.partial().strict().optional(),view:z.object({camera_pose:z.array(z.number()),selection:z.object({piece:id.nullable(),sticker:id.nullable()}).strict()}).partial().strict().optional()}).strict()}).strict(),
+ update_settings:z.object({...write,patch:z.object({workspace:settings.shape.workspace.partial().strict().optional(),editor:settings.shape.editor.partial().strict().optional(),view:z.object({selection:z.object({piece:id.nullable(),sticker:id.nullable()}).strict()}).partial().strict().optional()}).strict()}).strict(),
 };
 export const liveInputs={...inputs,...liveWriteInputs,
  describe_puzzle:z.object({puzzle_id:id.optional(),target:id.optional()}).strict(),
