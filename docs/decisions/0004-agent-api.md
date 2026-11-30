@@ -68,3 +68,7 @@ the first implementation assignment covers list_targets, describe_puzzle, create
 before the live-access increment, settle the user-facing pairing, access-level selection and revocation flow and obtain the desktop and mobile design references required by [the workflow](../process.md). verify device-wide revocation across two tabs, rejection of edit calls under an observe grant and loss of the browser connection during a write.
 
 each increment implements a subset of this contract. check sdk compatibility with bun and exercise the remote-browser relay on the deployed origin before treating either integration as verified.
+
+## pairing panel without figma (owner, 2026-11-30)
+
+the owner waived the desktop and mobile figma references for the pairing interface. build a minimal panel in the existing settings area: show the pairing code entry or confirmation, the access level (observe or edit), the connected agent state and a revoke button, using the app's existing styles and components, with no new visual language. the owner will iterate on the design once it works. every other rule of [the workflow](../process.md), including live desktop and mobile screenshots, still applies, but the reviewer compares them against the existing screens instead of figma frames.
