@@ -32,3 +32,14 @@ acceptance (decision's increment 4): a concurrent user edit causes `revision_con
 gate: `bun install`, `bun test tests/unit`, strict tsc, new e2e, and the broad e2e suite on `main` before and after the merge, so its pre-existing failures (see 0016) are separated from new ones.
 
 time: progress at 10 minutes, hard stop at 30 per slot.
+
+## batch record (2026-11-30)
+
+contract slot done: `furl-0017-contract` at `d807109` (workspace `wks_aa595adf88efc72b`, agent `62d2188f`). accepted choices: a body that fails its op schema is a typed `invalid_input/bad_frame` reply (only a malformed envelope closes the link); `pause` skips the revision check; invalid content is a successful write with diagnostics. open for the owner: `zoom` is in the decision's settings list but cannot be read back through `inspect_cube` yet, so `update_settings` leaves it out; storage failure uses `target_unavailable/storage_failed` with rollback; the settings scope names (`workspace`, `device`, `view`) must match what the ui persists, the bridge writer reports any mismatch.
+
+writers launched from the contract commit, `codex/gpt-6.1-sol` medium, full-access mode:
+
+| slot | workspace | agent | branch |
+| --- | --- | --- | --- |
+| relay and mcp writes | `wks_d526605d30103453` | `eb8dcebb` | `furl-0017-relay` |
+| browser bridge writes | `wks_c8779763bdc7105a` | `1f7b95a5` | `furl-0017-bridge` (dev port 3103, `/tmp/furl-0017-bridge`) |
