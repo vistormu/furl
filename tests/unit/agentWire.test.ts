@@ -2,6 +2,7 @@ import {test, expect} from 'bun:test';
 import * as W from '../../src/agent/wire.ts';
 
 const secret = 'A'.repeat(43);
+const connToken = `furl_AbCd_-12.${'B'.repeat(43)}`;
 const rev = 'r1';
 const base = {workspace_id: 'w1', puzzle_id: '3x3x3', revision: rev};
 const diag = {code: 'bad-character', category: 'syntax', message: 'unexpected character', owner: 'w1', start: 0, end: 1, incomplete: false};
@@ -78,12 +79,14 @@ test('control frames round-trip', () => {
   const fromBrowser = [
     {v: 1, type: 'hello', device_id: 'd', tab_id: 't'},
     {type: 'presence', focused: true, open_workspaces: ['w1'], active_workspace_id: 'w1'},
-    {type: 'pair_open', id: 'p1', access: 'observe'}, {type: 'revoke', id: 'p2', grant_id: 'g1'},
+    {type: 'connection_create', id: 'p1', access: 'observe'}, {type: 'connection_create', id: 'p3', access: 'edit', label: 'claude on my laptop'},
+    {type: 'connection_revoke', id: 'p2', connection_id: 'AbCd_-12'},
   ];
   for (const f of fromBrowser) expect(W.decodeBrowserFrame(JSON.stringify(f)).ok).toBe(true);
   const toBrowser = [
-    {type: 'grants', grants: [{grant_id: 'g1', access: 'observe', state: 'connected', client_name: null, created_at: 1}], pairings: [{pairing_id: 'x', access: 'edit', expires_at: 2}]},
-    {type: 'pair_code', id: 'p1', code: 'ABCD2345', pairing_id: 'x', access: 'observe', expires_at: 2},
+    {type: 'connections', connections: [{connection_id: 'AbCd_-12', access: 'observe', label: null, created_at: 1, last_used_at: null}, {connection_id: 'Zz09_-aa', access: 'edit', label: 'laptop', created_at: 1, last_used_at: 5}]},
+    {type: 'connections', connections: []},
+    {type: 'connection_created', id: 'p1', token: connToken, connection_id: 'AbCd_-12', access: 'observe', label: null, created_at: 1, last_used_at: null},
     {type: 'ack', id: 'p2'},
   ];
   for (const f of toBrowser) expect(W.decodeRelayToBrowser(JSON.stringify(f)).ok).toBe(true);
@@ -247,9 +250,27 @@ test('write error examples', () => {
   ];
   for (const error of examples) expect(W.decodeReply({type: 'reply', id: 'q', ok: false, error}).ok, JSON.stringify(error)).toBe(true);
 });
+test('hosted connection frames are strict and only connection_created carries a token', () => {
+  const dec = (f: unknown) => W.decodeRelayToBrowser(JSON.stringify(f)).ok;
+  const info = {connection_id: 'AbCd_-12', access: 'edit', label: null, created_at: 1, last_used_at: null};
+  expect(dec({type: 'connections', connections: [{...info, token: connToken}]})).toBe(false);
+  expect(dec({type: 'connections', connections: [{...info, token_hash: 'abc'}]})).toBe(false);
+  expect(dec({type: 'connection_created', id: 'p', ...info, token: 'furl_short'})).toBe(false);
+  expect(dec({type: 'connection_created', id: 'p', ...info, token: secret})).toBe(false);
+  expect(dec({type: 'connection_created', id: 'p', ...info})).toBe(false);
+  const browser = (f: unknown) => W.decodeBrowserFrame(JSON.stringify(f)).ok;
+  expect(browser({type: 'connection_create', id: 'p', access: 'admin'})).toBe(false);
+  expect(browser({type: 'connection_create', id: 'p', access: 'edit', label: ''})).toBe(false);
+  expect(browser({type: 'connection_create', id: 'p', access: 'edit', label: 'x'.repeat(61)})).toBe(false);
+  expect(browser({type: 'connection_create', id: 'p', access: 'edit', token: connToken})).toBe(false);
+  expect(browser({type: 'pair_open', id: 'p', access: 'edit'})).toBe(false);
+  expect(browser({type: 'revoke', id: 'p', grant_id: 'g'})).toBe(false);
+  expect(W.errorReasons).toContain('bad_token');
+  expect(W.errorReasons).toContain('rate_limited');
+  expect(W.errorReasons).toContain('connection_limit');
+  expect(W.connectionToken.safeParse(connToken).success).toBe(true);
+});
 test('secrets appear only where allowed', () => {
-  const grant = W.decodeRelayToBrowser(JSON.stringify({type: 'grants', grants: [{grant_id: 'g', access: 'edit', state: 'connected', client_name: null, created_at: 1, secret}], pairings: []}));
-  expect(grant.ok).toBe(false); // browser frames cannot carry a grant secret
   const cmd = W.decodeRelayToBrowser(JSON.stringify({type: 'command', id: 'r', request_id: 'q', grant_id: 'g', access: 'edit', secret, op: 'list_targets'}));
   expect(cmd.ok).toBe(false);
 });
