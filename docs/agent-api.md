@@ -18,7 +18,7 @@ the sdk negotiates stdio and publishes input and output json schemas through `to
 
 | tool | inputs | result |
 | --- | --- | --- |
-| list_targets | optional `kind`: `private` or `live` | `targets`, `next_cursor: null`; live returns an empty list |
+| list_targets | optional `kind`: `private` or `live` | `targets`, `next_cursor: null`; live targets appear when the stdio process is paired, see live mode below |
 | describe_puzzle | optional `puzzle_id`; omit to list all | `puzzles` with ids, names, orbits, numbered slots, stable piece ids, views, legal moves, primitives and settings schema; `next_cursor: null` |
 | create_session | `request_id`, `source: {puzzle_id}` | target metadata, solved with default settings |
 | apply_sequence | `target`, `expected_revision`, `request_id`, `expression`, optional ordered `bindings: [{name, expression}]` | target metadata, `receipt: {request_id}`, expanded `turns` |
