@@ -36,6 +36,7 @@ const liveWriteInputs={
  update_settings:z.object({...write,patch:z.object({workspace:settings.shape.workspace.partial().strict().optional(),editor:settings.shape.editor.partial().strict().optional(),view:z.object({selection:z.object({piece:id.nullable(),sticker:id.nullable()}).strict()}).partial().strict().optional()}).strict()}).strict(),
 };
 export const liveInputs={...inputs,...liveWriteInputs,
+ list_targets:z.object({kind:z.enum(['all','private','live']).optional()}).strict(),
  describe_puzzle:z.object({puzzle_id:id.optional(),target:id.optional()}).strict(),
  list_sequences:z.object({target:id,cursor:id.optional(),limit:z.number().int().min(1).max(500).optional()}).strict(),
  read_sequence:z.object({target:id,entry:z.discriminatedUnion('kind',[z.object({kind:z.literal('entry'),id}).strict(),z.object({kind:z.literal('draft')}).strict()])}).strict(),

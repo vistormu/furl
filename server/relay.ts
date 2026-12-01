@@ -5,7 +5,7 @@ import type {LiveLink,LinkReply} from '../src/mcp/live';
 import {ConnectionLimitError,type ConnectionRow,type ConnectionStore} from './store';
 type Peer={kind:'browser';device?:string;tab?:string;focused?:boolean;open?:string[];stamp?:number};
 type Socket=ServerWebSocket<Peer>;
-export function createRelay(options:{now?:()=>number;timeoutMs?:number;connections:ConnectionStore}){
+export function createRelay(options:{now?:()=>number;timeoutMs?:number;onRevoke?:(id:string)=>void;connections:ConnectionStore}){
  const now=options.now??Date.now,tabs=new Set<Socket>(),revoked=new Set<string>(),writes=new Map<string,Map<string,string>>();let stamp=0;
  const pending=new Map<string,{socket:Socket;connection:string;request:string;op:string;workspace?:string;done:(r:any)=>void;revoke:()=>void}>();
  const send=(s:Socket,f:unknown)=>s.send(JSON.stringify(f));
@@ -13,7 +13,7 @@ export function createRelay(options:{now?:()=>number;timeoutMs?:number;connectio
  const info=(r:ConnectionRow)=>({connection_id:r.id,access:r.access,label:r.label,created_at:r.created_at,last_used_at:r.last_used_at});
  const connectionsChanged=(d:string)=>{for(const t of online(d))send(t,{type:'connections',connections:options.connections.listConnections(d).map(info)});};
  const failure=(code:string,reason:string,workspace?:string):any=>({ok:false,error:{code,reason,message:reason,...(workspace?{workspace_id:workspace}:{})}});
- function revokeConnection(id:string){revoked.add(id);if(revoked.size>1000)revoked.delete(revoked.values().next().value!);writes.delete(id);for(const p of [...pending.values()])if(p.connection===id)p.revoke();}
+ function revokeConnection(id:string){options.onRevoke?.(id);revoked.add(id);if(revoked.size>1000)revoked.delete(revoked.values().next().value!);writes.delete(id);for(const p of [...pending.values()])if(p.connection===id)p.revoke();}
  function link(row:ConnectionRow):LiveLink{return {access:row.access,get connection(){return online(row.device_id).length?'connected':'disconnected';},async call(command,requestId=randomUUID()):Promise<LinkReply>{
   if(revoked.has(row.id))return failure('access_denied','revoked');
   const admitted=w.admitCommand(command,row.access);if(!admitted.ok)return {ok:false,error:admitted.error};

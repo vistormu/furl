@@ -18,7 +18,7 @@ the sdk negotiates stdio and publishes input and output json schemas through `to
 
 | tool | inputs | result |
 | --- | --- | --- |
-| list_targets | optional `kind`: `private` or `live` | `targets`, `next_cursor: null`; live targets use the hosted endpoint below |
+| list_targets | optional `kind`: `private` or `live` | `targets`, `next_cursor: null`; live targets use the hosted endpoint below; `kind` filters on the hosted endpoint too |
 | describe_puzzle | optional `puzzle_id`; omit to list all | `puzzles` with ids, names, orbits, numbered slots, stable piece ids, views, legal moves, primitives and settings schema; `next_cursor: null` |
 | create_session | `request_id`, `source: {puzzle_id}` | target metadata, solved with default settings |
 | apply_sequence | `target`, `expected_revision`, `request_id`, `expression`, optional ordered `bindings: [{name, expression}]` | target metadata, `receipt: {request_id}`, expanded `turns` |
@@ -63,10 +63,20 @@ claude mcp add --transport http furl https://your-furl-host/mcp --header "Author
 
 replace the host and token with those shown in settings. use https outside loopback; localhost may use http. behind a trusted proxy, set `FURL_TRUST_PROXY=1` to use the last `X-Forwarded-For` address for failed-token rate limiting; otherwise furl uses the socket address. only enable this when the proxy appends that header. keep the token private. the server stores only its hash, and it remains valid after a restart. revoke it from settings to stop access immediately across all workspaces of that device. create another connection if the token is lost.
 
-the hosted endpoint exposes live discovery, puzzle description, inspection, sequence reads and the five write tools below. observe connections may read only; edit connections may also write. private tools remain on the local stdio server. closing the last furl tab makes live workspaces unavailable until a tab reopens. see [the hosted contract](agent-http.md) for authentication and [the wire contract](agent-wire.md) for commands, revisions and receipts.
+the hosted endpoint exposes live discovery, puzzle description, inspection, sequence reads, the five write tools below and the private session tools. observe connections may read live targets only; edit connections may also write them. both may use private sessions. the hosted endpoint also serves the six private tools above, with the same inputs, outputs and errors as stdio. see private sessions below. closing the last furl tab makes live workspaces unavailable until a tab reopens. see [the hosted contract](agent-http.md) for authentication and [the wire contract](agent-wire.md) for commands, revisions and receipts.
+
+## hosted private sessions
+
+`tools/list` on `/mcp` returns the live tools and the private tools together. `list_targets` with `kind` `all` (default), `private` or `live` keeps private and live targets separate.
+
+each connection has its own scratch store in server memory, with the limits of the stdio server: 64 mib of sessions and receipts per connection (`scratch_limit`, the write changes nothing), one hour idle expiry, cleanup on `close_session`, and request-id receipts. there is no cap on the number of open sessions; the byte budget bounds memory.
+
+hosted scratch target handles start with `private:`. expired handles and handles from an earlier server instance return `unknown_id` even with no browser connected. request-id receipts count toward the connection’s 64 MiB budget until revocation or server restart.
+
+two connections cannot see or address each other's sessions: another connection's session id gives `unknown_id`. both observe and edit connections may use private sessions, because they never touch a workspace, library or sync. revoking a connection deletes its sessions at once. nothing is saved to disk, and a server restart ends every private session, so old ids give `unknown_id`. run one furl instance; scratch stores are not shared. the local stdio server (`just mcp`) remains available offline.
 
 ## live writes
 
-the hosted endpoint exposes `write_sequence`, `open_sequence`, `delete_sequence`, `playback` and `update_settings` for live targets with edit access. each takes `target`, `expected_revision` from the last read and a caller-chosen `request_id`; the other fields follow the [wire write contract](agent-wire.md#writes). camera pose writes are not supported yet; the settings tool accepts view selection only. private-session tools keep their existing inputs and behavior.
+the hosted endpoint exposes `write_sequence`, `open_sequence`, `delete_sequence`, `playback` and `update_settings` for live targets with edit access. each takes `target`, `expected_revision` from the last read and a caller-chosen `request_id`; the other fields follow the [wire write contract](agent-wire.md#writes). camera pose writes are not supported yet; the settings tool accepts view selection only. private-session tools keep their existing inputs and behavior on both stdio and `/mcp`.
 
 retry an uncertain write with the same request id and body. the mcp client uses that id as the command id, and the relay sends the retry to the original tab while it remains connected so the browser can replay its receipt. a timeout or tab loss after dispatch returns `outcome_unknown`; it does not mean the write failed. a revision conflict carries the latest revision. observe connections receive `access_denied` for writes without losing the connection. write results preserve the browser's receipt and report local save separately from pending sync.

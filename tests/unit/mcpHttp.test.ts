@@ -18,10 +18,35 @@ test('sdk client reaches fake browser; tokens persist across server restart and 
  const messages:any[]=[];let createdResolve:(f:any)=>void=()=>{};const created=new Promise<any>(r=>createdResolve=r);
  browser.onmessage=e=>{const f=JSON.parse(String(e.data));expect(w.decodeRelayToBrowser(String(e.data)).ok).toBe(true);messages.push(f);if(f.type==='connection_created')createdResolve(f);if(f.type==='command')browser!.send(JSON.stringify({type:'reply',id:f.id,op:f.op,ok:true,result:{workspaces:[{workspace_id:'w',name:'test',puzzle_id:'3x3',active_entry_id:null}],views:[],next_cursor:null}}));};
  await new Promise<void>(r=>browser!.onopen=()=>r());browser.send(JSON.stringify({v:1,type:'hello',device_id:'device',tab_id:'tab'}));browser.send(JSON.stringify({type:'connection_create',id:'create',access:'observe'}));const frame=await created;
- client=new Client({name:'test',version:'1'});await client.connect(new StreamableHTTPClientTransport(new URL(origin+'/mcp'),{requestInit:{headers:{Authorization:'Bearer '+frame.token}}}));expect((await client.listTools()).tools).toHaveLength(10);
+ client=new Client({name:'test',version:'1'});await client.connect(new StreamableHTTPClientTransport(new URL(origin+'/mcp'),{requestInit:{headers:{Authorization:'Bearer '+frame.token}}}));expect((await client.listTools()).tools).toHaveLength(13);
  const result=await client.callTool({name:'list_targets',arguments:{kind:'live'}});expect((result.structuredContent as any).result.targets[0].target).toBe('w');expect(JSON.stringify(result)).not.toContain(frame.token);
  for(const name of w.writeOps){const result=await client.callTool({name,arguments:{}});expect((result.structuredContent as any).error.reason).toBe('observe_grant');}
- browser.close();await client.close();client=undefined;server.stop(true);server=createServer(dir,{dbPath:db});const next=`http://127.0.0.1:${server.port}/mcp`;const req=()=>fetch(next,{method:'POST',headers:{Authorization:'Bearer '+frame.token,'Content-Type':'application/json',Accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list',params:{}})});expect((await req()).status).toBe(200);const store=new Store(db);store.revokeConnection('device',frame.connection_id);store.close();expect((await req()).status).toBe(401);
+ const create={name:'create_session',arguments:{request_id:'new',source:{puzzle_id:'3x3x3'}}};
+ const session=async()=>((await client!.callTool(create)).structuredContent as any).result.target;
+ const before=await session();
+ const store=new Store(db);
+ try{
+  store.db.exec('CREATE TEMP TABLE saved AS SELECT * FROM agent_connections');
+  const ack=new Promise<void>(resolve=>browser!.addEventListener('message',e=>{
+   if(JSON.parse(String(e.data)).type==='ack')resolve();
+  }));
+  browser.send(JSON.stringify({type:'connection_revoke',id:'drop',connection_id:frame.connection_id}));
+  await ack;
+  expect(store.authenticate(frame.token,Date.now())).toBeNull();
+  // Restore authentication alone to inspect what the websocket revoke evicted.
+  store.db.exec('INSERT INTO agent_connections SELECT * FROM saved');
+  const listed=await client.callTool({name:'list_targets',arguments:{kind:'private'}});
+  expect((listed.structuredContent as any).result.targets).toEqual([]);
+  const after=await session();
+  expect(after).toMatch(/^private:/);
+  expect(after).not.toBe(before);
+  browser.close();await client.close();await server.stop(true);
+  server=createServer(dir,{dbPath:db});
+  client=new Client({name:'restart',version:'1'});
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`),{requestInit:{headers:{Authorization:'Bearer '+frame.token}}}));
+  const missing=await client.callTool({name:'inspect_cube',arguments:{target:after}});
+  expect((missing.structuredContent as any).error.code).toBe('unknown_id');
+ }finally{store.close();}
  }finally{browser?.close();await client?.close();server.stop(true);Bun.spawnSync(['tin','trash','-y',dir]);}});
 test('edit endpoint forwards writes with receipt identity across http retries',async()=>{
  const store=new Store(':memory:'),relay=createRelay({connections:store,timeoutMs:20});const http=createMcpHttp({connections:store,relay});const seen:any[]=[];const counts=new Map<string,number>();

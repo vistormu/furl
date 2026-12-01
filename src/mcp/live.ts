@@ -3,7 +3,7 @@ import {PrivateStore} from './store';
 import {inputs,type Tool} from './contract';
 export type LinkReply = {ok:true;op:string;result:any}|{ok:false;error:w.WireError};
 export type LiveLink = {readonly access:w.Access;readonly connection:'connected'|'disconnected';call(command:w.Command,requestId?:string):Promise<LinkReply>};
-export const hostedTools:readonly string[]=['list_targets','describe_puzzle','inspect_cube','list_sequences','read_sequence',...w.writeOps];
+export const hostedTools:readonly string[]=['list_targets','describe_puzzle','inspect_cube','list_sequences','read_sequence',...w.writeOps,'create_session','apply_sequence','close_session'];
 export class ToolRouter {
  constructor(readonly store=new PrivateStore(),readonly live?:LiveLink){}
  async call(name:string,raw:unknown):Promise<any>{
@@ -12,13 +12,35 @@ export class ToolRouter {
   if(this.live&&w.isWriteOp(name)&&this.live.access==='observe')return {contract_version:1,error:{code:'access_denied',reason:'observe_grant',message:'observe grant cannot write'}};
   const parsed=(schemas as Record<string,z.ZodType>)[name]!.safeParse(raw);if(!parsed.success)return {contract_version:1,error:{code:'invalid_input',message:'input does not match tool schema'}};
   const a=parsed.data as any;
+  // Hosted scratch handles remain distinguishable from live workspaces after restart.
+  const prefix='private:';
+  const hostedTarget=(s:any)=>({...s,target:prefix+s.target,...(s.workspace_id?{workspace_id:prefix+s.workspace_id}:{})});
+  if(this.live && a.target?.startsWith(prefix)){
+   const target=a.target.slice(prefix.length);
+   if(name==='describe_puzzle'){
+    const listed=this.store.call('list_targets',{}) as any;
+    if(listed.error)return listed;
+    const session=listed.result.targets.find((item:{target:string})=>item.target===target);
+    if(!session)return {contract_version:1,error:{code:'unknown_id',message:'unknown private target'}};
+    return this.store.call('describe_puzzle',{puzzle_id:session.puzzle_id});
+   }
+   if(!['inspect_cube','apply_sequence','close_session'].includes(name))return {contract_version:1,error:{code:'unknown_id',message:'unknown live target'}};
+   const reply=this.store.call(name as Tool,{...a,target}) as any;
+   return reply.error?reply:{...reply,result:hostedTarget(reply.result)};
+  }
+  if(this.live && name==='create_session'){
+   const reply=this.store.call(name,a) as any;
+   return reply.error?reply:{...reply,result:hostedTarget(reply.result)};
+  }
+  if(this.live && (name==='apply_sequence'||name==='close_session'))return {contract_version:1,error:{code:'unknown_id',message:'unknown private target'}};
   if(name==='list_targets'){
-   const local=this.store.call('list_targets',a) as any;
+   const local=this.store.call('list_targets',a.kind==='all'?{}:a) as any;
+   if(this.live)local.result.targets=local.result.targets.map(hostedTarget);
    if(!this.live||a.kind==='private')return local;
    const r=await this.live.call({op:'list_targets'});if(!r.ok)return a.kind==='live'?{contract_version:1,error:r.error}:local;
    return {contract_version:1,result:{targets:[...local.result.targets,...r.result.workspaces.map((x:any)=>({...x,target:x.workspace_id,label:x.name,kind:'live',access:this.live!.access,connection:this.live!.connection}))],views:r.result.views,next_cursor:null}};
   }
-  if(this.live&&a.target&&!this.store.sessions.has(a.target)&&['inspect_cube','describe_puzzle','list_sequences','read_sequence',...w.writeOps].includes(name)){
+  if(this.live&&a.target&&['inspect_cube','describe_puzzle','list_sequences','read_sequence',...w.writeOps].includes(name)){
    const {target,request_id,...args}=a;const command=w.command.safeParse({op:name,workspace_id:target,...args});
    if(!command.success)return {contract_version:1,error:{code:'invalid_input',message:'input cannot be represented by the live wire schema'}};
    const r=await this.live.call(command.data,request_id);
