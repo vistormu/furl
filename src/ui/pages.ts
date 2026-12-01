@@ -79,8 +79,8 @@ export async function mountHome(ctx: PageContext): Promise<Page> {
         <section class="box news" aria-label="news">
           <h2>news</h2>
           <div class="box-body">
-            <p class="news-title">v0.4.0 (dec 2026)</p>
-            <p>agents connect over MCP to test sequences on scratch cubes, read live workspaces, and create, edit or delete them with read and edit access. new f favicon and home-screen icons, Claude, Codex, Gemini and Cursor vendor marks, and equal-width mobile nav tabs.</p>
+            <p class="news-title">v0.4.1 (dec 2026)</p>
+            <p>added the 3×4×5 shape-shifting cuboid (3×3×4 core, quarter turns on outer and inner 3×5 layers, and state-dependent outer-layer legality).</p>
           </div>
         </section>
         <section class="box specs" aria-label="specs">

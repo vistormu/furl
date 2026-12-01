@@ -416,7 +416,7 @@ describe('createCuboidPuzzle', () => {
   test('building puzzles does not register anything in the app catalog', () => {
     expect(getPuzzle('10x10x10')).toBeUndefined();
     expect(getPuzzle('3x4x6')).toBeUndefined();
-    expect(PUZZLES.length).toBe(4 + D.CUBOID_CATALOG.length + 1); // + the shape-shifting 2×3×4
+    expect(PUZZLES.length).toBe(4 + D.CUBOID_CATALOG.length + 2); // + the shape-shifting 2×3×4 and 3×4×5
   });
 });
 
@@ -545,9 +545,11 @@ describe('cuboid catalog', () => {
     }
   });
 
-  test('the catalog holds no cuboid whose real puzzle shape-shifts; the 2×3×4 is built by the box-piece model instead', () => {
-    for (const id of ['2x2x4', '3x3x5', '3x4x5']) expect(getPuzzle(id)).toBeUndefined();
+  test('the catalog holds no cuboid whose real puzzle shape-shifts; 2×3×4 and 3×4×5 are built by the box-piece model instead', () => {
+    for (const id of ['2x2x4', '3x3x5']) expect(getPuzzle(id)).toBeUndefined();
     expect(D.CUBOID_CATALOG.some(p => p.definition.id === '2x3x4')).toBe(false);
+    expect(D.CUBOID_CATALOG.some(p => p.definition.id === '3x4x5')).toBe(false);
     expect(getPuzzle('2x3x4')).toBe(D.BOX_2X3X4.definition);
+    expect(getPuzzle('3x4x5')).toBe(D.BOX_3X4X5.definition);
   });
 });

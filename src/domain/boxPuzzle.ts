@@ -8,7 +8,7 @@
 // Read it only through `poses`.
 import {CUBOID_VIEWS} from './cuboid.ts';
 import {
-  MECHANISM_2X3X4, type BlockedCut, type BoxFamilySpec, type BoxMechanismSpec, type BoxMoveCheck, type BoxPieceSpec, type BoxPose, type BoxPuzzle,
+  MECHANISM_2X3X4, MECHANISM_3X4X5, type BlockedCut, type BoxFamilySpec, type BoxMechanismSpec, type BoxMoveCheck, type BoxPieceSpec, type BoxPose, type BoxPuzzle,
   type BoxPuzzleOptions, type IllegalBoxMoveErrorShape, type Mat3,
 } from './boxPieceContract.ts';
 import type {OrbitState} from './puzzle3x3.ts';
@@ -23,7 +23,7 @@ import {createLegalSimplifier} from './simplify-legal.ts';
 import {createViewMapper} from './symmetry.ts';
 import {CUBOID_STICKER_COLORS, hexColor} from './cuboid.ts';
 
-export {MECHANISM_2X3X4};
+export {MECHANISM_2X3X4, MECHANISM_3X4X5};
 
 const EPS = 1e-9;
 const clean = (v: number) => v + 0; // turns -0 into 0
@@ -75,9 +75,9 @@ const unpack = (n: number): Vec3 => [
 
 /** Layer letters by ascending coordinate, per axis and number of layers (jaap's: x `L l r R`, y `D E U`, z `B F`). */
 const LAYER_NAMES: readonly Readonly<Record<number, readonly string[]>>[] = [
-  {2: ['L', 'R'], 3: ['L', 'M', 'R'], 4: ['L', 'l', 'r', 'R']},
-  {2: ['D', 'U'], 3: ['D', 'E', 'U'], 4: ['D', 'd', 'u', 'U']},
-  {2: ['B', 'F'], 3: ['B', 'S', 'F'], 4: ['B', 'b', 'f', 'F']},
+  {2: ['L', 'R'], 3: ['L', 'M', 'R'], 4: ['L', 'l', 'r', 'R'], 5: ['L', 'l', 'M', 'r', 'R']},
+  {2: ['D', 'U'], 3: ['D', 'E', 'U'], 4: ['D', 'd', 'u', 'U'], 5: ['D', 'd', 'E', 'u', 'U']},
+  {2: ['B', 'F'], 3: ['B', 'S', 'F'], 4: ['B', 'b', 'f', 'F'], 5: ['B', 'b', 'S', 'f', 'F']},
 ];
 const FACE_BY_AXIS: readonly (readonly [lo: string, hi: string])[] = [['L', 'R'], ['D', 'U'], ['B', 'F']];
 const layerCoords = (n: number): number[] => Array.from({length: n}, (_, i) => clean(i - (n - 1) / 2));
@@ -91,9 +91,11 @@ const FACES: readonly FaceDef[] = [
 const SLICES = [{name: 'M', label: 'middle', axis: 0 as const, dir: -1 as const}, {name: 'E', label: 'equator', axis: 1 as const, dir: -1 as const}, {name: 'S', label: 'standing', axis: 2 as const, dir: 1 as const}];
 const ROTATION_FAMILIES = [{name: 'x', axis: 0 as const}, {name: 'y', axis: 1 as const}, {name: 'z', axis: 2 as const}];
 
-/** The turn families of `createCuboidPuzzle(...dims)` with the same names and order; only the faces in `quarterFaces` turn by quarter turns. */
+/** The turn families of `createCuboidPuzzle(...dims)` with the same names and order; families in `quarterFaces` or `quarterFamilies` turn by quarter turns. */
 function buildFamilies(mechanism: BoxMechanismSpec): BoxFamilySpec[] {
   const {dims, quarterFaces} = mechanism;
+  const quarterExtra = mechanism.quarterFamilies ?? [];
+  const orderOf = (name: string): 2 | 4 => (quarterFaces.includes(name) || quarterExtra.includes(name) ? 4 : 2);
   const make = (
     name: string, text: string, group: BoxFamilySpec['group'], axis: 0 | 1 | 2, dir: 1 | -1, range: readonly [number, number], sign: 1 | -1, order: 2 | 4,
   ): BoxFamilySpec => ({
@@ -110,25 +112,25 @@ function buildFamilies(mechanism: BoxMechanismSpec): BoxFamilySpec[] {
   };
   const families: BoxFamilySpec[] = [];
   const sign = (dir: 1 | -1): 1 | -1 => (dir === 1 ? -1 : 1);
-  for (const f of FACES) {
-    const order = quarterFaces.includes(f.name) ? 4 : 2;
-    families.push(make(f.name, `${f.label} face`, 'face', f.axis, f.dir, slab(f, 0, 1), sign(f.dir), order));
-  }
+  for (const f of FACES)
+    families.push(make(f.name, `${f.label} face`, 'face', f.axis, f.dir, slab(f, 0, 1), sign(f.dir), orderOf(f.name)));
   const maxDepth = (axis: number) => Math.max(2, Math.floor(dims[axis]! / 2));
   for (let depth = 2; depth <= Math.max(...dims.map((_, a) => (dims[a]! >= 3 ? maxDepth(a) : 0))); depth++)
     for (const f of FACES) {
       if (dims[f.axis]! < 3 || depth > maxDepth(f.axis)) continue;
-      families.push(make(`${depth === 2 ? '' : depth}${f.name}w`, `${f.label} ${depth} layers`, 'wide', f.axis, f.dir, slab(f, 0, depth), sign(f.dir), 2));
+      const name = `${depth === 2 ? '' : depth}${f.name}w`;
+      families.push(make(name, `${f.label} ${depth} layers`, 'wide', f.axis, f.dir, slab(f, 0, depth), sign(f.dir), orderOf(name)));
     }
   for (let depth = 2; depth <= Math.max(...dims.map(n => Math.floor(n / 2))); depth++)
     for (const f of FACES) {
       if (depth > Math.floor(dims[f.axis]! / 2)) continue;
       const nth = depth === 2 ? '2nd' : depth === 3 ? '3rd' : `${depth}th`;
-      families.push(make(`${depth}${f.name}`, `${f.label} ${nth} layer only`, 'inner', f.axis, f.dir, slab(f, depth - 1, 1), sign(f.dir), 2));
+      const name = `${depth}${f.name}`;
+      families.push(make(name, `${f.label} ${nth} layer only`, 'inner', f.axis, f.dir, slab(f, depth - 1, 1), sign(f.dir), orderOf(name)));
     }
   for (const s of SLICES)
     if (dims[s.axis] % 2 === 1 && dims[s.axis] >= 3)
-      families.push(make(s.name, `${s.label} slice`, 'slice', s.axis, s.dir, [-0.5, 0.5], sign(s.dir), 2));
+      families.push(make(s.name, `${s.label} slice`, 'slice', s.axis, s.dir, [-0.5, 0.5], sign(s.dir), orderOf(s.name)));
   for (const r of ROTATION_FAMILIES)
     families.push(make(r.name, `whole puzzle, ${r.name.toUpperCase()}`, 'rotation', r.axis, 1, [-Infinity, Infinity], -1, 2));
   return families;
@@ -170,7 +172,9 @@ export function createBoxPuzzle(mechanism: BoxMechanismSpec, options: BoxPuzzleO
   const id = options.id ?? label;
   const name = options.name ?? dims.join('×');
 
-  // ---- pieces: one box per surface cell, y from top, then z from front, then x from left ----
+  // ---- pieces: one box per outer surface cell or core surface cell (so hidden core bases under outer centres participate in shape-shifting) ----
+  const isCoreCell = (p: Vec3) => p.every((v, a) => Math.abs(v) < core[a]! / 2 - EPS);
+  const isCoreSurface = (p: Vec3) => isCoreCell(p) && p.some((v, a) => Math.abs(Math.abs(v) - (core[a]! - 1) / 2) < EPS);
   const [xs, ys, zs] = dims.map(layerCoords) as [number[], number[], number[]];
   const facesAt = ([x, y, z]: Vec3): string => {
     const at = (axis: number, v: number) => (Math.abs(v + (dims[axis]! - 1) / 2) < EPS ? FACE_BY_AXIS[axis]![0] : Math.abs(v - (dims[axis]! - 1) / 2) < EPS ? FACE_BY_AXIS[axis]![1] : '');
@@ -181,7 +185,8 @@ export function createBoxPuzzle(mechanism: BoxMechanismSpec, options: BoxPuzzleO
   for (const y of [...ys].reverse()) for (const z of [...zs].reverse()) for (const x of xs) {
     const home: Vec3 = [x, y, z];
     const faces = facesAt(home);
-    if (faces.length > 0) pieces.push(Object.freeze({id: `${nameAt(1, y)}${nameAt(2, z)}${nameAt(0, x)}`, home: Object.freeze(home) as Vec3, size: Object.freeze([1, 1, 1]) as unknown as Vec3, faces}));
+    if (faces.length > 0 || isCoreSurface(home))
+      pieces.push(Object.freeze({id: `${nameAt(1, y)}${nameAt(2, z)}${nameAt(0, x)}`, home: Object.freeze(home) as Vec3, size: Object.freeze([1, 1, 1]) as unknown as Vec3, faces}));
   }
   const pieceById: ReadonlyMap<string, BoxPieceSpec> = new Map(pieces.map(p => [p.id, p]));
   const pieceIndex: ReadonlyMap<string, number> = new Map(pieces.map((p, i) => [p.id, i]));
@@ -231,7 +236,6 @@ export function createBoxPuzzle(mechanism: BoxMechanismSpec, options: BoxPuzzleO
   };
 
   // ---- bodies and legality ----
-  const isCoreCell = (p: Vec3) => p.every((v, a) => Math.abs(v) < core[a]! / 2 - EPS);
   /** The core cell an outer piece leans on: one step toward the core along the axis it sticks out on furthest (x before y before z on a tie). */
   const inward = (p: Vec3): Vec3 => {
     let axis = 0, over = -Infinity;
@@ -326,7 +330,7 @@ export function createBoxPuzzle(mechanism: BoxMechanismSpec, options: BoxPuzzleO
    */
   const homeKind = (piece: BoxPieceSpec, cuboid: boolean): string => {
     const outer = !isCoreCell(piece.home);
-    if (outer) return piece.faces.length >= 3 ? 'corner' : 'edge';
+    if (outer) return piece.faces.length >= 3 ? 'corner' : piece.faces.length === 2 ? 'edge' : 'face center';
     const onSide = piece.faces.length >= 2;
     return cuboid ? (onSide ? 'wing edge' : 'face center') : onSide ? 'corner' : 'edge';
   };
@@ -449,3 +453,6 @@ export function createBoxPuzzle(mechanism: BoxMechanismSpec, options: BoxPuzzleO
 
 /** The fisher/mf8 2×3×4, held upright: the 4 along y, 2×3 faces up and down, 3×4 faces front and back. */
 export const BOX_2X3X4: BoxPuzzleImpl = createBoxPuzzle(MECHANISM_2X3X4, {id: '2x3x4', name: '2×3×4', background: '#eaf6ee', thumbnailSequence: "L Uw L' Uw", heroSequence: 'L F'});
+
+/** The TomZ/mf8 3×4×5, held upright: the 5 along y, 3×4 faces up and down, 3×5 faces left and right, 4×5 faces front and back. */
+export const BOX_3X4X5: BoxPuzzleImpl = createBoxPuzzle(MECHANISM_3X4X5, {id: '3x4x5', name: '3×4×5', background: '#eaf6ee', thumbnailSequence: "L Uw L' Uw", heroSequence: "L 2R' F"});

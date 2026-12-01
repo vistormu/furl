@@ -51,5 +51,5 @@ export {
   createCuboidPuzzle, type CuboidFamilySpec, type CuboidPuzzle, type CuboidPuzzleOptions, type CuboidTurnData,
 } from './cuboidPuzzle.ts';
 export {CUBOID_2X2X2, CUBOID_2X2X3, CUBOID_3X3X4, CUBOID_4X4X4, CUBOID_5X5X5, CUBOID_CATALOG} from './cuboidCatalog.ts';
-export {BOX_2X3X4, BOX_ORBIT, createBoxPuzzle, IllegalBoxMoveError, ROTATIONS as BOX_ROTATIONS, type BoxPuzzleImpl} from './boxPuzzle.ts';
-export {MECHANISM_2X3X4} from './boxPieceContract.ts';
+export {BOX_2X3X4, BOX_3X4X5, BOX_ORBIT, createBoxPuzzle, IllegalBoxMoveError, ROTATIONS as BOX_ROTATIONS, type BoxPuzzleImpl} from './boxPuzzle.ts';
+export {MECHANISM_2X3X4, MECHANISM_3X4X5} from './boxPieceContract.ts';

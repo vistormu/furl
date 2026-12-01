@@ -58,15 +58,17 @@ export type BlockedCut = {readonly plane: CutPlane; readonly split: readonly str
 export type BoxMoveCheck = {readonly ok: true} | {readonly ok: false; readonly reason: string; readonly blocked: readonly BlockedCut[]};
 
 /**
- * Mechanism of a shape-shifting cuboid. Only the 2×3×4 is verified; fields may change when another puzzle's mechanism is checked.
+ * Mechanism of a shape-shifting cuboid.
  * - `dims`: cubies along x, y, z in the solved shape.
  * - `core`: cubies along x, y, z of the centred core block that keeps its shape; every other piece is an outer piece.
- * - `quarterFaces`: faces whose layers turn by quarter turns (they change the shape); every other family turns by half turns.
+ * - `quarterFaces`: outer faces that turn by quarter turns (they change the shape).
+ * - `quarterFamilies`: optional extra families (such as inner/wide layers parallel to `quarterFaces`, e.g. `2L`, `2R`, `Lw`, `Rw` on 3×4×5) that also turn by quarter turns; every other family turns by half turns.
  */
 export type BoxMechanismSpec = {
   readonly dims: readonly [number, number, number];
   readonly core: readonly [number, number, number];
   readonly quarterFaces: readonly string[];
+  readonly quarterFamilies?: readonly string[];
 };
 
 export type BoxPuzzleOptions = {
@@ -116,3 +118,15 @@ export type CreateBoxPuzzle = (mechanism: BoxMechanismSpec, options?: BoxPuzzleO
  * (the quarter turns that change the shape), 3×4 faces front and back. This is jaap's hold turned a quarter about z (his +x is our +y).
  */
 export const MECHANISM_2X3X4: BoxMechanismSpec = Object.freeze({dims: [3, 4, 2] as const, core: [3, 2, 2] as const, quarterFaces: Object.freeze(['L', 'R'])});
+
+/**
+ * Mechanism of the TomZ/mf8 3×4×5, held upright: the 5 along y, 3×4 faces up and down (half turns only), 3×5 faces left and right
+ * (with all four layers along x — L, R, 2L, 2R, plus wide Lw, Rw — turning by quarter turns around the 3×3×4 core), 4×5 faces front and back.
+ * This is jaap's hold turned a quarter about z (his +x is our +y).
+ */
+export const MECHANISM_3X4X5: BoxMechanismSpec = Object.freeze({
+  dims: [4, 5, 3] as const,
+  core: [4, 3, 3] as const,
+  quarterFaces: Object.freeze(['L', 'R']),
+  quarterFamilies: Object.freeze(['2L', '2R', 'Lw', 'Rw']),
+});
