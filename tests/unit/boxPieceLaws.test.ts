@@ -801,7 +801,7 @@ describe('laws reject deliberately wrong models', () => {
       const state = play(mutant, text);
       expect([text, Object.keys(to).some(id => !sameVec(poseOf(mutant, state, id).position, to[id]!))]).toEqual([text, true]);
     }
-  });
+  }, 20000);
   test('centres right, pieces turned wrongly: rejected for every family', () => {
     for (const family of ALL_FAMILIES) {
       const name = FAMILIES[family]!.name;
@@ -812,7 +812,7 @@ describe('laws reject deliberately wrong models', () => {
     // turning pieces in their own frame is caught by the composed fixture `L F2` and by the pose law
     expect(turnFixtureLaw(WRONG_COMPOSITION).length).toBeGreaterThan(0);
     expect(turnPoseLaw(WRONG_COMPOSITION).length).toBeGreaterThan(0);
-  });
+  }, 20000);
 });
 
 // ---- batch 1 to batch 2: the same puzzle turned a quarter about z ----

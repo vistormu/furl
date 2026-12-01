@@ -6,7 +6,7 @@ import {createMcpHttp} from '../../server/mcpHttp';
 import {createServer} from '../../server/index';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import {mkdtempSync} from 'node:fs';
+import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import * as w from '../../src/agent/wire';
@@ -48,7 +48,7 @@ test('sdk client reaches fake browser; tokens persist across server restart and 
   const missing=await client.callTool({name:'inspect_cube',arguments:{target:after}});
   expect((missing.structuredContent as any).error.code).toBe('unknown_id');
  }finally{store.close();}
- }finally{browser?.close();await client?.close();server.stop(true);Bun.spawnSync(['tin','trash','-y',dir]);}});
+ }finally{browser?.close();await client?.close();server.stop(true);rmSync(dir,{recursive:true,force:true});}});
 test('edit endpoint forwards writes with receipt identity across http retries',async()=>{
  const store=new Store(':memory:'),relay=createRelay({connections:store,timeoutMs:20});const http=createMcpHttp({connections:store,relay});const seen:any[]=[];const counts=new Map<string,number>();
  const peer:any={data:{kind:'browser'},close(){},send(raw:string){const f=JSON.parse(raw);if(f.type!=='command')return;expect(w.decodeRelayToBrowser(raw).ok).toBe(true);seen.push(f);const replayed=counts.has(f.request_id);counts.set(f.request_id,1);queueMicrotask(()=>relay.websocket.message(peer,JSON.stringify({type:'reply',id:f.id,op:f.op,ok:true,result:{workspace_id:'w',puzzle_id:'3x3',revision:'next',receipt:{request_id:f.request_id,replayed},playback:{step:0,length:0,direction:1,playing:false,pending_turn:null}}})));}};

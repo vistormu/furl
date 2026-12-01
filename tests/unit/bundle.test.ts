@@ -1,5 +1,6 @@
 import {test, expect} from 'bun:test';
-import {mkdtemp} from 'node:fs/promises';
+import {mkdtemp, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 
 const root = resolve(import.meta.dir, '../..');
@@ -19,7 +20,7 @@ async function ready(url:string, process:Bun.Subprocess) {
 }
 
 test('docker bundle starts standalone and vite proxies live access', async()=>{
-  const dir = await mkdtemp('/tmp/furl-0019/bundle-');
+  const dir = await mkdtemp(join(tmpdir(), 'furl-0019-bundle-'));
   let server:Bun.Subprocess|undefined, vite:Bun.Subprocess|undefined;
   try {
     // Keep this command identical to the Dockerfile server build, apart from outdir.
@@ -57,7 +58,6 @@ test('docker bundle starts standalone and vite proxies live access', async()=>{
     } finally {socket.close();}
   } finally {
     for (const child of [vite,server]) {if(child){child.kill();await child.exited;}}
-    const cleanup=Bun.spawnSync(['tin','trash','-y',dir]);
-    if(cleanup.exitCode!==0) throw new Error(`could not trash ${dir}`);
+    await rm(dir, {recursive: true, force: true});
   }
 }, 30000);
