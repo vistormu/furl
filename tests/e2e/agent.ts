@@ -161,32 +161,35 @@ export default async function agent(page:Page,url:string,errors:string[]) {
   await write('update_settings',{patch:{workspace:{default_view:defaultView}}});
   await checkWorkspace();
   await page.evaluate(()=>{(window as any).restoreAgentStorage();});
-  const panel=page.getByRole('region',{name:'agent connections',includeHidden:true});
+  assert.equal(await page.getByRole('region',{name:'agent connections',includeHidden:true}).count(),0,'settings must not mount agent connections');
+  await page.getByRole('link',{name:'agents',exact:true}).click();await ready(page);assert.equal(new URL(page.url()).pathname,'/agents');
+  const panel=page.getByRole('region',{name:'agent connections'});
   const dir=process.env.FURL_AGENT_SHOTS;
   const shot=async(state:string)=>{if(dir)await page.screenshot({path:dir+'/'+(page.viewportSize()!.width<600?'mobile':'desktop')+'-'+state+'.png',fullPage:true});};
   await until('empty panel',()=>panel.innerText(),s=>s.includes('no connections yet.'));
-  if(page.viewportSize()!.width<600){const nameBox=await panel.getByRole('textbox',{name:'connection name'}).boundingBox();assert(nameBox&&nameBox.width>=200,'mobile connection name should have room');}
-  assert.equal(await panel.getByRole("textbox",{name:"connection name"}).getAttribute("placeholder"),"name");
-  assert.equal((await panel.innerText()).includes("let an agent client"),false);
+  assert.equal(await panel.getByRole('textbox').count(),0,'no free-text inputs');
+  assert.deepEqual(await panel.getByLabel('access',{exact:true}).locator('option').allTextContents(),['read','read and edit']);
+  assert.equal((await panel.innerText()).includes('let an agent client'),false);
   await shot("empty");
-  await panel.evaluate(e=>{(e as HTMLElement).hidden=true;});await shot('settings');await panel.evaluate(e=>{(e as HTMLElement).hidden=false;});
-  await panel.getByRole('textbox',{name:'connection name'}).fill('test agent');
-  await panel.getByRole('button',{name:'create connection',exact:true}).click();
-  await panel.getByText('shown once',{exact:true}).waitFor();
-  assert.equal(await panel.locator('pre').textContent(),'claude mcp add --transport http furl '+new URL(url).origin+'/mcp --header "Authorization: Bearer '+testToken+'"');
-  assert.equal(await panel.getByRole('textbox',{name:'token',exact:true}).inputValue(),testToken);
+  await panel.getByLabel('agent',{exact:true}).selectOption('claude');
+  await panel.getByRole('button',{name:'create',exact:true}).click();
+  await panel.locator('pre').waitFor();
+  assert.equal(connections[0].label,'claude');assert.equal(connections[0].access,'observe');
+  assert.equal(await panel.getByRole('textbox').count(),0);assert.equal((await panel.innerText()).includes('shown once'),false);
+  assert.equal(await panel.locator('pre').textContent(),'claude mcp add --transport http furl "'+new URL(url).origin+'/mcp" --header "Authorization: Bearer '+testToken+'"');
   assert((await panel.innerText()).includes('not used yet'));
   await shot('created');
   await page.evaluate(()=>{Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw new Error('injected clipboard failure');}}});});
-  await panel.getByRole('button',{name:'copy command',exact:true}).click();
-  await panel.getByText('copy failed. select the command and copy it.',{exact:true}).waitFor();
+  await panel.getByRole('button',{name:'copy',exact:true}).click();
+  await panel.getByText('copy failed. select the text and copy it.',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>getSelection()?.toString()),await panel.locator('pre').textContent());
   await page.evaluate(()=>{Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{}}});});
-  await panel.getByRole('button',{name:'copy command',exact:true}).click();
+  await panel.getByRole('button',{name:'copy',exact:true}).click();
   await panel.getByRole('button',{name:'copied',exact:true}).waitFor();
-  await panel.getByRole('button',{name:'copy command',exact:true}).waitFor();
-  await panel.getByRole('button',{name:'i have saved it',exact:true}).click();
-  assert.equal(await panel.getByRole('textbox',{name:'token',exact:true}).count(),0);
+  await panel.getByRole('button',{name:'copy',exact:true}).waitFor();
+  await panel.getByRole('button',{name:'done',exact:true}).click();
+  assert.equal(await panel.locator('pre').count(),0);
+  assert((await panel.innerText()).includes('Claude · read · created'));assert.equal(await panel.locator('.agent-icon svg').count(),1);assert.equal((await panel.innerText()).includes('connection abcdefgh'),false);
   await shot('listed');
   await page.reload(NAV);await ready(page);
   assert.equal(await panel.locator('pre').count(),0);
@@ -215,17 +218,42 @@ export default async function agent(page:Page,url:string,errors:string[]) {
   await second.close();
   send(panelSocket,{type:'error',id:'limit',error:{code:'invalid_input',reason:'connection_limit',message:'this device already has 10 connections. revoke one first.'}});
   await panel.getByText('this device already has 10 connections. revoke one first.',{exact:true}).waitFor();
-  await panel.getByLabel('access',{exact:true}).selectOption('edit');
-  await panel.getByRole('button',{name:'create connection',exact:true}).click();
-  await until('edit connection',()=>panel.innerText(),s=>s.includes(': edit, created'));
-  await page.getByRole('link',{name:'« workspace',exact:true}).click();await ready(page);
-  await page.getByRole('link',{name:'settings',exact:true}).click();await ready(page);
+  await panel.getByLabel('agent',{exact:true}).selectOption('codex');await panel.getByLabel('access',{exact:true}).selectOption('edit');
+  await panel.getByRole('button',{name:'create',exact:true}).click();
+  await until('edit connection',()=>panel.innerText(),s=>s.includes('Codex · read and edit · created'));
+  assert((await panel.locator('pre').textContent())!.startsWith('[mcp_servers.furl]'));
+  const origin=new URL(url).origin+'/mcp';
+  for(const [vendor,name,check] of [
+    ['gemini','Gemini',(t:string)=>assert.equal(JSON.parse(t).mcpServers.furl.httpUrl,origin)],
+    ['cursor','Cursor',(t:string)=>assert.equal(JSON.parse(t).mcpServers.furl.url,origin)],
+    ['other','Other',(t:string)=>assert.equal(JSON.parse(t).mcpServers.furl.headers.Authorization,'Bearer '+testToken)],
+    ['claude','Claude',(t:string)=>assert(t.startsWith('claude mcp add --transport http furl "'+origin+'"'))],
+  ] as const){
+    await panel.getByLabel('agent',{exact:true}).selectOption(vendor);await panel.getByLabel('access',{exact:true}).selectOption('observe');
+    await panel.getByRole('button',{name:'create',exact:true}).click();
+    await until(vendor+' row',()=>panel.innerText(),s=>s.includes(name+' · read · created'));
+    check((await panel.locator('pre').textContent())!);
+    assert.equal(await panel.locator('.agent-icon svg').count(),1);
+    const extra=await panel.getByRole('button',{name:/^copy (url|token)$/}).count();assert.equal(extra,vendor==='other'?2:0);
+    if(vendor==='other'){
+      const copied=async(button:string)=>{await page.evaluate(()=>{(window as any).clip='';Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async(v:string)=>{(window as any).clip=v;}}});});await panel.getByRole('button',{name:button,exact:true}).click();return page.evaluate(()=>(window as any).clip);};
+      assert.equal(await copied('copy url'),origin);assert.equal(await copied('copy token'),testToken);
+    }
+  }
+  const legacy='<b>my laptop</b>';
+  connections=[{connection_id:'zyxwvuts',access:'observe',label:legacy,created_at:Date.now(),last_used_at:null}];
+  send(panelSocket,{type:'connections',connections});
+  await until('legacy row',()=>panel.innerText(),s=>s.includes(legacy+' · read · created'));
+  assert.equal(await panel.locator('.agent-connections b').count(),0,'legacy label is literal text');
+  assert.equal(await panel.locator('.agent-icon svg').count(),1);
+  await page.getByRole('link',{name:'puzzles',exact:true}).click();await ready(page);
+  await page.getByRole('link',{name:'agents',exact:true}).click();await ready(page);
   assert.equal(await panel.locator('pre').count(),0,'unmount clears the token');
   panelSocket.close();
   await panel.getByText('not connected to furl. trying again.',{exact:true}).waitFor();
-  assert(await panel.getByRole('button',{name:'create connection',exact:true}).isDisabled());
+  assert(await panel.getByRole('button',{name:'create',exact:true}).isDisabled());
   assert(await panel.getByRole('button',{name:'revoke',exact:true}).isDisabled());
-  await until('reconnected',async()=>!(await panel.getByRole('button',{name:'create connection',exact:true}).isDisabled()));
+  await until('reconnected',async()=>!(await panel.getByRole('button',{name:'create',exact:true}).isDisabled()));
   assert.equal(await panel.locator('pre').count(),0);
   assert(hellos.length>=3,'reloads and a second tab must send hello');
   assert(hellos.every(hello=>hello.device_id===agentId),'agent identity must survive reload and be shared across tabs');

@@ -1222,13 +1222,16 @@ textarea {
   }
 
   .nav-bar {
-    height: 32px;
-    padding: 0 8px;
+    height: auto;
+    min-height: 32px;
+    padding: 0 4px;
+    flex-wrap: wrap;
   }
 
   .nav-item {
     height: 32px;
-    padding: 0 12px;
+    padding: 0 5px;
+    gap: 4px;
     font-size: 12px;
   }
 
