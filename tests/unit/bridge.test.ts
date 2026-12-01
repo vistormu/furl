@@ -271,3 +271,52 @@ test('workspace lifecycle replays the original writes and exposes the saved revi
   expect((await call('delete_workspace','delete',{workspace_id})).result).toEqual(deleted.result);
   expect((await call('delete_workspace','again',{workspace_id})).error.code).toBe('unknown_id');
 });
+
+test('workspace navigation follows the affected workspace and happens only once per request', async () => {
+  const observer = new BrowserObserver({read: async () => local}, 'tab');
+  const location = {pathname:'/collection'};
+  const events:string[] = [];
+  let rejectNavigation = false;
+  const globals = {
+    location,
+    history:{pushState(_:unknown, _title:string, path:string){
+      if (rejectNavigation) throw new Error('navigation failed');
+      location.pathname = path;
+    }},
+    window:{dispatchEvent(event:Event){ events.push(event.type); }},
+    PopStateEvent:Event,
+  };
+  const originals = Object.getOwnPropertyDescriptors(globalThis);
+  const call = async (op:string, args:Record<string,unknown>, request_id=crypto.randomUUID()) =>
+    await observer.handle({op, id:crypto.randomUUID(), grant_id:'g', access:'edit', request_id, ...args}) as any;
+  try {
+    for (const [key,value] of Object.entries(globals)) Object.defineProperty(globalThis,key,{configurable:true,value});
+    for (const route of ['workspace','settings','other']) {
+      const created = await call('create_workspace',{puzzle_id:puzzle.id,open:true});
+      const {workspace_id} = created.result;
+      const path = '/workspace/'+workspace_id;
+      expect(location.pathname).toBe(path);
+      if (route==='settings') location.pathname = path+'/settings';
+      if (route==='other') location.pathname = '/workspace/another';
+      events.length = 0;
+      await call('delete_workspace',{workspace_id});
+      expect(location.pathname).toBe(route==='other'?'/workspace/another':'/collection');
+      expect(events).toEqual(route==='other'?[]:['popstate']);
+    }
+
+    const request_id = crypto.randomUUID(), args = {puzzle_id:puzzle.id,open:true};
+    rejectNavigation = true;
+    const before = (await call('list_targets',{})).result.workspaces.length;
+    await expect(call('create_workspace',args,request_id)).rejects.toThrow('navigation failed');
+    const retry = await call('create_workspace',args,request_id);
+    const saved = (await call('list_targets',{})).result.workspaces;
+    expect(saved).toHaveLength(before+1);
+    expect(saved).toContainEqual(expect.objectContaining({workspace_id:retry.result.workspace_id}));
+    await call('delete_workspace',{workspace_id:retry.result.workspace_id});
+  } finally {
+    for (const key of Object.keys(globals)) {
+      if (originals[key]) Object.defineProperty(globalThis,key,originals[key]!);
+      else Reflect.deleteProperty(globalThis,key);
+    }
+  }
+});

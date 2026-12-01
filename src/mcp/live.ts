@@ -7,8 +7,7 @@ export const hostedTools:readonly string[]=['list_targets','describe_puzzle','in
 export class ToolRouter {
  constructor(readonly store=new PrivateStore(),readonly live?:LiveLink){}
  async call(name:string,raw:unknown):Promise<any>{
-  const lifecycle=name==='create_workspace'||name==='delete_workspace';
-  const schemas=this.live||lifecycle?liveInputs:inputs;
+  const schemas = this.live ? liveInputs : inputs;
   if(!Object.hasOwn(schemas,name))return {contract_version:1,error:{code:'invalid_input',message:'unknown tool'}};
   if(this.live&&w.isWriteOp(name)&&this.live.access==='observe')return {contract_version:1,error:{code:'access_denied',reason:'observe_grant',message:'observe grant cannot write'}};
   const parsed=(schemas as Record<string,z.ZodType>)[name]!.safeParse(raw);if(!parsed.success)return {contract_version:1,error:{code:'invalid_input',message:'input does not match tool schema'}};

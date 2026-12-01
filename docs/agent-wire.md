@@ -72,7 +72,14 @@ errors use `wireError {code, message, reason?, workspace_id?, entry_id?, revisio
 
 ## writes
 
-all five write ops need an `edit` grant and are strict objects. every write carries `workspace_id` and `expected_revision` (the revision from the caller's last read of that workspace, from any tab), and the agent's command `id` is its request id: the mcp client sets `id` to the tool's `request_id`, so a retry reuses the same `id`. ids are unique among in-flight commands only, so a retry after the reply was lost or after `outcome_unknown` is legal. tool field names map to wire fields as `target` to `workspace_id`, `request_id` to the envelope `id`; the other field names are the wire names below. omitted optional fields preserve current values.
+all seven write ops need an `edit` grant and are strict objects. sequence, playback and settings writes carry `workspace_id` and `expected_revision` (the revision from the caller's last read of that workspace, from any tab), and the agent's command `id` is its request id: the mcp client sets `id` to the tool's `request_id`, so a retry reuses the same `id`. ids are unique among in-flight commands only, so a retry after the reply was lost or after `outcome_unknown` is legal. tool field names map to wire fields as `target` to `workspace_id`, `request_id` to the envelope `id`; the other field names are the wire names below. omitted optional fields preserve current values.
+
+workspace lifecycle writes accept no `expected_revision`. both replay their original result on retry.
+
+| op | args | complete wire result |
+| --- | --- | --- |
+| `create_workspace` | `puzzle_id`, optional `name` and `open`. the browser assigns the workspace id. | `workspace_id`, `puzzle_id`, `name`, `revision`, `active_entry_id` |
+| `delete_workspace` | `workspace_id` | `workspace_id`, `deleted: true` |
 
 | op | args | success result (all carry `workspace_id`, `puzzle_id`, new `revision` and `receipt`) |
 | --- | --- | --- |
@@ -89,14 +96,14 @@ all five write ops need an `edit` grant and are strict objects. every write carr
 the bridge handles a write forwarded by the relay in exactly this order and stops at the first failure. nothing is changed by a failed write.
 
 1. access. `admitCommand(args, frame.access)`: observe grant gives `access_denied`/`observe_grant` (the relay already checked; the bridge repeats it); a body that does not match gives `invalid_input`/`bad_frame`.
-2. receipt. look up `grant_id` plus `request_id`. found with the same canonical body (`canonicalBody(args)`, which covers `op` and every argument): reply with the stored result and `receipt.replayed: true`, same revision as the original, no effect, no revision check. found with a different body: `request_id_reused`. so a retry takes effect once even if the user has edited since.
-3. workspace. unknown `workspace_id`: `unknown_id` with `workspace_id`.
-4. revision. `expected_revision` is compared with this tab's current revision of the workspace, computed as for observe. different: `revision_conflict` carrying the latest revision in `revision`, no other change. exception: `playback` with `{kind: 'pause'}` never conflicts (a playing cursor changes the revision every turn, so a pause would almost always lose; the field is still required and is otherwise ignored for pause).
+2. receipt. look up `grant_id` plus `request_id`. found with the same canonical body (`canonicalBody(args)`, which covers `op` and every argument): reply with the stored result and, for results carrying a receipt, `receipt.replayed: true`, same revision as the original, no effect, no revision check. found with a different body: `request_id_reused`. so a retry takes effect once even if the user has edited since.
+3. workspace. creation validates `puzzle_id` (unknown puzzle gives `invalid_input`). for other writes, unknown `workspace_id`: `unknown_id` with `workspace_id`.
+4. revision. lifecycle writes skip this check. for other writes, `expected_revision` is compared with this tab's current revision of the workspace, computed as for observe. different: `revision_conflict` carrying the latest revision in `revision`, no other change. exception: `playback` with `{kind: 'pause'}` never conflicts (a playing cursor changes the revision every turn, so a pause would almost always lose; the field is still required and is otherwise ignored for pause).
 5. validation of the whole command, before any effect (below).
 6. execution through the same ui action as a person would use, then wait for its local save to finish.
 7. record the receipt (only for a success), then reply `ok: true` with the revision sampled after step 6 in one synchronous step. that revision may already include a user edit made while the save was in flight; callers treat it as the latest, not as "mine".
 
-steps 4 to 6 are one synchronous section after any storage await: the check and the dispatch of the ui action cannot be split by a user edit. the bridge answers writes one at a time in arrival order. receipts live in the tab for the lifetime of its relay connection (at most 1000 per grant, oldest dropped; an evicted retry is treated as new and the revision check protects) and hold only the canonical body and the original ok reply. errors are not receipts: a retry after any error is evaluated afresh. the relay never sees receipts.
+steps 4 to 6 are one synchronous section after any storage await: the check and the dispatch of the ui action cannot be split by a user edit. the bridge answers writes one at a time in arrival order. receipts live in the tab for the lifetime of its relay connection (at most 1000 per grant, oldest dropped; an evicted retry is treated as new and only revision-checked writes have that protection) and hold only the canonical body and the original ok reply. errors are not receipts: a retry after any error is evaluated afresh. the relay never sees receipts.
 
 ### per op rules
 

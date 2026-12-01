@@ -1,3 +1,4 @@
+import {BrowserObserver} from "../../src/agent/bridge";
 import {test,expect} from 'bun:test';
 import {Store,ConnectionLimitError} from '../../server/store';
 import {createRelay} from '../../server/relay';
@@ -57,3 +58,44 @@ test('edit endpoint forwards writes with receipt identity across http retries',a
 });
 test('wrong and unknown tokens consume failures, missing headers do not; responses and logs hide tokens',async()=>{const store=new Store(':memory:'),relay=createRelay({connections:store}),http=createMcpHttp({connections:store,relay});const {token}=store.createConnection('device','observe',null,0);const unknown='furl_abcdefgh.'+'a'.repeat(43),wrong=token.slice(0,-1)+(token.endsWith('a')?'b':'a');const logs:string[]=[];const originals=[console.log,console.warn,console.error];console.log=console.warn=console.error=(...args:unknown[])=>{logs.push(JSON.stringify(args));};try{for(let i=0;i<60;i++){const response=await http.handle(new Request('http://localhost/mcp',{method:'POST',headers:{Authorization:'Bearer '+(i%2?wrong:unknown)},body:'{}'}),'wrong');expect(response.status).toBe(401);expect(await response.text()).not.toContain(token);}const response=await http.handle(new Request('http://localhost/mcp',{method:'POST',headers:{Authorization:'Bearer '+wrong},body:'{}'}),'wrong');expect(response.status).toBe(429);expect(logs.join('')).not.toContain(token);expect(logs.join('')).not.toContain(wrong);}finally{[console.log,console.warn,console.error]=originals as [typeof console.log,typeof console.warn,typeof console.error];store.close();}});
 test('proxy limiter uses last forwarded address only when trusted and never locks out valid tokens',async()=>{const store=new Store(':memory:'),relay=createRelay({connections:store});let time=0;const http=createMcpHttp({connections:store,relay,trustProxy:true,now:()=>time}),untrusted=createMcpHttp({connections:store,relay,trustProxy:false,now:()=>time});const {token,row}=store.createConnection('device','observe',null,0);const request=(endpoint:typeof http,auth:string,forwarded:string)=>endpoint.handle(new Request('http://localhost/mcp',{method:'POST',headers:{Authorization:'Bearer '+auth,'X-Forwarded-For':forwarded,'Content-Type':'application/json',Accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})}),'proxy');try{for(let i=0;i<60;i++)expect((await request(http,'wrong','spoof, owner')).status).toBe(401);expect((await request(http,'wrong','different-spoof, owner')).status).toBe(429);expect((await request(http,token,'spoof, owner')).status).toBe(200);expect((await request(http,'wrong','spoof, other')).status).toBe(401);for(let i=0;i<60;i++)expect((await request(untrusted,'wrong',String(i))).status).toBe(401);expect((await request(untrusted,'wrong','new-address')).status).toBe(429);time=60000;expect((await request(http,'wrong','spoof, owner')).status).toBe(401);store.revokeConnection('device',row.id);for(let i=0;i<60;i++)expect((await request(http,token,'revoked')).status).toBe(401);expect((await request(http,token,'revoked')).status).toBe(429);}finally{store.close();}});
+
+test('hosted workspace tools enforce grants and replay create and delete across requests', async () => {
+  const store = new Store(':memory:'), relay = createRelay({connections:store});
+  const http = createMcpHttp({connections:store,relay});
+  const observer = new BrowserObserver({read:async () => ({
+    version:1,deviceId:'device',revision:0,records:[],outbox:[],draft:null,activeId:null,
+  })}, 'tab');
+  const seen:string[] = [];
+  const peer:any = {data:{kind:'browser'},close(){},send(raw:string){
+    const frame = JSON.parse(raw);
+    if (frame.type!=='command') return;
+    seen.push(frame.request_id);
+    void observer.handle(frame).then(reply => relay.websocket.message(peer,JSON.stringify(reply)));
+  }};
+  relay.websocket.message(peer,JSON.stringify({type:'hello',v:1,device_id:'device',tab_id:'tab'}));
+  const call = async (token:string,name:string,args:Record<string,unknown>) => {
+    const response = await http.handle(new Request('http://localhost/mcp',{method:'POST',
+      headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}}),
+    }),'test');
+    expect(response.status).toBe(200);
+    return (await response.json() as any).result.structuredContent;
+  };
+  try {
+    const observe = store.createConnection('device','observe',null,0).token;
+    const edit = store.createConnection('device','edit',null,0).token;
+    const create = {puzzle_id:'3x3x3',request_id:'create'};
+    const denied = {code:'access_denied',reason:'observe_grant'};
+    expect((await call(observe,'create_workspace',create)).error).toMatchObject(denied);
+    expect((await call(observe,'delete_workspace',{target:'w'})).error).toMatchObject(denied);
+    expect(seen).toEqual([]);
+    const {result} = await call(edit,'create_workspace',create);
+    expect(result.target).toBe(result.workspace_id);
+    expect((await call(edit,'create_workspace',create)).result).toEqual(result);
+    const remove = {target:result.target,request_id:'delete'};
+    const deleted = {workspace_id:result.workspace_id,target:result.target,deleted:true};
+    expect((await call(edit,'delete_workspace',remove)).result).toEqual(deleted);
+    expect((await call(edit,'delete_workspace',remove)).result).toEqual(deleted);
+    expect(seen).toEqual(['create','create','delete','delete']);
+  } finally {store.close();}
+});

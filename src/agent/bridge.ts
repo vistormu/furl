@@ -48,7 +48,7 @@ export class BrowserObserver {
   }
   private revisions = new Map<string,{key:string; revision:string; displayed:string; displayToken?:string}>();
   constructor(readonly storage: Pick<StorageClient,'read'>, readonly tabId: string, readonly open = views, readonly workspaces = loadWorkspaces, readonly focused = () => document.hasFocus()) {}
-  private async observe(raw: Record<string,unknown>, localSnapshot?:LocalState): Promise<BrowserToRelay> {
+  private async observe(raw: Record<string,unknown>, pendingWorkspace?:Workspace): Promise<BrowserToRelay> {
     const id = String(raw.id);
     const fail = (code: 'access_denied'|'invalid_input'|'unknown_id'|'target_unavailable', message:string, reason?: 'observe_grant'|'unknown_op'|'unsupported_in_v1'|'stale_cursor'|'no_open_view'): BrowserToRelay => ({type:'reply',id,ok:false,error:{code,message,...(reason ? {reason}:{}),...(typeof raw.workspace_id === 'string' ? {workspace_id:raw.workspace_id}: {})}});
     const op = String(raw.op);
@@ -60,8 +60,8 @@ export class BrowserObserver {
     if (!parsed.success) return fail('invalid_input','invalid command');
     const a = parsed.data;
     // Await storage first; sample the live view only after the await, in one synchronous step.
-    const stored = localSnapshot ?? await this.storage.read();
-    const workspaces = this.workspaces();
+    const stored = await this.storage.read();
+    const workspaces = pendingWorkspace ? [pendingWorkspace] : this.workspaces();
     if (a.op === 'list_targets') return {type:'reply',id,op:a.op,ok:true,result:{workspaces:workspaces.map(w=>({workspace_id:w.id,name:w.name,puzzle_id:w.puzzleId,active_entry_id:this.open.get(w.id)?.().entry?.name ? this.open.get(w.id)!().entry!.id : null})),views:[...this.open.keys()].map(workspace_id=>({tab_id:this.tabId,workspace_id,focused:this.focused()})),next_cursor:null}};
     const w = workspaces.find(w=>w.id===a.workspace_id);
     if (!w) return fail('unknown_id','workspace does not exist');
@@ -140,20 +140,22 @@ export class BrowserObserver {
     if(a.op==='create_workspace'){
       const puzzle=D.getPuzzle(a.puzzle_id);
       if(!puzzle)return fail({code:'invalid_input',message:'unknown puzzle'});
-      const localSnapshot=await this.storage.read();
       const workspace_id=crypto.randomUUID(), name=a.name?.trim()||puzzle.defaultWorkspaceName;
-      putWorkspace({id:workspace_id,puzzleId:puzzle.id,name,background:puzzle.defaultBackground,defaultView:puzzle.defaultView,primitives:[...puzzle.defaultPrimitives]});
-      if(a.open)navigate('/workspace/'+workspace_id);
-      const snapshot=await this.observe({id,op:'describe_puzzle',workspace_id},localSnapshot);
+      const workspace = {id:workspace_id,puzzleId:puzzle.id,name,background:puzzle.defaultBackground,defaultView:puzzle.defaultView,primitives:[...puzzle.defaultPrimitives]};
+      const snapshot=await this.observe({id,op:'describe_puzzle',workspace_id},workspace);
       if(snapshot.type!=='reply'||!snapshot.ok)return snapshot;
-      return finish({workspace_id,puzzle_id:puzzle.id,name,revision:(snapshot.result as {revision:string}).revision,active_entry_id:null});
+      putWorkspace(workspace);
+      const reply=finish({workspace_id,puzzle_id:puzzle.id,name,revision:(snapshot.result as {revision:string}).revision,active_entry_id:null});
+      if(a.open)navigate('/workspace/'+workspace_id);
+      return reply;
     }
     if(a.op==='delete_workspace'){
       if(!deleteWorkspace(a.workspace_id))return fail({code:'unknown_id',message:'workspace does not exist'});
       this.revisions.delete(a.workspace_id);
       const path='/workspace/'+a.workspace_id;
+      const reply=finish({workspace_id:a.workspace_id,deleted:true});
       if(globalThis.location?.pathname===path||globalThis.location?.pathname===path+'/settings')navigate('/collection');
-      return finish({workspace_id:a.workspace_id,deleted:true});
+      return reply;
     }
     // Live revision checks and action dispatch share a synchronous section.
     // Unopened workspaces re-read storage below before validating entry references.
