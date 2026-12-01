@@ -334,16 +334,17 @@ button:disabled {
 }
 
 .nav-icon {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 
 .nav-icon svg {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   display: block;
 }
 
@@ -1221,18 +1222,27 @@ textarea {
     height: 6px;
   }
 
+  /* five equal columns, icon over label: same padding and rhythm on every tab, no wrapping */
   .nav-bar {
     height: auto;
-    min-height: 32px;
-    padding: 0 4px;
-    flex-wrap: wrap;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 
   .nav-item {
-    height: 32px;
-    padding: 0 5px;
+    height: 46px;
+    min-width: 0;
+    padding: 0 2px;
+    flex-direction: column;
+    justify-content: center;
     gap: 4px;
-    font-size: 12px;
+    font-size: 11px;
+  }
+
+  .nav-item::before {
+    top: 6px;
+    bottom: 6px;
   }
 
   .breadcrumb {
