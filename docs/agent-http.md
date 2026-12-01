@@ -1,6 +1,6 @@
 # hosted mcp endpoint
 
-the contract for [issue 0018](issues/0018-agent-hosted-mcp-endpoint.md) and the [hosted endpoint decision](decisions/0004-agent-api.md#live-access-over-a-hosted-endpoint-owner-2026-11-30). two implementers work from this alone: the server (`server/mcpHttp.ts`, `server/relay.ts`, `server/store.ts`, `server/index.ts`, `src/mcp/*`) and the panel (`src/agent/panel.ts`, `src/agent/bridge.ts`, `src/ui/settings.ts`). they meet at the browser frames in `src/agent/wire.ts`, which is the only shared code. the tools, wire commands, revisions, receipts, access checks and retry pinning of [0016](issues/0016-agent-live-access-observe.md) and [0017](issues/0017-agent-live-access-write.md) do not change; [agent-wire.md](agent-wire.md) still defines them. this document replaces its `/agent/link` transport, its pairing flow and its revocation section.
+the contract for [issue 0018](issues/0018-agent-hosted-mcp-endpoint.md), amended by [issue 0021](issues/0021-hosted-private-sessions.md) for private sessions, and the [hosted endpoint decision](decisions/0004-agent-api.md#live-access-over-a-hosted-endpoint-owner-2026-11-30). two implementers work from this alone: the server (`server/mcpHttp.ts`, `server/relay.ts`, `server/store.ts`, `server/index.ts`, `src/mcp/*`) and the panel (`src/agent/panel.ts`, `src/agent/bridge.ts`, `src/ui/settings.ts`). they meet at the browser frames in `src/agent/wire.ts`, which is the only shared code. the tools, wire commands, revisions, receipts, access checks and retry pinning of [0016](issues/0016-agent-live-access-observe.md) and [0017](issues/0017-agent-live-access-write.md) do not change; [agent-wire.md](agent-wire.md) still defines them. this document replaces its `/agent/link` transport, its pairing flow and its revocation section.
 
 ## shape
 
@@ -24,14 +24,14 @@ the browser websocket (`/agent/browser`) stays as it is. the agent websocket (`/
 
 ## tools
 
-hosted tools are the live tools only: `list_targets`, `describe_puzzle`, `inspect_cube`, `list_sequences`, `read_sequence` (observe) and `write_sequence`, `open_sequence`, `delete_sequence`, `playback`, `update_settings` (edit). `create_session`, `apply_sequence`, `close_session` and `checkpoint` are not published and are refused as `invalid_input` `unknown tool`: private sessions stay on the local stdio server. every token sees all ten tools in `tools/list`, with the `liveInputs` and `liveOutputs` schemas from `src/mcp/live.ts`, unchanged. an observe token is refused at call time, which keeps the tool list identical for every client.
+hosted tools are the ten live tools plus the private session tools. live: `list_targets`, `describe_puzzle`, `inspect_cube`, `list_sequences`, `read_sequence` (observe) and `write_sequence`, `open_sequence`, `delete_sequence`, `playback`, `update_settings` (edit). private: `create_session`, `apply_sequence`, `close_session`, with `list_targets`, `describe_puzzle` and `inspect_cube` shared. the six private tools (`describe_puzzle`, `list_targets`, `create_session`, `apply_sequence`, `inspect_cube`, `close_session`) have the same inputs, outputs and errors as the stdio server. `checkpoint` is not published and is refused as `invalid_input` `unknown tool`. every token sees all thirteen names in `tools/list` (the ten live names plus `create_session`, `apply_sequence` and `close_session`), with the schemas from `src/mcp/live.ts` for live use, unchanged, and those of `src/mcp/contract.ts` for private use. an observe token is refused live writes at call time, which keeps the tool list identical for every client; `hostedTools` in `live.ts` lists the published names.
 
 `tools/call` flow, per request:
 
-1. resolve the tool name; unknown or private names give `{contract_version: 1, error: {code: 'invalid_input', message: 'unknown tool'}}`.
-2. access first: a write tool with an observe token gives `access_denied` with reason `observe_grant`, before the input schema is checked. the relay checks again with `admitCommand` (defense in depth).
+1. resolve the tool name; unknown names, and `checkpoint`, give `{contract_version: 1, error: {code: 'invalid_input', message: 'unknown tool'}}`.
+2. access first: a live write tool with an observe token gives `access_denied` with reason `observe_grant`, before the input schema is checked. the relay checks again with `admitCommand` (defense in depth).
 3. validate input with `liveInputs[name]`; failure is `invalid_input`, as today.
-4. route through `ToolRouter` built as `new ToolRouter(new PrivateStore(), link)`, where `link` is the relay link of the authenticated connection. the empty private store is used only for the registered puzzle definitions that `describe_puzzle` merges and for the local half of `list_targets` (empty). nothing is stored between requests.
+4. route through `ToolRouter` built as `new ToolRouter(scratch.for(connection.id), link)`, where `link` is the relay link of the authenticated connection and the store is that connection's scratch store (see private sessions). the same router serves private and live targets, so `list_targets` merges them and keeps `kind` filtering (`all`, `private`, `live`) and `describe_puzzle` and `inspect_cube` work on both.
 5. the result is the same envelope as stdio: `content: [{type: 'text', text: JSON.stringify(result)}]`, `structuredContent: result`, and `isError: true` when `result.error` is set. tool errors keep the `{contract_version: 1, error: {code, message, reason?, ...}}` shape with the codes of the decision; compiler errors, blocked turns and conflicts are untouched.
 
 `src/mcp/live.ts` changes:
@@ -51,6 +51,18 @@ export type LinkReply = {ok: true; op: string; result: unknown} | {ok: false; er
 - `LinkReply` is the existing reply frame without `type` and `id`; `ToolRouter` already reads `r.ok`, `r.result` and `r.error`, so its routing code does not change.
 - `src/mcp/server.ts` (stdio) drops `--pairing-code`, `FURL_PAIRING_CODE`, `FURL_RELAY_URL` and the `LiveClient`; it always serves the private tools from `inputs` and `outputs`. its tool list, schemas and behaviour for unpaired launches are unchanged, and its tests must still pass. add `export const hostedTools: readonly string[]` to `live.ts` (the ten names above).
 
+## private sessions
+
+a token may also run private scratch sessions, as the stdio server does. they never touch a workspace, library or sync outbox, so both `observe` and `edit` tokens may use all six private tools.
+
+- store: one `PrivateStore` (from `src/mcp/store.ts`, unchanged) per connection id, held in a process memory map in `server/mcpHttp.ts`, created on first use. session ids and request-id receipts live in it.
+- isolation: a token reaches only its own store. another token's session id returns `unknown_id` (`unknown private target`), the same as an id that never existed. the store is chosen from the row `authenticate` returned, never from the request body.
+- `list_targets`: private targets come from the token's own store only. `kind: private` returns them, `kind: live` returns live targets only, and the default merges both. private targets keep `kind: private`, `access: edit`, `connection: connected` even for an observe token.
+- limits, as the stdio server: serialized sessions and receipts of one token share 64 MiB; a write that would exceed it is rejected whole with `scratch_limit` and changes nothing. sessions idle for one hour expire; directed reads and writes renew the lease, discovery does not. `close_session` deletes the session. request-id receipts and retry rules are unchanged. there is no separate cap on open sessions: the byte budget bounds memory.
+- lifecycle: revoking a connection deletes its store at once. the revoke path (`relay.revokeConnection`) must notify `mcpHttp`, for example through an `onRevoke(connection_id)` callback passed to `createRelay`, so browser revokes clear it too. nothing is written to sqlite or disk. a server restart wipes every store, so old session ids return `unknown_id`. several server instances are not supported: a token's scratch store lives in one process.
+- retry across requests: the endpoint is stateless, so retries rely on the store and its receipts, not on any http session.
+- stdio: `just mcp` (`src/mcp/server.ts`) stays as an optional offline route, with its tools, schemas and tests unchanged.
+
 ## connections and tokens
 
 a connection is `{id, device_id, access, label, token_hash, created_at, last_used_at}`.
@@ -69,8 +81,8 @@ lifecycle:
 - create: the browser sends `connection_create`; the relay calls the store, which generates the token and stores the row, and answers `connection_created` to that tab with the token. this is the only place the token exists in plaintext after generation. it is not returned again and cannot be recovered; the owner creates a new connection if it is lost.
 - limits: at most `maxConnectionsPerDevice` (10) per device. beyond that the relay answers an `error` frame (`invalid_input`, reason `connection_limit`, `id` set) and creates nothing. labels are 1 to 60 characters, or absent.
 - list: `connections` frames, see below. they hold id, access, label, `created_at` and `last_used_at`, never the token or its hash.
-- revoke: immediate and permanent. the store deletes the row; the relay then drops that connection's in-flight commands (see relay) and broadcasts `connections`. the next request with the token finds no row and is a failed token. there is no soft revoke and no undo. revoking affects every workspace of the device.
-- restart: rows live in sqlite, so tokens stay valid across a server restart. in-flight commands, receipts held by tabs and rate limit counters are memory only and are lost, which the existing `outcome_unknown` rules already cover.
+- revoke: immediate and permanent. the store deletes the row; the relay then drops that connection's in-flight commands (see relay) and broadcasts `connections`. the next request with the token finds no row and is a failed token. there is no soft revoke and no undo. the connection's private scratch store is deleted at the same time. revoking affects every workspace of the device.
+- restart: rows live in sqlite, so tokens stay valid across a server restart. in-flight commands, receipts held by tabs, rate limit counters and private scratch stores are memory only and are lost, which the existing `outcome_unknown` rules already cover.
 - `last_used_at`: set (unix ms) by a successful authentication, written at most once per minute per connection. when it is written the server calls `relay.connectionsChanged(device_id)` so open panels refresh.
 - the browser agent device id is a bearer secret distinct from the sync device id. it is a bearer for managing its own connections over `/agent/browser`: tabs must keep generating it with `crypto.randomUUID()`, and the relay never logs it. the origin check on `/agent/browser` stays. a non-browser client can forge an accepted Origin header; secrecy of the agent device id is the only protection against such a client managing connections for that device.
 
