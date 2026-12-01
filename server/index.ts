@@ -10,7 +10,7 @@ export function createServer(distDir:string, options:{dbPath?:string;port?:numbe
   if(options.dbPath&&options.dbPath!==':memory:')mkdirSync(dirname(resolve(options.dbPath)),{recursive:true});
   const store=new Store(options.dbPath??':memory:');
   const root=resolve(distDir);
-  const relay=createRelay({connections:store});
+  const relay=createRelay({connections:store,onRevoke:id=>mcpHttp.revoke(id)});
   const mcpHttp=createMcpHttp({connections:store,relay});
   const server=Bun.serve({websocket:relay.websocket,hostname:options.hostname??'127.0.0.1',port:options.port??0,async fetch(request, server){
     const upgraded=relay.upgrade(request,server);
