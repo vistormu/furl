@@ -1,6 +1,6 @@
 # shape-shifting cuboids are missing
 
-status: implemented, awaiting owner's browser check
+status: done locally
 
 wanted: a general box-piece model for cuboids whose quarter turns change the shape, shipped with 2×3×4 as the first puzzle. later puzzles (2×2×4, 3×3×5 by mechanism, ...) become catalog-sized tasks once the model exists. background and per-puzzle research are in [puzzles](../puzzles.md#shape-shifting-cuboids).
 
@@ -158,3 +158,7 @@ report findings only, each with file, line and consequence, ordered by severity,
 ```text
 you are the single correction writer for the second batch of furl issue 0014 (shape-shifting cuboids, 2x3x4). do not delegate or launch agents. never use rm; deleting goes through `tin trash -y <path>`. your workspace is the implementation worktree on branch furl-0014b-impl. read /Users/vistor/piwa/academy/rubiks/furl/AGENTS.md and the "review 2 findings" section of /Users/vistor/piwa/academy/rubiks/furl/docs/issues/0014-shape-shifting-cuboids.md (absolute path, read only). fix only what those findings name. docs/shape-shifting.md, src/domain/boxPieceContract.ts and tests/unit/boxPieceLaws.test.ts remain frozen; if a finding requires changing them, stop and report. rerun `bun test tests/unit` and the strict typecheck, commit once on furl-0014b-impl with the owner's configured git identity, no Co-Authored-By and no agent attribution, do not push or merge. final report: what each finding became, commit id, command results.
 ```
+
+## batch 2 outcome
+
+the owner requested a solo finish after claude and antigravity exhausted their allowances. the recovered contract at `f386e7f` is unchanged. the upright model, thumbnails, hero sequence and renderer fixtures pass all 497 unit tests, six bend proof suites, strict typecheck and both production builds. a live workspace played `L F` and rejected `L U` at the second turn in chromium, firefox, webkit, android and iphone emulation. desktop and mobile renders were inspected. the separate full-app browser suite stopped in acceptance section 17 on the standard cube: leaving simplify restored step 02/02 where the test expected 00/02. independent batch 2 review was unavailable.

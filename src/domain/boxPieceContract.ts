@@ -12,7 +12,8 @@ export type Mat3 = readonly [Vec3, Vec3, Vec3];
 
 /**
  * One physical piece. Coordinates are in cubie units, centred on the puzzle: x left to right, y bottom to top, z back to front.
- * `id` names the home cell as layer letters `y z x`: y in `U E D`, z in `F B`, x in `L l r R` (so `UFl` is jaap's UFl, `EBL` his BL).
+ * `id` names the home cell as layer letters `y z x`: y in `U u d D` (top to bottom), z in `F B`, x in `L M R` (so `UFL` is the top front left
+ * corner and `dBM` the back middle piece of the second layer from the bottom).
  */
 export type BoxPieceSpec = {
   readonly id: string;
@@ -110,5 +111,8 @@ export type BoxPuzzle = {
 
 export type CreateBoxPuzzle = (mechanism: BoxMechanismSpec, options?: BoxPuzzleOptions) => BoxPuzzle;
 
-/** Mechanism of the fisher/mf8 2×3×4, held as jaap holds it: 2×4 faces up and down, 3×4 faces front and back. */
-export const MECHANISM_2X3X4: BoxMechanismSpec = Object.freeze({dims: [4, 3, 2] as const, core: [2, 3, 2] as const, quarterFaces: Object.freeze(['U', 'D'])});
+/**
+ * Mechanism of the fisher/mf8 2×3×4, held with the 4-long axis vertical: 2×3 faces up and down (half turns only), 2×4 faces left and right
+ * (the quarter turns that change the shape), 3×4 faces front and back. This is jaap's hold turned a quarter about z (his +x is our +y).
+ */
+export const MECHANISM_2X3X4: BoxMechanismSpec = Object.freeze({dims: [3, 4, 2] as const, core: [3, 2, 2] as const, quarterFaces: Object.freeze(['L', 'R'])});

@@ -34,3 +34,9 @@ the toy sequence proofs do not prove arbitrary puzzle mechanics. the bounded lis
 browser tests must exercise the implemented controls, focus, touch, stale-preview behavior and renderer against authoritative exact state. browser-engine and phone-emulation evidence does not replace target-browser and physical-device checks where required. the research WebGL viewer demonstrates a 3d boundary; it does not verify the eventual app's complete visual and interaction design.
 
 [the bounded/reference proof audit](audits/bend-sequence-proofs.md) records measured results, failure injection and reproduction; earlier audits remain dated records of their respective experiments.
+
+## shape-shifting cuboid
+
+on 2026-11-30 the upright 2×3×4 passed the 497-test unit suite, six bend proof suites, strict typecheck and both builds. targeted workspace playback passed in chromium, firefox, webkit, android emulation and iphone emulation. independent review of the upright implementation is pending.
+
+the subsequent `R U2` fix passed all 71 cuboid tests, strict typecheck and the app build. the exact sequence was rejected at step 2 in desktop and mobile chromium. the full gate has not been rerun on this fix. its preceding run stopped at standard-cube acceptance section 17: leaving simplify restored playback to `02/02` and the test expected `00/02`.

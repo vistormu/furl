@@ -271,7 +271,7 @@ export function createBoxPuzzle(mechanism: BoxMechanismSpec, options: BoxPuzzleO
   const checkMove = (state: PuzzleState, move: Move): BoxMoveCheck => {
     const spec = families[move.family];
     if (!spec) throw new RangeError(`unknown family ${move.family}`);
-    if (turnCount(move, spec.order) === 0) return {ok: true};
+    if (move.amount === 0) return {ok: true};
     const {position, rotation} = decode(state);
     const groups = bodiesOf(position);
     const blocked: BlockedCut[] = [];
@@ -320,15 +320,15 @@ export function createBoxPuzzle(mechanism: BoxMechanismSpec, options: BoxPuzzleO
 
   // ---- analysis ----
   /**
-   * What a piece is called in the state's shape: in cuboid shape a top or bottom piece of the core is a wing edge, a middle one of the core a
-   * face centre, and an outer piece a corner (3 faces) or edge (2 faces); out of shape the core acts like a smaller cuboid whose top and
-   * bottom pieces are corners and whose middle pieces are edges, and outer pieces keep their name.
+   * What a piece is called in the state's shape: in cuboid shape a left or right piece of the core is a wing edge, a middle one of the core a
+   * face centre, and an outer piece a corner (3 faces) or edge (2 faces); out of shape the core acts like a smaller cuboid whose left and
+   * right pieces are corners and whose middle pieces are edges, and outer pieces keep their name.
    */
   const homeKind = (piece: BoxPieceSpec, cuboid: boolean): string => {
     const outer = !isCoreCell(piece.home);
     if (outer) return piece.faces.length >= 3 ? 'corner' : 'edge';
-    const onTopOrBottom = piece.faces.length >= 2;
-    return cuboid ? (onTopOrBottom ? 'wing edge' : 'face center') : onTopOrBottom ? 'corner' : 'edge';
+    const onSide = piece.faces.length >= 2;
+    return cuboid ? (onSide ? 'wing edge' : 'face center') : onSide ? 'corner' : 'edge';
   };
   const analyzeEffect = (state: PuzzleState): PuzzleAnalysis => {
     const {position, rotation} = decode(state);
@@ -390,7 +390,7 @@ export function createBoxPuzzle(mechanism: BoxMechanismSpec, options: BoxPuzzleO
       : [{id: spec.id, description: spec.description, family, amount: 1, order: 2}]));
   const defaultPrimitives: readonly Primitive[] = Object.freeze(families.map(spec => ({symbol: spec.name, move: spec.id})));
   let rendererFactory: ((o: PuzzleRendererOptions) => PuzzleRenderer) | undefined;
-  const sequence = options.thumbnailSequence ?? "U Rw U' Rw";
+  const sequence = options.thumbnailSequence ?? "L Uw L' Uw";
 
   const definition: PuzzleDefinition & {readonly checkMove: (state: PuzzleState, move: Move) => MoveCheck} = Object.freeze({
     id,
@@ -447,5 +447,5 @@ export function createBoxPuzzle(mechanism: BoxMechanismSpec, options: BoxPuzzleO
   };
 }
 
-/** The fisher/mf8 2×3×4, held as jaap holds it: the 4 along x, 2×4 faces up and down, 3×4 faces front and back. */
-export const BOX_2X3X4: BoxPuzzleImpl = createBoxPuzzle(MECHANISM_2X3X4, {id: '2x3x4', name: '2×3×4', background: '#eaf6ee', thumbnailSequence: "U Rw U' Rw", heroSequence: 'U F'});
+/** The fisher/mf8 2×3×4, held upright: the 4 along y, 2×3 faces up and down, 3×4 faces front and back. */
+export const BOX_2X3X4: BoxPuzzleImpl = createBoxPuzzle(MECHANISM_2X3X4, {id: '2x3x4', name: '2×3×4', background: '#eaf6ee', thumbnailSequence: "L Uw L' Uw", heroSequence: 'L F'});
