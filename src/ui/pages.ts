@@ -55,7 +55,7 @@ export async function mountHome(ctx: PageContext): Promise<Page> {
             <article class="card-note"><h3>compose like code</h3><p>write turns, repetition, commutators, conjugates, local variables and linked macros in one text field.</p></article>
             <article class="card-note"><h3>step through in 3d</h3><p>play, pause, scrub the expanded turn strip, snap camera angles and stick labels on individual stickers.</p></article>
             <article class="card-note"><h3>inspect piece effects</h3><p>toggle analytics to draw permutation cycle arrows and orientation marks up to the current step.</p></article>
-            <article class="card-note"><h3>connect an agent</h3><p>an AI agent can connect over MCP to test sequences on private scratch cubes, or to read and edit your live workspaces. setup is on the <a href="/agents" data-link>agents</a> page.</p></article>
+            <article class="card-note"><h3>connect an agent</h3><p>an AI agent can connect over MCP to test sequences on private scratch cubes, read live workspaces, or edit them with read and edit access. setup is on the <a href="/agents" data-link>agents</a> page.</p></article>
             <article class="card-note"><h3>invert and simplify</h3><p>preview the full inverse or algebraically reduce a sequence without editing what you wrote.</p></article>
           </div>
         </section>
@@ -80,7 +80,7 @@ export async function mountHome(ctx: PageContext): Promise<Page> {
           <h2>news</h2>
           <div class="box-body">
             <p class="news-title">v0.4.0 (dec 2026)</p>
-            <p>agents connect over MCP to test sequences on scratch cubes and to read and edit live workspaces, with create and delete tools for workspaces. new f favicon and home-screen icons, brand marks for each vendor, and an even navbar.</p>
+            <p>agents connect over MCP to test sequences on scratch cubes, read live workspaces, and create, edit or delete them with read and edit access. new f favicon and home-screen icons, Claude, Codex, Gemini and Cursor vendor marks, and equal-width mobile nav tabs.</p>
             <p class="news-title">v0.3.1 (nov 2026)</p>
             <p>2×2×2, 4×4×4 to 9×9×9, 2×2×3 and 3×3×4 with big-cube layer notation (2R, 3Rw), super and mixup 3×3×3, playback that keeps its step while you edit, installed apps that update, and home-screen icons.</p>
             <p class="muted-note">puzzles shipped: ${D.PUZZLES.map(p => p.name).join(', ')}.</p>
