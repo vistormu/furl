@@ -1,6 +1,8 @@
 # move agent connections to an agents tab and clean up multi-vendor setup
 
-status: in progress
+status: done locally, merged on `main` (`a1a4ee0`), unpushed
+
+outcome: moved agent connections to top-level `/agents` tab (`src/ui/app.ts`, `src/ui/icons.ts`, removed from `src/ui/settings.ts`), stripped filler inputs/copy, renamed access options to `read` / `read and edit`, added multi-vendor setup snippets and inline SVG vendor icons (`src/agent/vendors.ts`, `src/agent/panel.ts`), and wrapped `.nav-bar` cleanly on narrow screens (`src/styles/workspace.css`). independently reviewed (`reviewer-codex`) and corrected (`3e13980`) for 320/360px nav wrapping, quoted Claude URL, and full 5-vendor + legacy-label e2e coverage. verified with 560+ unit tests, `tsc --noEmit`, production builds, chromium desktop + mobile e2e, and Playwright screenshots (0px overflow at 320/360/390/1280px).
 
 wanted: the [agents tab and multi-vendor panel decision](../decisions/0004-agent-api.md#agents-tab-and-multi-vendor-panel-owner-2026-12-01). agent connections cover all workspaces and private sessions, so they belong in a top-level `agents` tab (`/agents`) rather than inside one workspace's settings. the create flow and list must drop filler text/inputs, use plain `read` / `read and edit` labels, work cleanly for any major vendor, and show vendor icons in the connected list.
 
