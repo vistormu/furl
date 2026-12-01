@@ -12,5 +12,5 @@ test('the claude command quotes an ipv6 loopback url', () => {
   expect(snippet('claude', 'http://[::1]:3000/mcp', token)).toBe(`claude mcp add --transport http furl "http://[::1]:3000/mcp" --header "Authorization: Bearer ${token}"`);
 });
 test('every vendor has an inline icon', () => {
-  for (const v of VENDORS) expect(VENDOR_ICONS[v]).toContain('viewBox="0 0 16 16"');
+  for (const v of VENDORS) expect(VENDOR_ICONS[v]).toContain(`viewBox="0 0 ${v==='cursor'?'466.73 532.09':v==='other'?'16 16':'24 24'}" width="16" height="16" fill="currentColor"`);
 });

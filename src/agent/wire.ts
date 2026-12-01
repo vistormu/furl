@@ -64,7 +64,7 @@ export const observeCommands = {
 export type ObserveOp = keyof typeof observeCommands;
 export const observeOps = Object.keys(observeCommands) as ObserveOp[];
 
-// every write carries the workspace, the revision the caller last inspected and (on the wire envelope) a request id:
+// sequence, settings and playback writes carry the workspace, the revision the caller last inspected and (on the wire envelope) a request id:
 // the agent's command `id` IS the request id for receipts. omitted optional fields preserve current values.
 const expected = {expected_revision: rev};
 const bindingIn = z.discriminatedUnion('kind', [
@@ -88,6 +88,8 @@ export const settingsPatch = z.object({
   view: z.object({camera_pose: z.array(z.number()), selection: z.object({piece: id.nullable(), sticker: id.nullable()}).strict()}).partial().strict().optional(),
 }).strict();
 export const writeCommands = {
+  create_workspace: z.object({op:t('create_workspace'), puzzle_id:id, name:z.string().optional(), open:z.boolean().optional()}).strict(),
+  delete_workspace: z.object({op:t('delete_workspace'), ...workspace}).strict(),
   write_sequence: z.object({op: t('write_sequence'), ...workspace, ...expected, destination, name: z.string().optional(), expression: z.string(), bindings: z.array(bindingIn).max(100).optional()}).strict(),
   open_sequence: z.object({op: t('open_sequence'), ...workspace, ...expected, entry_id: id}).strict(),
   delete_sequence: z.object({op: t('delete_sequence'), ...workspace, ...expected, entry_id: id}).strict(),
@@ -110,7 +112,7 @@ export const commandSchemas: Record<string, z.ZodType | undefined> = {...observe
 const c = observeCommands;
 const w = writeCommands;
 export const observeCommand = z.discriminatedUnion('op', [c.list_targets, c.describe_puzzle, c.inspect_cube, c.list_sequences, c.read_sequence]);
-export const command = z.discriminatedUnion('op', [c.list_targets, c.describe_puzzle, c.inspect_cube, c.list_sequences, c.read_sequence, w.write_sequence, w.open_sequence, w.delete_sequence, w.playback, w.update_settings]);
+export const command = z.discriminatedUnion('op', [c.list_targets, c.describe_puzzle, c.inspect_cube, c.list_sequences, c.read_sequence, w.create_workspace, w.delete_workspace, w.write_sequence, w.open_sequence, w.delete_sequence, w.playback, w.update_settings]);
 export type Command = z.infer<typeof command>;
 export const isWriteOp = (op: string): op is WriteOp => op in writeCommands;
 
@@ -125,6 +127,8 @@ const receipt = z.object({request_id: id, replayed: z.boolean()}).strict();
 export const save = z.object({local: z.enum(['saved', 'draft']), sync: sync.nullable()}).strict();
 const playbackState = z.object({step: nint, length: nint, direction: z.union([z.literal(1), z.literal(-1)]), playing: z.boolean(), pending_turn: z.object({index: nint, move}).strict().nullable()}).strict();
 export const results = {
+  create_workspace: z.object({...base, name:z.string(), active_entry_id:id.nullable()}).strict(),
+  delete_workspace: z.object({...workspace, deleted:z.literal(true)}).strict(),
   list_targets: z.object({
     workspaces: z.array(z.object({workspace_id: id, name: z.string(), puzzle_id: id, active_entry_id: id.nullable()}).strict()),
     views: z.array(z.object({tab_id: id, workspace_id: id, focused: z.boolean()}).strict()),

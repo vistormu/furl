@@ -7,7 +7,7 @@ export const hostedTools:readonly string[]=['list_targets','describe_puzzle','in
 export class ToolRouter {
  constructor(readonly store=new PrivateStore(),readonly live?:LiveLink){}
  async call(name:string,raw:unknown):Promise<any>{
-  const schemas=this.live?liveInputs:inputs;
+  const schemas = this.live ? liveInputs : inputs;
   if(!Object.hasOwn(schemas,name))return {contract_version:1,error:{code:'invalid_input',message:'unknown tool'}};
   if(this.live&&w.isWriteOp(name)&&this.live.access==='observe')return {contract_version:1,error:{code:'access_denied',reason:'observe_grant',message:'observe grant cannot write'}};
   const parsed=(schemas as Record<string,z.ZodType>)[name]!.safeParse(raw);if(!parsed.success)return {contract_version:1,error:{code:'invalid_input',message:'input does not match tool schema'}};
@@ -27,6 +27,11 @@ export class ToolRouter {
    if(!['inspect_cube','apply_sequence','close_session'].includes(name))return {contract_version:1,error:{code:'unknown_id',message:'unknown live target'}};
    const reply=this.store.call(name as Tool,{...a,target}) as any;
    return reply.error?reply:{...reply,result:hostedTarget(reply.result)};
+  }
+  if(this.live && name==='create_workspace'){
+   const {request_id,...args}=a;
+   const r=await this.live.call({op:name,...args},request_id);
+   return r.ok?{contract_version:1,result:{...r.result,target:r.result.workspace_id}}:{contract_version:1,error:r.error};
   }
   if(this.live && name==='create_session'){
    const reply=this.store.call(name,a) as any;
