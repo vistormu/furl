@@ -1,9 +1,9 @@
 // without a relay, browsers may log native handshake failures; retries back off to 60 s without application console output.
 import {entrySource} from "../ui/helpers.ts";
 import * as D from '../domain/index.ts';
-import {loadWorkspaces, putWorkspace, workspaceLibraryKey, projection, canonical, type Workspace, type StorageClient, type LocalState, type Entry} from '../storage/index.ts';
+import {loadWorkspaces, deleteWorkspace, putWorkspace, workspaceLibraryKey, projection, canonical, type Workspace, type StorageClient, type LocalState, type Entry} from '../storage/index.ts';
 import {sections} from '../mcp/contract.ts';
-import {admitCommand, canonicalBody, isWriteOp, command, opAccess, decodeRelayToBrowser, encodeFrame, browserPath, wireVersion, type ConnectionInfo, type Access, type RelayToBrowser, type BrowserToRelay, type Command, type WireError} from './wire.ts';
+import {admitCommand, canonicalBody, isWriteOp, observeCommand, opAccess, decodeRelayToBrowser, encodeFrame, browserPath, wireVersion, type ConnectionInfo, type Access, type RelayToBrowser, type BrowserToRelay, type Command, type WriteOp, type WireError} from './wire.ts';
 
 export type WriteCommand = Extract<Command, {expected_revision:string}>;
 export type AgentActions = { execute(command:WriteCommand, entry?:Entry): Promise<void>|void };
@@ -32,6 +32,10 @@ function entrySync(local:LocalState,e:Entry) {
   if(projection(local).blocked.some(b=>rows.some(o=>o.operation.id===b.operationId)))return 'blocked' as const;
   return rows.length?'pending' as const:'saved' as const;
 }
+function navigate(path:string){
+  history.pushState(null,'',path);
+  window.dispatchEvent(new PopStateEvent('popstate'));
+}
 export class BrowserObserver {
   private receipts = new Map<string,{body:string; reply:BrowserToRelay}>();
   private writes = Promise.resolve();
@@ -44,7 +48,7 @@ export class BrowserObserver {
   }
   private revisions = new Map<string,{key:string; revision:string; displayed:string; displayToken?:string}>();
   constructor(readonly storage: Pick<StorageClient,'read'>, readonly tabId: string, readonly open = views, readonly workspaces = loadWorkspaces, readonly focused = () => document.hasFocus()) {}
-  private async observe(raw: Record<string,unknown>): Promise<BrowserToRelay> {
+  private async observe(raw: Record<string,unknown>, localSnapshot?:LocalState): Promise<BrowserToRelay> {
     const id = String(raw.id);
     const fail = (code: 'access_denied'|'invalid_input'|'unknown_id'|'target_unavailable', message:string, reason?: 'observe_grant'|'unknown_op'|'unsupported_in_v1'|'stale_cursor'|'no_open_view'): BrowserToRelay => ({type:'reply',id,ok:false,error:{code,message,...(reason ? {reason}:{}),...(typeof raw.workspace_id === 'string' ? {workspace_id:raw.workspace_id}: {})}});
     const op = String(raw.op);
@@ -52,11 +56,11 @@ export class BrowserObserver {
     const {type: _type,id:_id,request_id:_request,grant_id:_grant,access:_access,...args} = raw;
     if (!opAccess[op]) return fail('invalid_input','unknown operation','unknown_op');
 
-    const parsed = command.safeParse(args);
+    const parsed = observeCommand.safeParse(args);
     if (!parsed.success) return fail('invalid_input','invalid command');
     const a = parsed.data;
     // Await storage first; sample the live view only after the await, in one synchronous step.
-    const stored = await this.storage.read();
+    const stored = localSnapshot ?? await this.storage.read();
     const workspaces = this.workspaces();
     if (a.op === 'list_targets') return {type:'reply',id,op:a.op,ok:true,result:{workspaces:workspaces.map(w=>({workspace_id:w.id,name:w.name,puzzle_id:w.puzzleId,active_entry_id:this.open.get(w.id)?.().entry?.name ? this.open.get(w.id)!().entry!.id : null})),views:[...this.open.keys()].map(workspace_id=>({tab_id:this.tabId,workspace_id,focused:this.focused()})),next_cursor:null}};
     const w = workspaces.find(w=>w.id===a.workspace_id);
@@ -124,8 +128,33 @@ export class BrowserObserver {
     const {type,id:_id,request_id:_request,grant_id,access,...args}=raw;
     const admitted=admitCommand(args,access==='edit'?'edit':'observe');
     if(!admitted.ok)return fail(admitted.error);
-    const a=admitted.command as WriteCommand, body=canonicalBody(args), old=this.receipts.get(key);
-    if(old){if(old.body!==body)return fail({code:'request_id_reused',message:'request id has another body'});const reply=structuredClone(old.reply) as any;reply.id=id;reply.result.receipt.replayed=true;return reply;}
+    const a=admitted.command as Extract<Command,{op:WriteOp}>, body=canonicalBody(args), old=this.receipts.get(key);
+    if(old){if(old.body!==body)return fail({code:'request_id_reused',message:'request id has another body'});const reply=structuredClone(old.reply) as any;reply.id=id;if(reply.result.receipt)reply.result.receipt.replayed=true;return reply;}
+    const finish=(result:unknown):BrowserToRelay=>{
+      const reply={type:'reply',id,op:a.op,ok:true,result} as BrowserToRelay;
+      this.receipts.set(key,{body,reply});
+      const keys=[...this.receipts.keys()].filter(k=>JSON.parse(k)[0]===grant_id);
+      if(keys.length>1000)this.receipts.delete(keys[0]!);
+      return reply;
+    };
+    if(a.op==='create_workspace'){
+      const puzzle=D.getPuzzle(a.puzzle_id);
+      if(!puzzle)return fail({code:'invalid_input',message:'unknown puzzle'});
+      const localSnapshot=await this.storage.read();
+      const workspace_id=crypto.randomUUID(), name=a.name?.trim()||puzzle.defaultWorkspaceName;
+      putWorkspace({id:workspace_id,puzzleId:puzzle.id,name,background:puzzle.defaultBackground,defaultView:puzzle.defaultView,primitives:[...puzzle.defaultPrimitives]});
+      if(a.open)navigate('/workspace/'+workspace_id);
+      const snapshot=await this.observe({id,op:'describe_puzzle',workspace_id},localSnapshot);
+      if(snapshot.type!=='reply'||!snapshot.ok)return snapshot;
+      return finish({workspace_id,puzzle_id:puzzle.id,name,revision:(snapshot.result as {revision:string}).revision,active_entry_id:null});
+    }
+    if(a.op==='delete_workspace'){
+      if(!deleteWorkspace(a.workspace_id))return fail({code:'unknown_id',message:'workspace does not exist'});
+      this.revisions.delete(a.workspace_id);
+      const path='/workspace/'+a.workspace_id;
+      if(globalThis.location?.pathname===path||globalThis.location?.pathname===path+'/settings')navigate('/collection');
+      return finish({workspace_id:a.workspace_id,deleted:true});
+    }
     // Live revision checks and action dispatch share a synchronous section.
     // Unopened workspaces re-read storage below before validating entry references.
     const stored=await this.storage.read();
@@ -195,9 +224,7 @@ export class BrowserObserver {
     if(a.op==='delete_sequence')result={...base,entry_id:entry!.id,save};
     if(a.op==='playback')result={...base,playback:now.playback};
     if(a.op==='update_settings')result={...base,settings:now.settings,applied:Object.entries(a.patch).flatMap(([g,v])=>Object.keys(v??{}).filter(k=>canonical(g==='view'?(before as any)[k]:(before.settings as any)[g][k])!==canonical(g==='view'?(now as any)[k]:(now.settings as any)[g][k])).map(k=>({field:g+'.'+k,scope:g==='workspace'?'workspace':'view'}))),save:a.patch.workspace?{local:'saved',sync:'pending'}:null};
-    const reply={type:'reply',id,op:a.op,ok:true,result} as BrowserToRelay;
-    this.receipts.set(key,{body,reply});const keys=[...this.receipts.keys()].filter(k=>JSON.parse(k)[0]===raw.grant_id);if(keys.length>1000)this.receipts.delete(keys[0]!);
-    return reply;
+    return finish(result);
   }
 
 }

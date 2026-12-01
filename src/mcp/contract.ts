@@ -29,6 +29,8 @@ export const outputs = Object.fromEntries(Object.entries(results).map(([name,sch
 
 // The unpaired stdio contract stays stable; paired launches publish this extension.
 const liveWriteInputs={
+ create_workspace:z.object({puzzle_id:id.max(200),name:z.string().optional(),open:z.boolean().optional(),request_id:id.max(200).optional()}).strict(),
+ delete_workspace:z.object({target:id.max(200),request_id:id.max(200).optional()}).strict(),
  write_sequence:z.object({...write,destination:z.discriminatedUnion('kind',[z.object({kind:z.literal('draft')}).strict(),z.object({kind:z.literal('entry'),id}).strict(),z.object({kind:z.literal('new')}).strict()]),name:z.string().optional(),expression:z.string(),bindings:z.array(z.discriminatedUnion('kind',[z.object({kind:z.literal('local'),name:z.string(),expression:z.string()}).strict(),z.object({kind:z.literal('library'),alias:z.string(),entry_id:id}).strict()])).max(100).optional()}).strict(),
  open_sequence:z.object({...write,entry_id:id}).strict(),
  delete_sequence:z.object({...write,entry_id:id}).strict(),

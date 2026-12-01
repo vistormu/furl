@@ -24,6 +24,8 @@ const replies: Record<W.Op, unknown> = {
   },
   list_sequences: {...base, active: {entry_id: 'e1', is_draft: false}, entries: [{id: 'e1', name: null, status: 'invalid', sync: 'pending'}], next_cursor: null},
   read_sequence: {...base, entry_id: null, is_draft: true, name: null, expression: 'R U', bindings: [], diagnostics: [], notation_version: 1, sync: null},
+  create_workspace: {...base,name:'cube',active_entry_id:null},
+  delete_workspace: {workspace_id:'w1',deleted:true},
   write_sequence: {...base, receipt: {request_id: 'q1', replayed: false}, entry_id: null, is_draft: true, name: null, valid: false, diagnostics: [diag], notation_version: 1, cursor: {step: 0, length: 0}, save: {local: 'draft', sync: null}},
   open_sequence: {...base, receipt: {request_id: 'q1', replayed: true}, entry_id: 'e1', name: 'sune', playback: {step: 0, length: 7, direction: 1, playing: false, pending_turn: null}},
   delete_sequence: {...base, receipt: {request_id: 'q1', replayed: false}, entry_id: 'e1', save: {local: 'saved', sync: 'pending'}},
@@ -36,6 +38,8 @@ const commands: Record<W.Op, object> = {
   inspect_cube: {op: 'inspect_cube', workspace_id: 'w1', sections: ['position', 'editor'], slot: 0},
   list_sequences: {op: 'list_sequences', workspace_id: 'w1', limit: 10, cursor: 'c'},
   read_sequence: {op: 'read_sequence', workspace_id: 'w1', entry: {kind: 'draft'}},
+  create_workspace: {op:'create_workspace',puzzle_id:'3x3x3'},
+  delete_workspace: {op:'delete_workspace',workspace_id:'w1'},
   write_sequence: {op: 'write_sequence', workspace_id: 'w1', expected_revision: 'r1', destination: {kind: 'new'}, name: 'sune', expression: 'a R', bindings: [{kind: 'local', name: 'a', expression: 'U'}, {kind: 'library', alias: 'b', entry_id: 'e1'}]},
   open_sequence: {op: 'open_sequence', workspace_id: 'w1', expected_revision: 'r1', entry_id: 'e1'},
   delete_sequence: {op: 'delete_sequence', workspace_id: 'w1', expected_revision: 'r1', entry_id: 'e1'},
@@ -152,14 +156,14 @@ test('observe commands carry no write fields', () => {
   }
 });
 test('write ops: edit-only, strict schemas, request ids and revisions required', () => {
-  expect(W.writeOps).toEqual(['write_sequence', 'open_sequence', 'delete_sequence', 'playback', 'update_settings']);
+  expect(W.writeOps).toEqual(['create_workspace','delete_workspace','write_sequence', 'open_sequence', 'delete_sequence', 'playback', 'update_settings']);
   expect(W.reservedWriteOps).toEqual(W.writeOps);
   for (const op of W.writeOps) {
     expect(W.opAccess[op]).toBe('edit');
     expect(W.observeOps as string[]).not.toContain(op);
     expect(W.isWriteOp(op)).toBe(true);
     const {expected_revision: _drop, ...noRevision} = commands[op] as Record<string, unknown>;
-    expect(W.decodeAgentFrame(JSON.stringify({type: 'command', id: 'q', ...noRevision})).ok, op + ' needs expected_revision').toBe(false);
+    expect(W.decodeAgentFrame(JSON.stringify({type: 'command', id: 'q', ...noRevision})).ok, op + ' revision requirement').toBe(_drop === undefined);
     expect(W.decodeAgentFrame(JSON.stringify({type: 'command', id: 'q', ...commands[op], extra: 1})).ok, op + ' strict').toBe(false);
     // the request id is the envelope id: a write without one is not a command at all
     expect(W.decodeAgentFrame(JSON.stringify({...commands[op], type: 'command'})).ok).toBe(false);
