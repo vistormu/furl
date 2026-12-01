@@ -55,6 +55,8 @@ export type LinkReply = {ok: true; op: string; result: unknown} | {ok: false; er
 
 a token may also run private scratch sessions, as the stdio server does. they never touch a workspace, library or sync outbox, so both `observe` and `edit` tokens may use all six private tools.
 
+hosted scratch target handles start with `private:`. expired handles and handles from an earlier server instance return `unknown_id` even with no browser connected. request-id receipts count toward the connection’s 64 MiB budget until revocation or server restart.
+
 - store: one `PrivateStore` (from `src/mcp/store.ts`, unchanged) per connection id, held in a process memory map in `server/mcpHttp.ts`, created on first use. session ids and request-id receipts live in it.
 - isolation: a token reaches only its own store. another token's session id returns `unknown_id` (`unknown private target`), the same as an id that never existed. the store is chosen from the row `authenticate` returned, never from the request body.
 - `list_targets`: private targets come from the token's own store only. `kind: private` returns them, `kind: live` returns live targets only, and the default merges both. private targets keep `kind: private`, `access: edit`, `connection: connected` even for an observe token.

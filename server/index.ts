@@ -67,8 +67,9 @@ export function createServer(distDir:string, options:{dbPath?:string;port?:numbe
     if(path==='/manifest.webmanifest')headers['content-type']='application/manifest+json';
     return new Response(file,{headers});
   }});
+  const scratchSweep=setInterval(mcpHttp.sweep,60000).unref();
   const stop=server.stop.bind(server);let closed=false;
-  server.stop=(force?:boolean)=>{const result=stop(force);if(!closed){store.close();closed=true;}return result;};
+  server.stop=(force?:boolean)=>{const result=stop(force);if(!closed){clearInterval(scratchSweep);store.close();closed=true;}return result;};
   return server;
 }
 

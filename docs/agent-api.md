@@ -71,6 +71,8 @@ the hosted endpoint exposes live discovery, puzzle description, inspection, sequ
 
 each connection has its own scratch store in server memory, with the limits of the stdio server: 64 mib of sessions and receipts per connection (`scratch_limit`, the write changes nothing), one hour idle expiry, cleanup on `close_session`, and request-id receipts. there is no cap on the number of open sessions; the byte budget bounds memory.
 
+hosted scratch target handles start with `private:`. expired handles and handles from an earlier server instance return `unknown_id` even with no browser connected. request-id receipts count toward the connection’s 64 MiB budget until revocation or server restart.
+
 two connections cannot see or address each other's sessions: another connection's session id gives `unknown_id`. both observe and edit connections may use private sessions, because they never touch a workspace, library or sync. revoking a connection deletes its sessions at once. nothing is saved to disk, and a server restart ends every private session, so old ids give `unknown_id`. run one furl instance; scratch stores are not shared. the local stdio server (`just mcp`) remains available offline.
 
 ## live writes

@@ -18,9 +18,11 @@ export class ToolRouter {
   if(this.live && a.target?.startsWith(prefix)){
    const target=a.target.slice(prefix.length);
    if(name==='describe_puzzle'){
-    const inspected=this.store.call('inspect_cube',{target,sections:[]}) as any;
-    if(inspected.error)return inspected;
-    return this.store.call('describe_puzzle',{puzzle_id:inspected.result.puzzle_id});
+    const listed=this.store.call('list_targets',{}) as any;
+    if(listed.error)return listed;
+    const session=listed.result.targets.find((item:{target:string})=>item.target===target);
+    if(!session)return {contract_version:1,error:{code:'unknown_id',message:'unknown private target'}};
+    return this.store.call('describe_puzzle',{puzzle_id:session.puzzle_id});
    }
    if(!['inspect_cube','apply_sequence','close_session'].includes(name))return {contract_version:1,error:{code:'unknown_id',message:'unknown live target'}};
    const reply=this.store.call(name as Tool,{...a,target}) as any;
