@@ -71,8 +71,8 @@ test('socket sends strict hello and presence and uses relay grants as authority'
  const bridge=new AgentBridge(f.observer,'device',url=>{expect(url).toBe('wss://furl.example/agent/browser');return socket as any;},'https://furl.example/workspace/a');
  socket.onopen();expect(sent[0]).toMatchObject({type:'hello',v:1,device_id:'device',tab_id:'tab-a'});
  expect(sent[1]).toMatchObject({type:'presence',open_workspaces:['a','b'],focused:true});
- bridge.createConnection('observe','laptop');expect(sent.at(-1)).toMatchObject({type:'connection_create',access:'observe',label:'laptop'});
- const created={type:'connection_created' as const,id:'r',token:'furl_abcdefgh.'+'x'.repeat(43),connection_id:'abcdefgh',access:'observe' as const,label:'laptop',created_at:0,last_used_at:null};
+ bridge.createConnection('observe','codex');expect(sent.at(-1)).toMatchObject({type:'connection_create',access:'observe',label:'codex'});
+ const created={type:'connection_created' as const,id:'r',token:'furl_abcdefgh.'+'x'.repeat(43),connection_id:'abcdefgh',access:'observe' as const,label:'codex',created_at:0,last_used_at:null};
  socket.onmessage({data:encodeFrame(created)});expect(bridge.state.created).toEqual(created);
  const {type,id,token,...info}=created;
  socket.onmessage({data:encodeFrame({type:'connections',connections:[info]})});

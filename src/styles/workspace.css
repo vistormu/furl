@@ -1223,12 +1223,13 @@ textarea {
 
   .nav-bar {
     height: 32px;
-    padding: 0 8px;
+    padding: 0 4px;
   }
 
   .nav-item {
     height: 32px;
-    padding: 0 12px;
+    padding: 0 5px;
+    gap: 4px;
     font-size: 12px;
   }
 

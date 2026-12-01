@@ -1,3 +1,4 @@
+import {mountAgentsPanel} from '../agent/panel.ts';
 import {startAgentBridge} from '../agent/bridge.ts';
 import furlCubeSvg from '../assets/furl-cube.svg?raw';
 import furlWordmarkSvg from '../assets/furl-wordmark.svg?raw';
@@ -30,7 +31,7 @@ export type PageContext = {
 export type Page = {dispose(): void} | (() => void) | void;
 
 type Route =
-  | {name: 'home'} | {name: 'puzzles'} | {name: 'collection'}
+  | {name: 'home'} | {name: 'puzzles'} | {name: 'collection'} | {name: 'agents'}
   | {name: 'setup'; puzzleId: string} | {name: 'workspace'; id: string} | {name: 'settings'; id: string}
   | {name: 'missing'};
 
@@ -41,6 +42,7 @@ export function parseRoute(path: string): Route {
   if (a === 'puzzles' && parts.length === 1) return {name: 'puzzles'};
   if (a === 'puzzles' && c === 'setup' && parts.length === 3) return {name: 'setup', puzzleId: b!};
   if (a === 'collection' && parts.length === 1) return {name: 'collection'};
+  if (a === 'agents' && parts.length === 1) return {name: 'agents'};
   if (a === 'workspace' && b && parts.length === 2) return {name: 'workspace', id: b};
   if (a === 'workspace' && b && c === 'settings' && parts.length === 3) return {name: 'settings', id: b};
   return {name: 'missing'};
@@ -50,12 +52,18 @@ const TABS = [
   {id: 'home', label: 'home', href: '/'},
   {id: 'puzzles', label: 'puzzles', href: '/puzzles'},
   {id: 'collection', label: 'collection', href: '/collection'},
+  {id: 'agents', label: 'agents', href: '/agents'},
 ] as const;
 const activeTab = (route: Route) =>
   route.name === 'home' ? 'home' : route.name === 'puzzles' || route.name === 'setup' ? 'puzzles'
-  : route.name === 'collection' || route.name === 'workspace' || route.name === 'settings' ? 'collection' : '';
+  : route.name === 'collection' || route.name === 'workspace' || route.name === 'settings' ? 'collection'
+  : route.name === 'agents' ? 'agents' : '';
 
 const esc = (text: string) => text.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!);
+
+function mountAgents(ctx: PageContext): Page {
+  return mountAgentsPanel(ctx.root);
+}
 
 export async function mountApp(root: HTMLElement, storage: StorageClient) {
   root.innerHTML = `<div class="shell">
@@ -151,6 +159,10 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
       case 'collection':
         setCrumbs([furl, {text: 'collection'}]);
         page = await mountCollection(ctx);
+        break;
+      case 'agents':
+        setCrumbs([furl, {text: 'agents'}]);
+        page = mountAgents(ctx);
         break;
       case 'setup': {
         const puzzle = D.getPuzzle(route.puzzleId);

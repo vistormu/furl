@@ -201,6 +201,7 @@ describe('routes', () => {
   test('client-side paths map to pages', () => {
     expect(parseRoute('/')).toEqual({name: 'home'});
     expect(parseRoute('/puzzles')).toEqual({name: 'puzzles'});
+    expect(parseRoute('/agents')).toEqual({name: 'agents'});
     expect(parseRoute('/puzzles/3x3x3/setup')).toEqual({name: 'setup', puzzleId: '3x3x3'});
     expect(parseRoute('/collection/')).toEqual({name: 'collection'});
     expect(parseRoute('/workspace/abc')).toEqual({name: 'workspace', id: 'abc'});

@@ -1,4 +1,5 @@
 import {activeBridge} from './bridge.ts';
+import {isVendor, snippet, VENDORS, VENDOR_ICONS, VENDOR_NAMES, type Vendor} from './vendors.ts';
 import type {Access} from './wire.ts';
 
 function usage(at:number|null) {
@@ -9,17 +10,19 @@ function usage(at:number|null) {
   return `last used ${n} ${unit}${n===1?'':'s'} ago`;
 }
 
-export function mountConnectionsPanel(root:HTMLElement) {
+const ACCESS_NAMES:Record<Access,string>={observe:'read',edit:'read and edit'};
+
+export function mountAgentsPanel(root:HTMLElement) {
   const section=document.createElement('section');section.className='box';section.ariaLabel='agent connections';
   section.innerHTML=`<h2>agent connections</h2><div class="box-body">
-    <div class="field-row" style="flex-wrap:wrap"><input size="40" aria-label="connection name" placeholder="name" maxlength="60"><label class="field-label" for="agent-access" style="width:auto;color:#5c6482">access</label><select class="select" id="agent-access"><option value="observe">observe: read only</option><option value="edit">edit: read and change</option></select><button type="button">create connection</button></div>
+    <div class="field-row agent-create"><label class="field-label" for="agent-vendor">agent</label><select class="select" id="agent-vendor">${VENDORS.map(v=>`<option value="${v}">${VENDOR_NAMES[v]}</option>`).join('')}</select><label class="field-label" for="agent-access">access</label><select class="select" id="agent-access"><option value="observe">read</option><option value="edit">read and edit</option></select><button type="button">create</button></div>
     <p aria-live="polite"></p><div class="agent-created"></div><div class="agent-connections"></div></div>`;
   root.append(section);
-  const bridge=activeBridge, select=section.querySelector('select')!, name=section.querySelector('input')!, create=section.querySelector('button')!;
+  const bridge=activeBridge, vendorSelect=section.querySelector<HTMLSelectElement>('#agent-vendor')!, access=section.querySelector<HTMLSelectElement>('#agent-access')!, create=section.querySelector('button')!;
   const status=section.querySelector('p[aria-live]')!, block=section.querySelector<HTMLElement>('.agent-created')!;
   let shown:unknown, copyTimer:ReturnType<typeof setTimeout>|undefined;
   const confirms=new Map<string,ReturnType<typeof setTimeout>>();
-  create.onclick=()=>bridge?.createConnection(select.value as Access,name.value.trim()||undefined);
+  create.onclick=()=>bridge?.createConnection(access.value as Access,vendorSelect.value as Vendor);
   const render=()=>{
     const state=bridge?.state, created=state?.created;
     create.disabled=!state?.connected;
@@ -28,29 +31,33 @@ export function mountConnectionsPanel(root:HTMLElement) {
     if(shown!==created){
       shown=created;block.replaceChildren();clearTimeout(copyTimer);
       if(created){
-        const notice=document.createElement('p');notice.textContent='shown once';
-        const command=`claude mcp add --transport http furl ${location.origin}/mcp --header "Authorization: Bearer ${created.token}"`;
-        const pre=document.createElement('pre');pre.textContent=command;pre.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;';
-        block.append(notice,pre);
-        for(const [label,value] of [['url',`${location.origin}/mcp`],['token',created.token]]){
-          const row=document.createElement('label');row.className='field-row';row.textContent=label!;
-          const input=document.createElement('input');input.className='grow';input.readOnly=true;input.value=value!;row.append(input);block.append(row);
-        }
-        const actions=document.createElement('div');actions.className='field-row';
-        const copy=document.createElement('button');copy.type='button';copy.textContent='copy command';
-        copy.onclick=async()=>{try{await navigator.clipboard.writeText(command);if(shown!==created)return;copy.textContent='copied';copyTimer=setTimeout(()=>copy.textContent='copy command',2000);}catch{if(shown!==created)return;const range=document.createRange();range.selectNodeContents(pre);const selection=getSelection();selection?.removeAllRanges();selection?.addRange(range);notice.textContent='copy failed. select the command and copy it.';}};
-        const dismiss=document.createElement('button');dismiss.type='button';dismiss.textContent='i have saved it';dismiss.onclick=()=>bridge?.dismissCreated();
-        actions.append(copy,dismiss);block.append(actions);
+        const vendor:Vendor=isVendor(created.label)?created.label:'other', url=`${location.origin}/mcp`;
+        const text=snippet(vendor,url,created.token);
+        const pre=document.createElement('pre');pre.textContent=text;pre.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;';
+        const notice=document.createElement('p');notice.setAttribute('aria-live','polite');
+        block.append(pre,notice);
+        const actions=document.createElement('div');actions.className='field-row';actions.style.flexWrap='wrap';
+        const copyButton=(label:string,value:()=>string)=>{
+          const button=document.createElement('button');button.type='button';button.textContent=label;
+          button.onclick=async()=>{try{await navigator.clipboard.writeText(value());if(shown!==created)return;button.textContent='copied';notice.textContent='';copyTimer=setTimeout(()=>button.textContent=label,2000);}catch{if(shown!==created)return;const range=document.createRange();range.selectNodeContents(pre);const selection=getSelection();selection?.removeAllRanges();selection?.addRange(range);notice.textContent='copy failed. select the text and copy it.';}};
+          return button;
+        };
+        actions.append(copyButton('copy',()=>text));
+        if(vendor==='other')actions.append(copyButton('copy url',()=>url),copyButton('copy token',()=>created.token));
+        const dismiss=document.createElement('button');dismiss.type='button';dismiss.textContent='done';dismiss.onclick=()=>bridge?.dismissCreated();
+        actions.append(dismiss);block.append(actions);
         if(location.protocol!=='https:'&&!['localhost','127.0.0.1','[::1]'].includes(location.hostname)){const warning=document.createElement('p');warning.textContent='this address is not https. only use it from this machine.';block.append(warning);}
       }
     }
     const list=section.querySelector('.agent-connections')!;list.replaceChildren();
     for(const connection of state?.connections??[]){
-      const row=document.createElement('div');row.className='field-row';
-      const label=document.createElement('span');label.className='grow';label.textContent=`${connection.label??`connection ${connection.connection_id}`}: ${connection.access}, created ${new Date(connection.created_at).toLocaleDateString()}, ${usage(connection.last_used_at)}`;
+      const row=document.createElement('div');row.className='field-row agent-row';
+      const vendor=isVendor(connection.label)?connection.label:undefined;
+      const icon=document.createElement('span');icon.className='agent-icon';icon.innerHTML=VENDOR_ICONS[vendor??'other'];
+      const label=document.createElement('span');label.className='grow';label.textContent=`${vendor?VENDOR_NAMES[vendor]:connection.label??VENDOR_NAMES.other} · ${ACCESS_NAMES[connection.access]} · created ${new Date(connection.created_at).toLocaleDateString()} · ${usage(connection.last_used_at)}`;
       const revoke=document.createElement('button');revoke.type='button';revoke.textContent=confirms.has(connection.connection_id)?'confirm revoke':'revoke';revoke.disabled=!state?.connected;
       revoke.onclick=()=>{const id=connection.connection_id;if(confirms.has(id)){clearTimeout(confirms.get(id));confirms.delete(id);bridge?.revokeConnection(id);}else confirms.set(id,setTimeout(()=>{confirms.delete(id);render();},5000));render();};
-      row.append(label,revoke);list.append(row);
+      row.append(icon,label,revoke);list.append(row);
     }
   };
   bridge?.listeners.add(render);render();
