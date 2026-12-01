@@ -176,7 +176,7 @@ export default async function agent(page:Page,url:string,errors:string[]) {
   await panel.locator('pre').waitFor();
   assert.equal(connections[0].label,'claude');assert.equal(connections[0].access,'observe');
   assert.equal(await panel.getByRole('textbox').count(),0);assert.equal((await panel.innerText()).includes('shown once'),false);
-  assert.equal(await panel.locator('pre').textContent(),'claude mcp add --transport http furl '+new URL(url).origin+'/mcp --header "Authorization: Bearer '+testToken+'"');
+  assert.equal(await panel.locator('pre').textContent(),'claude mcp add --transport http furl "'+new URL(url).origin+'/mcp" --header "Authorization: Bearer '+testToken+'"');
   assert((await panel.innerText()).includes('not used yet'));
   await shot('created');
   await page.evaluate(()=>{Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw new Error('injected clipboard failure');}}});});
@@ -222,6 +222,30 @@ export default async function agent(page:Page,url:string,errors:string[]) {
   await panel.getByRole('button',{name:'create',exact:true}).click();
   await until('edit connection',()=>panel.innerText(),s=>s.includes('Codex · read and edit · created'));
   assert((await panel.locator('pre').textContent())!.startsWith('[mcp_servers.furl]'));
+  const origin=new URL(url).origin+'/mcp';
+  for(const [vendor,name,check] of [
+    ['gemini','Gemini',(t:string)=>assert.equal(JSON.parse(t).mcpServers.furl.httpUrl,origin)],
+    ['cursor','Cursor',(t:string)=>assert.equal(JSON.parse(t).mcpServers.furl.url,origin)],
+    ['other','Other',(t:string)=>assert.equal(JSON.parse(t).mcpServers.furl.headers.Authorization,'Bearer '+testToken)],
+    ['claude','Claude',(t:string)=>assert(t.startsWith('claude mcp add --transport http furl "'+origin+'"'))],
+  ] as const){
+    await panel.getByLabel('agent',{exact:true}).selectOption(vendor);await panel.getByLabel('access',{exact:true}).selectOption('observe');
+    await panel.getByRole('button',{name:'create',exact:true}).click();
+    await until(vendor+' row',()=>panel.innerText(),s=>s.includes(name+' · read · created'));
+    check((await panel.locator('pre').textContent())!);
+    assert.equal(await panel.locator('.agent-icon svg').count(),1);
+    const extra=await panel.getByRole('button',{name:/^copy (url|token)$/}).count();assert.equal(extra,vendor==='other'?2:0);
+    if(vendor==='other'){
+      const copied=async(button:string)=>{await page.evaluate(()=>{(window as any).clip='';Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async(v:string)=>{(window as any).clip=v;}}});});await panel.getByRole('button',{name:button,exact:true}).click();return page.evaluate(()=>(window as any).clip);};
+      assert.equal(await copied('copy url'),origin);assert.equal(await copied('copy token'),testToken);
+    }
+  }
+  const legacy='<b>my laptop</b>';
+  connections=[{connection_id:'zyxwvuts',access:'observe',label:legacy,created_at:Date.now(),last_used_at:null}];
+  send(panelSocket,{type:'connections',connections});
+  await until('legacy row',()=>panel.innerText(),s=>s.includes(legacy+' · read · created'));
+  assert.equal(await panel.locator('.agent-connections b').count(),0,'legacy label is literal text');
+  assert.equal(await panel.locator('.agent-icon svg').count(),1);
   await page.getByRole('link',{name:'puzzles',exact:true}).click();await ready(page);
   await page.getByRole('link',{name:'agents',exact:true}).click();await ready(page);
   assert.equal(await panel.locator('pre').count(),0,'unmount clears the token');

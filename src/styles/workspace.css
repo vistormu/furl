@@ -1222,8 +1222,10 @@ textarea {
   }
 
   .nav-bar {
-    height: 32px;
+    height: auto;
+    min-height: 32px;
     padding: 0 4px;
+    flex-wrap: wrap;
   }
 
   .nav-item {

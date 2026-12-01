@@ -16,7 +16,7 @@ export const VENDOR_ICONS: Record<Vendor, string> = {
 export function snippet(vendor: Vendor, url: string, token: string): string {
   const header = `Bearer ${token}`;
   switch (vendor) {
-    case 'claude': return `claude mcp add --transport http furl ${url} --header "Authorization: ${header}"`;
+    case 'claude': return `claude mcp add --transport http furl "${url}" --header "Authorization: ${header}"`;
     case 'codex': return `[mcp_servers.furl]\nurl = "${url}"\nhttp_headers = { Authorization = "${header}" }`;
     case 'gemini': return JSON.stringify({mcpServers: {furl: {httpUrl: url, headers: {Authorization: header}}}}, null, 2);
     default: return JSON.stringify({mcpServers: {furl: {url, headers: {Authorization: header}}}}, null, 2);
