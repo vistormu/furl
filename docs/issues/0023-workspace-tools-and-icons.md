@@ -1,6 +1,8 @@
 # add workspace create/delete tools and replace placeholder vendor logos
 
-status: in progress
+status: done locally, merged on `main` (`f2b7cbd`), unpushed
+
+outcome: added `create_workspace` and `delete_workspace` to `writeOps`, wire protocol, browser bridge, MCP schemas/router (15 hosted tools total), and agent docs, and swapped placeholder vendor SVGs for official monochrome brand marks (`Claude`, `Codex`, `Gemini`, `Cursor`). independently reviewed (`reviewer-claude`) and corrected (`2c7f8dc`) for unpaired router `unknown tool` error, receipt-before-navigation idempotency, doc counts (`agent-wire.md`, `agent-http.md`), and navigation + HTTP `/mcp` unit tests. verified with unit tests, `tsc --noEmit`, client/server builds, and desktop/mobile browser checks.
 
 wanted: the [workspace lifecycle tools and official vendor icons decision](../decisions/0004-agent-api.md#workspace-lifecycle-tools-and-official-vendor-icons-owner-2026-12-01). agents with an `edit` token can already write and delete sequences, but cannot create or remove live workspaces. also replace the hand-drawn vendor icons in `/agents` with real monochrome brand SVGs.
 
