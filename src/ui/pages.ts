@@ -81,9 +81,6 @@ export async function mountHome(ctx: PageContext): Promise<Page> {
           <div class="box-body">
             <p class="news-title">v0.4.0 (dec 2026)</p>
             <p>agents connect over MCP to test sequences on scratch cubes, read live workspaces, and create, edit or delete them with read and edit access. new f favicon and home-screen icons, Claude, Codex, Gemini and Cursor vendor marks, and equal-width mobile nav tabs.</p>
-            <p class="news-title">v0.3.1 (nov 2026)</p>
-            <p>2×2×2, 4×4×4 to 9×9×9, 2×2×3 and 3×3×4 with big-cube layer notation (2R, 3Rw), super and mixup 3×3×3, playback that keeps its step while you edit, installed apps that update, and home-screen icons.</p>
-            <p class="muted-note">puzzles shipped: ${D.PUZZLES.map(p => p.name).join(', ')}.</p>
           </div>
         </section>
         <section class="box specs" aria-label="specs">
