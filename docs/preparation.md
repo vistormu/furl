@@ -41,7 +41,7 @@ done: `docs/architecture.md` records ownership and contracts; `docs/verification
 
 ## 4. agent workflow and automation
 
-- audit [burk's process](/Users/vistor/piwa/kamjapowered/burk/docs/engineering/process.md) and [hall's multi-agent rulebook](/Users/vistor/piwa/hall/rulebooks/multi-agent.md) against the actual available orchestration tools.
+- audit [burk's process](/Users/vistor/piwa/kamjapowered/burk/docs/engineering/process.md) and [hall's multi-agent laws](/Users/vistor/piwa/hall/laws/multi-agent/0000_index.md) against the actual available orchestration tools.
 - settle orchestrator, contract/test author, writer and independent reviewer responsibilities, including who can change laws and acceptance tests.
 - settle fresh context, task briefs, provider selection, concurrency and when work must run sequentially.
 - settle worktrees, file ownership, ports, test data, shared services and integration order.

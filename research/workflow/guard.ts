@@ -7,7 +7,7 @@ export type Launch = {
   initialPrompt: string;
   workspaceId: string;
   notifyOnFinish: true;
-  settings: { modeId: "auto"; thinkingOptionId: "low" | "medium" };
+  settings: { modeId: "auto" | "acceptEdits" | "auto-review" | "plan"; thinkingOptionId: "low" | "medium"; systemPrompt?: string };
 };
 export type Plan = {
   coachId: string;
@@ -55,8 +55,8 @@ export function validate(plan: Plan): void {
   if (!plan.coachId || !plan.workspaceId || !plan.cwd?.startsWith("/") || !plan.coachQuotaId || !Array.isArray(plan.assignments) || !plan.assignments.length) throw Error("invalid batch identity");
   const names = new Set<string>();
   for (const { launch, quotaId } of plan.assignments) {
-    if (Object.keys(launch).some(k => !["title", "provider", "initialPrompt", "workspaceId", "notifyOnFinish", "settings"].includes(k)) || Object.keys(launch.settings ?? {}).some(k => !["modeId", "thinkingOptionId"].includes(k))) throw Error("unsupported launch option");
-    if (!launch.title || names.has(launch.title) || !launch.initialPrompt || !quotaId || typeof launch.workspaceId !== "string" || !launch.workspaceId || launch.notifyOnFinish !== true || launch.settings?.modeId !== "auto" || !["low", "medium"].includes(launch.settings.thinkingOptionId) || !/^(claude|codex|antigravity)\/[a-z0-9.-]+$/.test(launch.provider) || /orchestrator/.test(launch.provider)) throw Error("invalid or duplicate assignment");
+    if (Object.keys(launch).some(k => !["title", "provider", "initialPrompt", "workspaceId", "notifyOnFinish", "settings"].includes(k)) || Object.keys(launch.settings ?? {}).some(k => !["modeId", "thinkingOptionId", "systemPrompt"].includes(k))) throw Error("unsupported launch option");
+    if (!launch.title || names.has(launch.title) || !launch.initialPrompt || !quotaId || typeof launch.workspaceId !== "string" || !launch.workspaceId || launch.notifyOnFinish !== true || !["auto", "acceptEdits", "auto-review", "plan"].includes(launch.settings?.modeId) || !["low", "medium"].includes(launch.settings.thinkingOptionId) || (launch.settings.systemPrompt !== undefined && typeof launch.settings.systemPrompt !== "string") || !/^(claude|codex|antigravity)\/[a-z0-9.-]+$/.test(launch.provider) || /orchestrator/.test(launch.provider)) throw Error("invalid or duplicate assignment");
     names.add(launch.title);
   }
 }

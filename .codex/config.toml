@@ -1,0 +1,3 @@
+# Project-local Figma remote MCP (browser-only here). Sign in once with `codex mcp login figma`.
+[mcp_servers.figma]
+url = "https://mcp.figma.com/mcp"

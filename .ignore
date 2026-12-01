@@ -1,0 +1,2 @@
+# Exclude runnable spikes and duplicate fixtures from default rg/fd searches.
+research/
