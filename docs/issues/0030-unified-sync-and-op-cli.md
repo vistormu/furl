@@ -1,6 +1,6 @@
 # unify sync protocol, indexeddb storage and terminal op cli
 
-status: open
+status: done (`ffbbc58`, unpushed on `main`)
 
 furl splits sync across `/sync/*` endpoints and `localStorage` workspaces, cannot recover automatically after a server backup restore, and has no terminal `op` commands, diverging from [0002_offline-and-sync.md](/Users/vistor/piwa/hall/laws/webapps/0002_offline-and-sync.md).
 
