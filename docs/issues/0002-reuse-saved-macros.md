@@ -1,6 +1,6 @@
 # reuse saved macros when composing algorithms
 
-status: open
+status: done in v0.1.0
 
 save named sequences locally in the browser and use them in new macros alongside individual moves. support inversion, repetition, conjugates, and commutators. show the expanded sequence before playback.
 

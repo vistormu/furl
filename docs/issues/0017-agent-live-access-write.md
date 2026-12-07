@@ -1,6 +1,6 @@
 # agents cannot edit the owner's workspaces
 
-status: in progress
+status: done locally (merged to main, unpushed)
 
 wanted: [increment 4 of the agent api](../decisions/0004-agent-api.md#implementation-increments). an agent paired with edit access writes sequences into an explicitly addressed live workspace, opens and deletes entries, drives playback and changes settings, through the same actions as the ui. builds on [0016](0016-agent-live-access-observe.md).
 
