@@ -2,7 +2,7 @@
 import {strict as assert} from 'node:assert';
 import type {Browser, Locator, Page} from 'playwright';
 import * as D from '../../src/domain/index.ts';
-import {App, NAV, isMobile, ready, suffix, until} from './kit.mts';
+import {App, NAV, deleteEntry, isMobile, putEntry, ready, serverWorkspaces, suffix, until, type Server} from './kit.mts';
 
 const rgb = (hex: string) => `rgb(${[1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
 const columns = (page: Page, selector: string) => page.locator(selector).evaluate(e => getComputedStyle(e).gridTemplateColumns.split(' ').length);
@@ -20,12 +20,12 @@ async function homePage(page: Page, url: string) {
   await go(page, url, '');
   assert.equal(await page.getByRole('heading', {level: 1}).textContent(), 'explore twisty-puzzle algorithms before trying them by hand');
   assert.equal(await crumbs(page), 'you are here: furl » home');
-  // four tabs, each with its own svg icon, the current one marked
+  // five tabs (agents is top-level since issue 0015), each with its own svg icon, the current one marked
   const tabs = await nav(page).getByRole('link').evaluateAll(els => els.map(e => ({text: e.textContent!.trim(), svg: e.querySelectorAll('svg').length, href: e.getAttribute('href'), current: e.getAttribute('aria-current')})));
-  assert.deepEqual(tabs.map(t => t.text), ['home', 'puzzles', 'collection', 'github']);
+  assert.deepEqual(tabs.map(t => t.text), ['home', 'puzzles', 'collection', 'agents', 'github']);
   assert.ok(tabs.every(t => t.svg === 1), 'each tab has its own icon');
   assert.equal(tabs[0]!.current, 'page');
-  assert.equal(tabs[3]!.href, 'https://github.com/vistormu/furl');
+  assert.equal(tabs[4]!.href, 'https://github.com/vistormu/furl');
   assert.equal(await nav(page).getByRole('link', {name: 'home'}).evaluate(e => getComputedStyle(e).backgroundColor), 'rgb(255, 215, 0)', 'active tab is yellow');
   // sections of the portal
   for (const name of ['welcome to furl', 'what furl does', 'sequence notation', 'news', 'specs', 'visitors'])
@@ -34,7 +34,7 @@ async function homePage(page: Page, url: string) {
   assert.equal(await page.getByRole('link', {name: mobile ? 'GitHub & donate' : 'GitHub & donations', exact: true}).count(), 1);
   assert.equal(await page.getByText('offline pwa, runs locally in your browser, no accounts or ads', {exact: true}).count(), 1);
   assert.equal(await page.getByRole('link', {name: 'support furl on GitHub »', exact: true}).getAttribute('href'), 'https://github.com/vistormu/furl');
-  assert.equal(await page.locator('.card-note').count(), 4);
+  assert.equal(await page.locator('.card-note').count(), 5); // v0.4.0 added the agent card
   assert.equal(await page.locator('.notation tbody tr').count(), 5);
   assert.equal(await page.locator('.spec-table tr').count(), 5);
   // static analytics preview: a canvas plus drawn overlay arrows, not interactive
@@ -555,17 +555,13 @@ async function workspaceNotationAndLibraries(page: Page, url: string) {
 }
 
 /** v0.1.0 kept one library per puzzle under the bare `3x3x3` key: it moves into one migrated workspace, and new workspaces stay empty. */
-async function legacyLibraryMigration(page: Page, url: string) {
+async function legacyLibraryMigration(page: Page, url: string, server: Server) {
   const browser = page.context().browser() as Browser;
   const target = {version: 1, id: crypto.randomUUID(), puzzle: '3x3x3', notation: 1, name: `old${suffix()}`, expression: 'R U', bindings: []};
   const caller = {version: 1, id: crypto.randomUUID(), puzzle: '3x3x3', notation: 1, name: `oldcall${suffix()}`, expression: '$t F', bindings: [{kind: 'saved', name: 't', targetId: target.id}]};
-  const send = (list: object[]) => page.evaluate(async items => {
-    for (const body of items) {
-      const r = await (await fetch('/sync/mutations', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({version: 1, id: crypto.randomUUID(), deviceId: crypto.randomUUID(), ...(body as object)})})).json();
-      if (r.status !== 'accepted') throw Error(JSON.stringify(r));
-    }
-  }, list);
-  await send([{kind: 'put', entry: target}, {kind: 'put', entry: caller}]);
+  // another device saved these through the server before this device first opened the app
+  await putEntry(server, target);
+  await putEntry(server, caller);
   const fresh = await browser.newContext({viewport: page.viewportSize() ?? undefined});
   try {
     const device = await fresh.newPage();
@@ -592,7 +588,8 @@ async function legacyLibraryMigration(page: Page, url: string) {
     assert.equal(await device.locator('.library-row').count(), 0, 'a new workspace does not see the migrated sequences');
   } finally {
     await fresh.close();
-    await send([{kind: 'delete', entryId: caller.id, puzzle: '3x3x3'}, {kind: 'delete', entryId: target.id, puzzle: '3x3x3'}]);
+    await deleteEntry(server, caller.id);
+    await deleteEntry(server, target.id);
   }
 }
 
@@ -630,16 +627,19 @@ async function domino3x3x2(page: Page, url: string) {
   await until('3×3×2 simplify reduces to R', () => page.getByTestId('simplified-turns').locator('button').allTextContents(), t => t.join(' ') === 'R');
 }
 
-export default async function site(page: Page, url: string, errors: string[]) {
+export default async function site(page: Page, url: string, errors: string[], server: Server) {
   await homePage(page, url);
   await visitors(page, url);
   await phoneInputs(page, url);
   await kebabCase(page, url);
   await primitivePreviewAndEditing(page, url);
   await workspaceNotationAndLibraries(page, url);
-  await legacyLibraryMigration(page, url);
+  await legacyLibraryMigration(page, url, server);
   await domino3x3x2(page, url);
   const {wsPath, workspaceName} = await puzzlesAndSetup(page, url);
+  // the created workspace syncs to the server under the id in its path
+  const wsId = wsPath.split('/').filter(Boolean).at(-1);
+  await until('workspace on the server', async () => (await serverWorkspaces(server)).find(w => w.id === wsId)?.workspace?.name, n => n === workspaceName, 15000);
   await workspaceUsesSetup(page, url, wsPath);
   await collection(page, url, workspaceName);
   await settingsPage(page, url, wsPath, workspaceName);

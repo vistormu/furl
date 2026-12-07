@@ -56,19 +56,16 @@ export class App {
     return this;
   }
   /**
-   * Opens, on this device, the very workspace `source` has open. Workspaces live in each browser's localStorage and only their
-   * sequences sync, so a second device needs the same workspace id to see the same library; its tabs stay its own.
+   * Opens, on this device, the very workspace `source` has open. Workspaces sync through the server, so this device
+   * reloads the workspace path until its first sync has delivered the workspace; its tabs stay its own.
    */
   async mirror(source: App) {
     const path = new URL(source.page.url()).pathname;
-    const stored = await source.page.evaluate(() => localStorage.getItem('furl.workspaces.v1'));
-    const envelope = JSON.parse(stored!) as {workspaces: {id: string; tabState?: unknown}[]};
-    for (const w of envelope.workspaces) delete w.tabState;
-    await this.page.goto(new URL('collection', this.url).href, NAV);
-    await this.page.evaluate(value => localStorage.setItem('furl.workspaces.v1', value), JSON.stringify(envelope));
-    await this.page.goto(new URL(path.slice(1), this.url).href, NAV);
-    await ready(this.page);
-    await this.page.locator('.sequences').waitFor();
+    await until(`workspace ${path} synced to this device`, async () => {
+      await this.page.goto(new URL(path.slice(1), this.url).href, NAV);
+      await ready(this.page);
+      return this.page.locator('.sequences').waitFor({timeout: 1500}).then(() => true, () => false);
+    }, Boolean, 15000);
     return this;
   }
   /** The library key every sequence of the open workspace carries. */
@@ -188,3 +185,26 @@ export class App {
 export const press = (e: Element) => (e as HTMLElement).click();
 
 export const isMobile = (page: Page) => (page.viewportSize()?.width ?? 1280) <= 480;
+
+/** The per-spec server `scripts/check.ts` starts: a fresh SQLite database that only this spec uses. */
+export type Server = {db: string};
+const root = new URL('../..', import.meta.url).pathname;
+
+/** Runs the built `furl op` CLI against the spec's database and returns its JSON output. */
+export async function furlOp(server: Server, args: string[], stdin?: string): Promise<any> {
+  const child = Bun.spawn(['bun', `${root}dist/server/index.js`, 'op', '--db', server.db, ...args], {
+    cwd: root, stdin: stdin === undefined ? 'ignore' : new TextEncoder().encode(stdin), stdout: 'pipe', stderr: 'pipe',
+  });
+  const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  if (code !== 0) throw new Error(`furl op ${args.join(' ')} failed: ${err.trim()}`);
+  return JSON.parse(out);
+}
+type Row = {table: string; id: string; rev: number; deleted: boolean; entry?: any; workspace?: any};
+/** Live sequence rows on the server. */
+export const serverRecords = async (server: Server): Promise<Row[]> => furlOp(server, ['list', 'records']);
+export const serverWorkspaces = async (server: Server): Promise<Row[]> => furlOp(server, ['list', 'workspaces']);
+/** The live server entry with this name, if any. */
+export const serverEntry = async (server: Server, name: string) => (await serverRecords(server)).find(r => r.entry?.name === name)?.entry;
+/** Writes an entry as another device would; the app receives it at its next sync. */
+export const putEntry = (server: Server, entry: {id: string}) => furlOp(server, ['put', 'records', entry.id, '-'], JSON.stringify(entry));
+export const deleteEntry = (server: Server, id: string) => furlOp(server, ['del', 'records', id]);

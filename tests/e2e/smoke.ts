@@ -115,14 +115,20 @@ export default async function smoke(page: Page, url: string, errors: string[]) {
   await page.getByRole("tab", { name: "Open library" }).click();
   assert.equal(await row.getAttribute("aria-selected"), "true");
   // ?reset=1 starts from scratch: local storage and the furl-v1 database are wiped, and the flag leaves the URL
-  const before = await page.evaluate(() => localStorage.getItem("furl.workspaces.v1"));
-  assert.ok(before && before.includes(entryName), "the open tab was recovered locally, inside its workspace");
+  // workspaces live in IndexedDB since issue 0030; the open tabs stay device-local under furl.workspace-tabs.v1:<id>
+  const tabsKey = () => Object.keys(localStorage).filter((k) => k.startsWith("furl.workspace-tabs.v1:"));
+  const deviceId = () => new Promise<string>((resolve) => { const r = indexedDB.open("furl-v1", 1); r.onsuccess = () => { const db = r.result; const g = db.transaction("local").objectStore("local").get("state"); g.onsuccess = () => { db.close(); resolve(g.result?.deviceId); }; }; });
+  const deviceBefore = await page.evaluate(deviceId);
+  const before = await page.evaluate(tabsKey);
+  assert.ok(before.length > 0, "the open tabs were recorded locally, inside their workspace");
   await page.goto(new URL("?reset=1", page.url()).href, NAV);
   await page.waitForSelector('#app[data-ready="true"]');
   assert.equal(new URL(page.url()).searchParams.has("reset"), false, "reset flag stripped from the URL");
   assert.equal(new URL(page.url()).pathname, "/", "reset returns to the home page");
   assert.equal(await page.getByRole("heading", { level: 1 }).count(), 1);
-  assert.equal(await page.evaluate(() => localStorage.getItem("furl.workspaces.v1")), null, "reset wipes saved workspaces");
+  assert.deepEqual(await page.evaluate(tabsKey), [], "reset wipes the saved tabs");
+  // the local database is recreated with a new device id; synced server rows may return at the next sync
+  assert.notEqual(await page.evaluate(deviceId), deviceBefore, "reset wipes the local database");
   assert.equal(await page.evaluate(() => localStorage.getItem("furl.tabs.v1")), null);
   // ?reset=1 must also finish while a second tab still holds the database open
   const other = await page.context().newPage();

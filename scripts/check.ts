@@ -1,4 +1,6 @@
-// Unified gate: bend proofs, emit + tsc, unit tests, production build, five-browser e2e.
+// Unified gate: bend proofs, emit + tsc, unit and property tests, production build, five-browser e2e.
+// FURL_SKIP_BEND=1 skips the proofs and emit and keeps the committed src/generated/bend output.
+// FURL_E2E_SPECS=a,b and FURL_E2E_BROWSERS=x,y narrow the e2e stage for local iteration; a narrowed run is not a pass.
 import {existsSync} from 'node:fs';
 import {mkdir, mkdtemp, readdir, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -17,8 +19,12 @@ const env: Record<string, string | undefined> = {
   PATH: existsSync(lean) && !Bun.which('lean') ? `${lean}:${process.env.PATH}` : process.env.PATH,
   PLAYWRIGHT_BROWSERS_PATH: pick(process.env.PLAYWRIGHT_BROWSERS_PATH, '/private/tmp/furl-playwright-browsers', ''),
 };
-if (!env.PLAYWRIGHT_BROWSERS_PATH) delete env.PLAYWRIGHT_BROWSERS_PATH;
-process.env.PLAYWRIGHT_BROWSERS_PATH = env.PLAYWRIGHT_BROWSERS_PATH;
+// assigning undefined to process.env stores the string "undefined", so unset it instead
+if (env.PLAYWRIGHT_BROWSERS_PATH) process.env.PLAYWRIGHT_BROWSERS_PATH = env.PLAYWRIGHT_BROWSERS_PATH;
+else {
+  delete env.PLAYWRIGHT_BROWSERS_PATH;
+  delete process.env.PLAYWRIGHT_BROWSERS_PATH;
+}
 // playwright reads the browsers path at import time, so import it after the env is settled
 const {chromium, devices, firefox, webkit} = await import('playwright');
 
@@ -43,32 +49,41 @@ async function bendFiles(dir: string): Promise<string[]> {
   return found.sort();
 }
 
-const bendRoot = join(root, 'bend');
-const files = await bendFiles(bendRoot);
-
-// 1. proofs: every PROOF.bend under bend/
-const proofs = files.filter(f => basename(f) === 'PROOF.bend');
-if (proofs.length === 0) throw new Error('no PROOF.bend found under bend/');
-for (const proof of proofs) {
-  const out = run(`proof ${relative(root, proof)}`, [bend, proof, '--verdict']);
-  if (!/ALL PROOFS CHECK/.test(out)) {
-    console.error(`proof ${relative(root, proof)}: no ALL PROOFS CHECK verdict\n${out}`);
+const skipBend = process.env.FURL_SKIP_BEND === '1';
+if (skipBend) {
+  if (!existsSync(join(root, 'src/generated/bend'))) {
+    console.error('FURL_SKIP_BEND=1 needs an existing src/generated/bend');
     process.exit(1);
   }
-  console.log(`bend proof ${relative(root, proof)}: passed`);
-}
+  console.log('bend proofs and emit: skipped (FURL_SKIP_BEND=1, using existing src/generated/bend)');
+} else {
+  const bendRoot = join(root, 'bend');
+  const files = await bendFiles(bendRoot);
 
-// 2. emit: every bend module whose file stem is not all-uppercase (PROOF, LAWS, ...) is a
-// production module and is emitted to src/generated/bend/<same relative path>.mjs.
-const generated = join(root, 'src/generated/bend');
-await rm(generated, {recursive: true, force: true}); // generated output only, regenerated below
-const modules = files.filter(f => basename(f, '.bend') !== basename(f, '.bend').toUpperCase());
-for (const module of modules) {
-  const out = join(generated, relative(bendRoot, module).replace(/\.bend$/, '.mjs'));
-  await mkdir(dirname(out), {recursive: true});
-  run(`emit ${relative(root, module)}`, [bend, module, '-o', out]);
+  // 1. proofs: every PROOF.bend under bend/
+  const proofs = files.filter(f => basename(f) === 'PROOF.bend');
+  if (proofs.length === 0) throw new Error('no PROOF.bend found under bend/');
+  for (const proof of proofs) {
+    const out = run(`proof ${relative(root, proof)}`, [bend, proof, '--verdict']);
+    if (!/ALL PROOFS CHECK/.test(out)) {
+      console.error(`proof ${relative(root, proof)}: no ALL PROOFS CHECK verdict\n${out}`);
+      process.exit(1);
+    }
+    console.log(`bend proof ${relative(root, proof)}: passed`);
+  }
+
+  // 2. emit: every bend module whose file stem is not all-uppercase (PROOF, LAWS, ...) is a
+  // production module and is emitted to src/generated/bend/<same relative path>.mjs.
+  const generated = join(root, 'src/generated/bend');
+  await rm(generated, {recursive: true, force: true}); // generated output only, regenerated below
+  const modules = files.filter(f => basename(f, '.bend') !== basename(f, '.bend').toUpperCase());
+  for (const module of modules) {
+    const out = join(generated, relative(bendRoot, module).replace(/\.bend$/, '.mjs'));
+    await mkdir(dirname(out), {recursive: true});
+    run(`emit ${relative(root, module)}`, [bend, module, '-o', out]);
+  }
+  console.log(`bend emit: ${modules.length} module(s)`);
 }
-console.log(`bend emit: ${modules.length} module(s)`);
 run('tsc', ['bun', 'node_modules/typescript/bin/tsc', '--noEmit']);
 console.log('tsc --noEmit: passed');
 
@@ -86,43 +101,62 @@ console.log('vite build: passed (manifest and service worker emitted)');
 run('server build', ['bun', 'build', 'server/index.ts', '--target=bun', '--outdir=dist/server']);
 console.log('server build: passed');
 
-// 5. browser e2e against the built app on a loopback server
-const specs = (await readdir(join(root, 'tests/e2e'), {recursive: true})).filter(f => f.endsWith('.ts')).sort();
+// 5. browser e2e: every spec gets a fresh server on its own temporary SQLite database
+const only = (name: string) => process.env[name]?.split(',').map(v => v.trim()).filter(Boolean);
+const specFilter = only('FURL_E2E_SPECS'), browserFilter = only('FURL_E2E_BROWSERS');
+const specs = (await readdir(join(root, 'tests/e2e'), {recursive: true}))
+  .filter(f => f.endsWith('.ts') && (!specFilter || specFilter.includes(basename(f, '.ts')))).sort();
 if (specs.length === 0) {
   console.error('no e2e specs found under tests/e2e');
   process.exit(1);
 }
-const server = createServer(join(root, 'dist'));
-const url = `http://127.0.0.1:${server.port}/`;
-try {
-  for (const [name, type, options] of [
-    ['chromium', chromium, {}],
-    ['firefox', firefox, {}],
-    ['webkit', webkit, {}],
-    ['android-emulation', chromium, devices['Pixel 7']!],
-    ['iphone-emulation', webkit, devices['iPhone 15']!],
-  ] as const) {
-    const home = name === 'firefox' ? await mkdtemp(join(tmpdir(), 'furl-firefox-')) : undefined;
-    let browser: Awaited<ReturnType<typeof type.launch>> | undefined;
-    try {
-      browser = await type.launch({
-        headless: true,
-        ...(home ? {env: {...env, CFFIXED_USER_HOME: home} as Record<string, string>} : {}),
-      });
-      for (const spec of specs) {
-        const page = await (await browser.newContext(options)).newPage();
+const browsers = ([
+  ['chromium', chromium, {}],
+  ['firefox', firefox, {}],
+  ['webkit', webkit, {}],
+  ['android-emulation', chromium, devices['Pixel 7']!],
+  ['iphone-emulation', webkit, devices['iPhone 15']!],
+] as const).filter(([name]) => !browserFilter || browserFilter.includes(name));
+// every spec runs in every browser even after a failure, so one run reports all of them
+const failures: string[] = [];
+for (const [name, type, options] of browsers) {
+  const home = name === 'firefox' ? await mkdtemp(join(tmpdir(), 'furl-firefox-')) : undefined;
+  let browser: Awaited<ReturnType<typeof type.launch>> | undefined;
+  try {
+    browser = await type.launch({
+      headless: true,
+      ...(home ? {env: {...env, CFFIXED_USER_HOME: home} as Record<string, string>} : {}),
+    });
+    for (const spec of specs) {
+      const dir = await mkdtemp(join(tmpdir(), 'furl-e2e-'));
+      const db = join(dir, 'furl.db');
+      const server = createServer(join(root, 'dist'), {dbPath: db});
+      const context = await browser.newContext(options);
+      try {
+        const page = await context.newPage();
         const errors: string[] = [];
         page.on('pageerror', e => errors.push(e.message));
         const test = (await import(join(root, 'tests/e2e', spec))).default;
-        await test(page, url, errors);
+        await test(page, `http://127.0.0.1:${server.port}/`, errors, {db});
+      } catch (error) {
+        failures.push(`${name} ${spec}`);
+        console.error(`${name} ${spec}: FAILED\n${(error as Error).stack ?? error}`);
+      } finally {
+        await context.close().catch(() => {});
+        await server.stop(true);
+        await rm(dir, {recursive: true, force: true});
       }
-      console.log(`${name}: e2e passed (${specs.length} spec(s))`);
-    } finally {
-      await browser?.close();
-      if (home) await rm(home, {recursive: true, force: true}).catch(() => {}); // firefox leaves unremovable files on macOS; the OS clears tmp
     }
+    const failed = failures.filter(f => f.startsWith(`${name} `)).length;
+    console.log(`${name}: e2e ${failed ? `FAILED ${failed} of` : 'passed'} ${specs.length} spec(s), fresh server and database each`);
+  } finally {
+    await browser?.close();
+    if (home) await rm(home, {recursive: true, force: true}).catch(() => {}); // firefox leaves unremovable files on macOS; the OS clears tmp
   }
-} finally {
-  await server.stop(true);
 }
-console.log('check: all stages passed');
+if (failures.length) {
+  console.error(`e2e: FAILED ${failures.length} run(s): ${failures.join(', ')}`);
+  process.exit(1);
+}
+if (specFilter || browserFilter || skipBend) console.log(`check: stages passed with ${[skipBend && 'FURL_SKIP_BEND', specFilter && 'FURL_E2E_SPECS', browserFilter && 'FURL_E2E_BROWSERS'].filter(Boolean).join(', ')} set`);
+else console.log('check: all stages passed');

@@ -2,12 +2,25 @@ import {strict as assert} from 'node:assert';
 import type {Page} from 'playwright';
 import type {ServerWebSocket} from 'bun';
 import {decodeBrowserFrame,decodeReply,encodeFrame, type RelayToBrowser} from '../../src/agent/wire.ts';
-import {NAV,ready,until} from './kit.mts';
+import {NAV,furlOp,ready,until,type Server} from './kit.mts';
 
-export default async function agent(page:Page,url:string,errors:string[]) {
+/** The app's IndexedDB envelope, read without importing app modules (the built app does not serve them). */
+const localState=(page:Page)=>page.evaluate(()=>new Promise<any>((resolve,reject)=>{
+  const open=indexedDB.open('furl-v1',1);
+  open.onerror=()=>reject(open.error);
+  open.onsuccess=()=>{const db=open.result,read=db.transaction('local').objectStore('local').get('state');read.onsuccess=()=>{db.close();resolve(read.result);};read.onerror=()=>{db.close();reject(read.error);};};
+}));
+/** The workspace as this device sees it: a pending put wins over the confirmed row. */
+const localWorkspace=async(page:Page,id:string)=>{
+  const state=await localState(page);
+  const pending=[...state.outbox].reverse().find((r:any)=>r.table==='workspaces'&&r.operation.rowId===id&&r.status==='pending');
+  return pending?pending.operation.fields:state.workspaces.find((w:any)=>w.id===id)?.workspace;
+};
+
+export default async function agent(page:Page,url:string,errors:string[],server:Server) {
   const hellos:any[]=[];
   const syncRequests:{url:string;body:string}[]=[];
-  page.context().on('request',request=>{if(new URL(request.url()).pathname.startsWith('/sync/'))syncRequests.push({url:request.url(),body:request.postData()??''});});
+  page.context().on('request',request=>{if(new URL(request.url()).pathname==='/api/sync')syncRequests.push({url:request.url(),body:request.postData()??''});});
   const replies=new Map<string,any>();
   const sockets:ServerWebSocket<undefined>[]=[];
   const presence:any[]=[];
@@ -43,7 +56,7 @@ export default async function agent(page:Page,url:string,errors:string[]) {
   const workspace_id=new URL(page.url()).pathname.split('/')[2]!;
   await until('open presence',async()=>presence.some(p=>p.open_workspaces.includes(workspace_id)));
   const agentId=hellos[0].device_id;
-  const syncId=await page.evaluate(async()=>{const path='/src/storage/index.ts';const {StorageClient}=await import(path);const storage=await new StorageClient('furl-v1','',false).open();try{return (await storage.read()).deviceId;}finally{storage.close();}});
+  const syncId=(await localState(page)).deviceId;
   assert.notEqual(agentId,syncId,'agent identity must differ from public sync identity');
   const request=async(op:string,args:Record<string,unknown>={})=>{
     const id=crypto.randomUUID();send(sockets.at(-1)!,{type:'command',id,request_id:id,grant_id:'g',access:'observe',op,...args} as RelayToBrowser);
@@ -127,30 +140,43 @@ export default async function agent(page:Page,url:string,errors:string[]) {
   assert.equal(activeAfterDelete.playback.step,1,'unrelated delete preserves cursor');
   // regression: ui auto-save keeps a recoverable draft when saveEntry throws.
   await write('open_sequence',{entry_id:firstId});
-  await page.evaluate(async()=>{
-    const path='/src/storage/index.ts';const {StorageClient}=await import(path);
-    const proto=StorageClient.prototype;const original=proto.saveEntry;
-    (window as any).restoreAgentSave=()=>{proto.saveEntry=original;};
-    proto.saveEntry=async function(){(window as any).failedAgentDraft=(await this.read()).draft;throw new Error('injected saveEntry failure');};
+  // saveEntry fails inside its IndexedDB transaction when it queues the `U R` save; draft writes still commit.
+  await page.evaluate(()=>{
+    const proto=IDBObjectStore.prototype;const original=proto.put;
+    (window as any).restoreAgentSave=()=>{proto.put=original;};
+    proto.put=function(this:IDBObjectStore,value:any,key?:IDBValidKey){
+      if(value?.outbox?.some((r:any)=>r.status==='pending'&&r.operation?.entry?.expression==='U R')){(window as any).failedAgentSave=true;throw new Error('injected saveEntry failure');}
+      return original.call(this,value,key);
+    };
   });
   await page.getByRole('textbox',{name:'Sequence notation'}).fill('U R');
-  await until('ui retains draft after failing saveEntry',async()=>page.evaluate(()=>(window as any).failedAgentDraft?.entry?.expression==='U R'));
+  await until('saveEntry failed',async()=>page.evaluate(()=>(window as any).failedAgentSave===true));
+  await until('ui retains draft after failing saveEntry',async()=>(await localState(page)).draft?.entry?.expression==='U R');
   assert.equal(await page.getByRole('textbox',{name:'Sequence notation'}).inputValue(),'U R');
   await page.evaluate(()=>{(window as any).restoreAgentSave();});
   // regression: mounted settings map wire names without leaking them into storage.
   const defaultView=(await request('inspect_cube',{workspace_id})).result.settings.workspace.default_view;
   await page.evaluate(()=>{
-    const original=Storage.prototype.setItem;
+    const proto=IDBObjectStore.prototype;const original=proto.put;
     (window as any).agentWorkspaceWrites=[];
-    (window as any).restoreAgentStorage=()=>{Storage.prototype.setItem=original;};
-    Storage.prototype.setItem=function(key,value){if(key==='furl.workspaces.v1')(window as any).agentWorkspaceWrites.push(JSON.parse(value));return original.call(this,key,value);};
+    (window as any).restoreAgentStorage=()=>{proto.put=original;};
+    proto.put=function(this:IDBObjectStore,value:any,key?:IDBValidKey){
+      if(value?.workspaces)(window as any).agentWorkspaceWrites.push(JSON.parse(JSON.stringify([
+        ...value.workspaces.map((r:any)=>r.workspace).filter(Boolean),
+        ...value.outbox.filter((r:any)=>r.table==='workspaces'&&r.operation.fields).map((r:any)=>r.operation.fields),
+      ])));
+      return original.call(this,value,key);
+    };
   });
   await write('update_settings',{patch:{workspace:{default_view:defaultView}}});
   const checkWorkspace=async()=>{
-    const stored=await page.evaluate(id=>JSON.parse(localStorage.getItem('furl.workspaces.v1')!).workspaces.find((w:any)=>w.id===id),workspace_id);
+    const stored=await localWorkspace(page,workspace_id);
     assert.equal(stored.defaultView,defaultView);assert.equal(Object.hasOwn(stored,'default_view'),false,'wire default_view must not be stored');
     const writes=await page.evaluate(()=>(window as any).agentWorkspaceWrites);
-    assert(writes.length);for(const envelope of writes)for(const record of envelope.workspaces)assert.equal(Object.hasOwn(record,'default_view'),false,'wire default_view must never enter a storage write');
+    assert(writes.length);for(const records of writes)for(const record of records)assert.equal(Object.hasOwn(record,'default_view'),false,'wire default_view must never enter a storage write');
+    // the synced copy on the server carries the same mapped field
+    const remote=await until('workspace synced',async()=>(await furlOp(server,['get','workspaces',workspace_id]).catch(()=>null))?.workspace,w=>w?.defaultView===defaultView,15000);
+    assert.equal(Object.hasOwn(remote,'default_view'),false,'wire default_view must not reach the server');
     await page.evaluate(()=>{(window as any).agentWorkspaceWrites=[];});
   };
   await checkWorkspace();

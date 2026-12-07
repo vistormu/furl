@@ -1,20 +1,17 @@
-// docs/acceptance.md scenarios 1-19 through the real UI. Names carry random suffixes because the five
-// browser configurations share one loopback server and its library.
+// docs/acceptance.md scenarios 1-19 through the real UI, against a fresh server per spec. Server state is
+// seeded and read through the `furl op` CLI on that server's database.
 import {strict as assert} from 'node:assert';
 import type {Browser, Page} from 'playwright';
 import {applyMoves, compileComposerText, SOLVED_3X3, statesEqual} from '../../src/domain/index.ts';
-import {App, controlWithServiceWorker, isMobile, press, uniqueName, until} from './kit.mts';
+import {App, controlWithServiceWorker, isMobile, press, putEntry, serverEntry, serverRecords, uniqueName, until, type Server} from './kit.mts';
 
 const finalState = (turns: string) => {
   const result = compileComposerText(turns);
   assert.ok(result.ok, `compiles: ${turns}`);
   return applyMoves(SOLVED_3X3, result.moves);
 };
-/** Seeds entries as another device would, through the sync endpoint; the UI then pulls them. */
-const seed = (page: Page, entries: object[]) => page.evaluate(async (list) => {
-  for (const entry of list)
-    if (!(await (await fetch('/sync/mutations', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({version: 1, id: crypto.randomUUID(), deviceId: crypto.randomUUID(), kind: 'put', entry})})).json()).status.startsWith('accepted')) throw Error('seed rejected');
-}, entries);
+/** Seeds entries as another device would, through `furl op`; the UI then receives them at its next sync. */
+const seed = async (server: Server, entries: {id: string}[]) => { for (const entry of entries) await putEntry(server, entry); };
 let libraryKey = '3x3x3'; // the open workspace's own library, set once the app is open
 const entryOf = (name: string, expression: string, bindings: object[] = []) => ({version: 1, id: crypto.randomUUID(), puzzle: libraryKey, notation: 1, name, expression, bindings});
 
@@ -27,7 +24,7 @@ const reset = async (app: App) => { // a clean untitled tab with no leftovers fr
   await app.editor.waitFor({state: 'visible'});
 };
 
-export default async function acceptance(page: Page, url: string, errors: string[]) {
+export default async function acceptance(page: Page, url: string, errors: string[], server: Server) {
   const app = await new App(page, url).open();
   libraryKey = app.libraryKey;
 
@@ -218,7 +215,7 @@ export default async function acceptance(page: Page, url: string, errors: string
     await app.row(kept).click();
     assert.equal(await app.editor.inputValue(), composed);
     // the saved entry stores the definition as a local binding, not as a library entry
-    const stored = await page.evaluate(async (n: string) => (await (await fetch('/sync/snapshot')).json()).records.find((r: any) => r.entry?.name === n)?.entry, kept);
+    const stored = await serverEntry(server, kept);
     assert.deepEqual(stored.bindings.map((b: any) => [b.kind, b.name]), [['local', token]]);
   });
 
@@ -577,7 +574,7 @@ export default async function acceptance(page: Page, url: string, errors: string
       await page.evaluate(() => window.dispatchEvent(new Event('online')));
       await app.openLibrary();
       await until('synchronized', () => app.row(offlineName).locator('.row-status').textContent(), t => !t!.includes('pending'), 15000);
-      const snapshot = await page.evaluate(async () => JSON.stringify(await (await fetch('/sync/snapshot')).json()));
+      const snapshot = JSON.stringify(await serverRecords(server));
       assert.ok(snapshot.includes(offlineName), 'the saved sequence reached the server');
       assert.ok(!snapshot.includes(draft.slice(0, -1)), 'the unfinished draft stayed on the device');
     } finally { await page.context().setOffline(false); }
@@ -605,20 +602,21 @@ export default async function acceptance(page: Page, url: string, errors: string
       // B saves later, online: it reaches the server first
       await remote.row(shared).click();
       await remote.type('B');
-      await until('B stored', () => remote.page.evaluate(async () => (await (await fetch('/sync/snapshot')).json()).records.length > 0));
-      await until('server holds B', () => page.context().browser() ? remote.page.evaluate(async (n: string) => (await (await fetch('/sync/snapshot')).json()).records.find((r: any) => r.entry?.name === n)?.entry?.expression === 'B', shared) : Promise.resolve(true));
+      await until('server holds B', async () => (await serverEntry(server, shared))?.expression === 'B');
       await page.context().setOffline(false);
       await page.evaluate(() => window.dispatchEvent(new Event('online')));
       await until('A delivered', () => app.row(shared).locator('.row-status').textContent(), t => !t!.includes('pending'), 15000);
       await remote.page.evaluate(() => window.dispatchEvent(new Event('focus')));
       await remote.openLibrary();
       await until('last received wins on B', () => remote.row(shared).locator('.notation').textContent(), t => t === 'F', 15000);
-      const final = await page.evaluate(async (n: string) => (await (await fetch('/sync/snapshot')).json()).records.find((r: any) => r.entry?.name === n)?.entry.expression, shared);
+      const final = (await serverEntry(server, shared))?.expression;
       assert.equal(final, 'F');
       // errors still save and sync, deletion of a missing target is rejected and recoverable
       const target = uniqueName('tg'), dependent = uniqueName('dp');
       await reset(app);
       await app.name(target, 'R');
+      // the target must reach the server before A goes offline, so B can delete it there
+      await until('target on the server', async () => !!(await serverEntry(server, target)), Boolean, 15000);
       await app.newSequence();
       await app.type('');
       await app.link(target);
@@ -629,6 +627,8 @@ export default async function acceptance(page: Page, url: string, errors: string
       await until('B sees target', () => remote.row(target).count(), n => n === 1);
       await remote.row(target).getByRole('button', {name: `Delete ${target}`, exact: true}).click();
       await until('B deleted target', () => remote.row(target).count(), n => n === 0);
+      // B's delete is delivered shortly after the click; A reconnects only once the server has applied it
+      await until('target deleted on the server', async () => !(await serverEntry(server, target)), Boolean, 15000);
       await page.context().setOffline(false);
       await page.evaluate(() => window.dispatchEvent(new Event('online')));
       await app.openLibrary();
@@ -664,7 +664,7 @@ export default async function acceptance(page: Page, url: string, errors: string
       await app.type('');
       await app.link(loopB);
       await until('cycle flagged', () => app.diagnostic.textContent(), t => t!.startsWith('■'));
-      await until('loopA synced to server', () => page.evaluate(async ([a, b]: [string, string]) => (await (await fetch('/sync/snapshot')).json()).records.find((r: any) => r.entry?.name === a)?.entry?.expression === `$${b}`, [loopA, loopB] as [string, string]));
+      await until('loopA synced to server', async () => (await serverEntry(server, loopA))?.expression === `$${loopB}`);
       await remote.page.evaluate(() => window.dispatchEvent(new Event('focus')));
       for (const name of [syntax, undef, loopA, loopB]) {
         await remote.openLibrary();
@@ -694,15 +694,15 @@ export default async function acceptance(page: Page, url: string, errors: string
       await remote.newSequence();
       await remote.link(x);
       await remote.name(dep);
-      await until('dependent on the server', () => remote.page.evaluate(async (n: string) => JSON.stringify(await (await fetch('/sync/snapshot')).json()).includes(n), dep));
+      await until('dependent on the server', async () => !!(await serverEntry(server, dep)));
       await page.context().setOffline(false);
       await page.evaluate(() => window.dispatchEvent(new Event('online')));
       await app.openLibrary();
       await until('X restored after the rejection', () => app.row(x).count(), n => n === 1, 15000);
       const text = await until('explanation shown', () => page.locator('.library, .notice-banner').allInnerTexts().then(t => t.join(' ')), t => /reject|used by|depend|protect/i.test(t), 15000);
       assert.ok(text.includes(dep) || /reject|used by|depend|protect/i.test(text), 'the app explains why');
-      const server = await page.evaluate(async (n: string) => (await (await fetch('/sync/snapshot')).json()).records.find((r: any) => r.entry?.name === n), x);
-      assert.equal(server?.deleted ?? false, false, 'X stays intact on the homelab');
+      // `furl op list` shows live rows only, so presence means X was not deleted
+      assert.ok(await serverEntry(server, x), 'X stays intact on the homelab');
       await app.row(x).click();
       assert.equal(await app.editor.inputValue(), 'R');
     } finally {
@@ -733,14 +733,16 @@ export default async function acceptance(page: Page, url: string, errors: string
       const y = (l: typeof app.expanded) => l.boundingBox().then(b => b!.y);
       assert.ok(await y(app.simplified) > await y(app.expanded), 'reduced strip is beneath');
       assert.equal(await app.editor.inputValue(), text, 'editor expression unchanged');
-      assert.equal(await app.step(), `00/${String(reduced.length).padStart(2, '0')}`);
+      // toggling simplify keeps the step, and the end stays the end (docs/product.md, playback)
+      const short = String(reduced.length).padStart(2, '0');
+      assert.equal(await app.step(), `${short}/${short}`);
       assert.equal(await app.expansion(), text);
       // exact piece state (permutation, orientation, centres and whole-puzzle rotation), from the two displayed strips
       assert.ok(statesEqual(finalState(await app.expansion()), finalState(reduced.join(' '))), `${text}: reduced strip has the same full state`);
       assert.notEqual(reduced.join(' '), text);
       if (reduced.length) {
-        await app.button('Next turn').click();
-        assert.match(await app.step(), /^01\//);
+        await app.button('Previous turn').click();
+        assert.equal(await app.step(), `${String(reduced.length - 1).padStart(2, '0')}/${short}`, 'the reduced strip controls playback');
       }
       await app.analyticsAtEnd();
       await page.waitForTimeout(250);
@@ -749,9 +751,9 @@ export default async function acceptance(page: Page, url: string, errors: string
       await app.button('simplify').click(); // 18
       assert.equal(await app.simplified.isHidden(), true, 'reduced strip disappears');
       assert.equal(await app.expanded.evaluate(e => e.classList.contains('muted')), false);
-      assert.equal(await app.step(), `00/${total}`, 'the original resumes control');
-      await app.button('Next turn').click();
-      assert.equal(await app.step(), `01/${total}`);
+      assert.equal(await app.step(), `${total}/${total}`, 'the original resumes control at its end');
+      await app.button('Previous turn').click();
+      assert.equal(await app.step(), `${String(Number(total) - 1).padStart(2, '0')}/${total}`);
     }
     const named = uniqueName('sm');
     await reset(app);
@@ -794,12 +796,12 @@ export default async function acceptance(page: Page, url: string, errors: string
       const next = links.at(-1) as ReturnType<typeof entryOf>;
       links.push(entryOf(`${chain}${i}`, '$n', [{kind: 'saved', name: 'n', targetId: next.id}]));
     }
-    // 200 bindings: 100 locals plus 101 linked entries
+    // 200 bindings: 100 locals plus 101 linked entries, all referenced (the editor drops unreferenced saved bindings)
     const fan = uniqueName('fb');
     const targets = Array.from({length: 101}, (_, i) => entryOf(`${fan}${i}`, 'R'));
     const locals = Array.from({length: 100}, (_, i) => ({kind: 'local', name: `l${i}`, expression: 'R'}));
-    const caller = entryOf(`${fan}c`, 'R', [...locals, ...targets.map((t, i) => ({kind: 'saved', name: `t${i}`, targetId: t.id}))]);
-    await seed(page, [...links, ...targets, caller]);
+    const caller = entryOf(`${fan}c`, `R ${targets.map((_, i) => `$t${i}`).join(' ')}`, [...locals, ...targets.map((t, i) => ({kind: 'saved', name: `t${i}`, targetId: t.id}))]);
+    await seed(server, [...links, ...targets, caller]);
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     for (const [label, name, message] of [['resolution depth', `${chain}139`, /128/], ['bindings', `${fan}c`, /200|bindings/]] as const) {
       await app.openLibrary();
@@ -815,14 +817,6 @@ export default async function acceptance(page: Page, url: string, errors: string
     }
     await reset(app);
     await app.type('R U');
-    // keep the shared server small: delete dependents before their targets (chain head to tail, caller before its links)
-    const doomed = [caller, ...targets, ...[...links].reverse()] as ReturnType<typeof entryOf>[];
-    await page.evaluate(async ({ids, key}) => {
-      for (const entryId of ids) {
-        const r = await (await fetch('/sync/mutations', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({version: 1, id: crypto.randomUUID(), deviceId: crypto.randomUUID(), kind: 'delete', entryId, puzzle: key})})).json();
-        if (r.status !== 'accepted') throw Error(`cleanup rejected: ${JSON.stringify(r)}`);
-      }
-    }, {ids: doomed.map(e => e.id), key: libraryKey});
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   });
 
