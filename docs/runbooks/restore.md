@@ -8,11 +8,11 @@ replace the live database with a backup made by [furl backup](backup.md).
 4. copy the backup to `/data/furl.db`.
 5. fix ownership: `chown 65532:65532 /data/furl.db`.
 6. start the service: `docker start furl`.
-7. verify: `GET /healthz` returns 200, `--version` prints the expected version, and `GET /sync/snapshot` shows the expected revision.
+7. verify: `GET /healthz` returns 200, `--version` prints the expected version, and `POST /api/sync` with JSON `{"since":0,"ops":[]}` returns the expected `rev`.
 
 ## notes
 
 1. leaving an old `-wal` or `-shm` beside a restored file corrupts it. always move all three aside.
 2. receipts come back with the backup, so a retry from a browser is not applied twice.
 3. browsers resend only pending operations, and acknowledged ones may already be gone from their outboxes. saves acknowledged after the backup need separate recovery, for example from a newer backup.
-4. the restored snapshot may be older than a browser checkpoint.
+4. a checkpoint ahead of the restored database triggers `reset: true` on the next sync. the browser replaces its confirmed sequences and workspaces with the restored live rows.

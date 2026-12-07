@@ -1,3 +1,5 @@
+import {StorageClient, bindWorkspaces} from '../../src/storage';
+import {storageFixture} from './storage-fixture';
 import {test,expect} from 'bun:test';
 import {agentDeviceId,BrowserObserver, type LiveView} from '../../src/agent/bridge.ts';
 import {decodeReply,reservedWriteOps} from '../../src/agent/wire.ts';
@@ -253,27 +255,35 @@ test('agent identity is local, independent of sync and shared by reloads and tab
 });
 
 test('workspace lifecycle replays the original writes and exposes the saved revision', async () => {
-  const observer = new BrowserObserver({read: async () => local}, 'tab');
-  const call = async (op:string, request_id:string, args:Record<string,unknown>) => {
-    const reply = await observer.handle({op, id:crypto.randomUUID(), grant_id:'g', access:'edit', request_id, ...args});
-    expect(decodeReply(reply).ok).toBe(true);
-    return reply as any;
-  };
-  const args = {puzzle_id:puzzle.id, name:'  '};
-  expect((await call('create_workspace','bad',{puzzle_id:'unknown'})).error.code).toBe('invalid_input');
-  const [first, retry] = await Promise.all([call('create_workspace','new',args), call('create_workspace','new',args)]);
-  expect(retry.result).toEqual(first.result);
-  const {workspace_id, revision} = first.result;
-  expect(first.result.name).toBe(puzzle.defaultWorkspaceName);
-  expect((await call('inspect_cube','read',{workspace_id})).result.revision).toBe(revision);
-  const deleted = await call('delete_workspace','delete',{workspace_id});
-  expect(deleted.result).toEqual({workspace_id,deleted:true});
-  expect((await call('delete_workspace','delete',{workspace_id})).result).toEqual(deleted.result);
-  expect((await call('delete_workspace','again',{workspace_id})).error.code).toBe('unknown_id');
+  const fixture = storageFixture();
+  const client = await new StorageClient('observer', '', false).open();
+  bindWorkspaces(client);
+  const observer = new BrowserObserver(client, 'tab');
+  try {
+    const call = async (op:string, request_id:string, args:Record<string,unknown>) => {
+      const reply = await observer.handle({op, id:crypto.randomUUID(), grant_id:'g', access:'edit', request_id, ...args});
+      expect(decodeReply(reply).ok).toBe(true);
+      return reply as any;
+    };
+    const args = {puzzle_id:puzzle.id, name:'  '};
+    expect((await call('create_workspace','bad',{puzzle_id:'unknown'})).error.code).toBe('invalid_input');
+    const [first, retry] = await Promise.all([call('create_workspace','new',args), call('create_workspace','new',args)]);
+    expect(retry.result).toEqual(first.result);
+    const {workspace_id, revision} = first.result;
+    expect(first.result.name).toBe(puzzle.defaultWorkspaceName);
+    expect((await call('inspect_cube','read',{workspace_id})).result.revision).toBe(revision);
+    const deleted = await call('delete_workspace','delete',{workspace_id});
+    expect(deleted.result).toEqual({workspace_id,deleted:true});
+    expect((await call('delete_workspace','delete',{workspace_id})).result).toEqual(deleted.result);
+    expect((await call('delete_workspace','again',{workspace_id})).error.code).toBe('unknown_id');
+  } finally { client.close(); fixture.restore(); }
 });
 
 test('workspace navigation follows the affected workspace and happens only once per request', async () => {
-  const observer = new BrowserObserver({read: async () => local}, 'tab');
+  const fixture = storageFixture();
+  const client = await new StorageClient('navigation', '', false).open();
+  bindWorkspaces(client);
+  const observer = new BrowserObserver(client, 'tab');
   const location = {pathname:'/collection'};
   const events:string[] = [];
   let rejectNavigation = false;
@@ -314,6 +324,8 @@ test('workspace navigation follows the affected workspace and happens only once 
     expect(saved).toContainEqual(expect.objectContaining({workspace_id:retry.result.workspace_id}));
     await call('delete_workspace',{workspace_id:retry.result.workspace_id});
   } finally {
+    client.close();
+    fixture.restore();
     for (const key of Object.keys(globals)) {
       if (originals[key]) Object.defineProperty(globalThis,key,originals[key]!);
       else Reflect.deleteProperty(globalThis,key);

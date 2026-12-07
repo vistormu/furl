@@ -27,7 +27,7 @@ self.addEventListener('fetch', event => {
   const {request} = event;
   const {origin, pathname} = new URL(request.url);
   if (request.method !== 'GET' || origin !== self.location.origin) return;
-  if (/^\/(?:sync|api|agent)(?:\/|$)|^\/mcp/.test(pathname) || pathname === '/healthz') return;
+  if (/^\/(?:api|agent)(?:\/|$)|^\/mcp/.test(pathname) || pathname === '/healthz') return;
 
   const clientRoute = request.mode === 'navigate' && !pathname.startsWith('/assets/') && !/\.[^/]+$/.test(pathname);
   if (!shell.has(pathname) && !clientRoute) return;

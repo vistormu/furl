@@ -2,7 +2,7 @@ import {mountAgentsPanel} from '../agent/panel.ts';
 import {startAgentBridge} from '../agent/bridge.ts';
 import furlCubeSvg from '../assets/furl-cube.svg?raw';
 import furlWordmarkSvg from '../assets/furl-wordmark.svg?raw';
-import {StorageClient, ensureLegacyWorkspaces, getWorkspace, onWorkspacesChanged, startWorkspaceSync, syncWorkspaces} from '../storage/index.ts';
+import {StorageClient, bindWorkspaces, ensureLegacyWorkspaces, getWorkspace, onWorkspacesChanged} from '../storage/index.ts';
 import * as D from '../domain/index.ts';
 import {NAV_ICONS} from './icons.ts';
 import {version} from '../../package.json';
@@ -134,12 +134,6 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     main.replaceChildren();
     root.dataset.ready = 'false';
     const route = parseRoute(location.pathname);
-    // sequences that arrive later (a first sync of v0.1.0 data) create the migrated workspace without delaying this page
-    if (route.name === 'home' || route.name === 'collection') {
-      void syncWorkspaces(storage.base)
-        .then(() => ensureLegacyWorkspaces(storage))
-        .then(created => { if (created.length && id === renderId) void render(); });
-    }
     for (const tab of root.querySelectorAll<HTMLAnchorElement>('[data-tab]')) {
       if (tab.dataset.tab === activeTab(route)) tab.setAttribute('aria-current', 'page');
       else tab.removeAttribute('aria-current');
@@ -223,24 +217,21 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     go(new URL(a.href).pathname);
   });
   window.addEventListener('popstate', () => void render());
-  window.addEventListener('focus', () => void syncWorkspaces(storage.base));
+  bindWorkspaces(storage);
+  storage.onWorkspaceWriteFailed = () => banner.error('local workspace save failed');
+  window.addEventListener('focus', () => void storage.sync());
   onWorkspacesChanged(() => {
     const route = parseRoute(location.pathname);
     if (route.name === 'collection') void render();
     else if (route.name === 'workspace' || route.name === 'settings') {
       const exists = !!getWorkspace(route.id);
       const mounted = !!main.querySelector('.sequences, .workspace-box');
-      if (exists !== mounted) void render();
+      if (exists !== mounted || route.name === 'settings') void render();
     }
   });
   storage.onSynced = () => {
-    void syncWorkspaces(storage.base)
-      .then(() => ensureLegacyWorkspaces(storage))
-      .then(created => {
-        if (created.length && parseRoute(location.pathname).name === 'collection') void render();
-      });
+    void ensureLegacyWorkspaces(storage).catch(() => banner.error('local workspace save failed'));
   };
-  startWorkspaceSync(storage.base);
   await ensureLegacyWorkspaces(storage);
   await startAgentBridge(storage);
   await render();

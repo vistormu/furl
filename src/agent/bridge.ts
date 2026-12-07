@@ -144,13 +144,17 @@ export class BrowserObserver {
       const workspace = {id:workspace_id,puzzleId:puzzle.id,name,background:puzzle.defaultBackground,defaultView:puzzle.defaultView,primitives:[...puzzle.defaultPrimitives]};
       const snapshot=await this.observe({id,op:'describe_puzzle',workspace_id},workspace);
       if(snapshot.type!=='reply'||!snapshot.ok)return snapshot;
-      putWorkspace(workspace);
+      try { await putWorkspace(workspace); }
+      catch { return fail({code:'target_unavailable',reason:'storage_failed',message:'local save failed'}); }
       const reply=finish({workspace_id,puzzle_id:puzzle.id,name,revision:(snapshot.result as {revision:string}).revision,active_entry_id:null});
       if(a.open)navigate('/workspace/'+workspace_id);
       return reply;
     }
     if(a.op==='delete_workspace'){
-      if(!deleteWorkspace(a.workspace_id))return fail({code:'unknown_id',message:'workspace does not exist'});
+      const removed = deleteWorkspace(a.workspace_id);
+      if (!removed) return fail({code:'unknown_id',message:'workspace does not exist'});
+      try { await removed.committed; }
+      catch { return fail({code:'target_unavailable',reason:'storage_failed',message:'local save failed'}); }
       this.revisions.delete(a.workspace_id);
       const path='/workspace/'+a.workspace_id;
       const reply=finish({workspace_id:a.workspace_id,deleted:true});
@@ -210,7 +214,7 @@ export class BrowserObserver {
       if(live?.actions) await live.actions.execute(a,entry);
       else if(a.op==='write_sequence')await (this.storage as StorageClient).saveEntry(entry!);
       else if(a.op==='delete_sequence')await (this.storage as StorageClient).deleteEntry(entry!.id,entry!.puzzle);
-      else if(a.op==='update_settings')putWorkspace(patchWorkspace(w,a.patch.workspace));
+      else if(a.op==='update_settings')await putWorkspace(patchWorkspace(w,a.patch.workspace));
     } catch {return fail({code:'target_unavailable',reason:'storage_failed',message:'local save failed'});}
     const savedLocal=this.open.get(w.id)?.().local??await this.storage.read();
     const after=await this.observe({id,op:'inspect_cube',workspace_id:w.id,access:'observe'}) as any;

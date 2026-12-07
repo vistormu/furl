@@ -29,12 +29,6 @@ export type WorkspaceSnapshot = {
   records: WorkspaceRecord[];
 };
 
-export type WorkspaceReceipt = {
-  version: 1;
-  status: 'accepted';
-  revision: number;
-};
-
 const HEX = /^#[0-9a-f]{6}$/i;
 
 function object(value: unknown): Record<string, unknown> {
@@ -51,11 +45,11 @@ function revision(value: unknown): asserts value is number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('invalid revision');
 }
 
-export function decodeSyncedWorkspace(raw: unknown): SyncedWorkspace {
+export function decodeSyncedWorkspace(raw: unknown, known = true): SyncedWorkspace {
   const w = object(raw);
   fields(w, ['id', 'puzzleId', 'name', 'background', 'defaultView', 'primitives', 'libraryKey']);
   uuid(w.id);
-  if (typeof w.puzzleId !== 'string' || !getPuzzle(w.puzzleId)) throw new Error('unsupported puzzle');
+  if (typeof w.puzzleId !== 'string' || (known && !getPuzzle(w.puzzleId))) throw new Error('unsupported puzzle');
   if (typeof w.name !== 'string' || !w.name.length || w.name.length > 512) throw new Error('invalid workspace name');
   if (typeof w.background !== 'string' || !HEX.test(w.background)) throw new Error('invalid workspace background');
   if (typeof w.defaultView !== 'string' || !w.defaultView.length || w.defaultView.length > 64) throw new Error('invalid workspace view');
@@ -68,8 +62,9 @@ export function decodeSyncedWorkspace(raw: unknown): SyncedWorkspace {
     if (typeof p.move !== 'string' || !p.move.length || p.move.length > 64) throw new Error('invalid primitive move');
     primitives.push({symbol: p.symbol, move: p.move});
   }
-  puzzleKey(w.libraryKey);
-  if (w.libraryKey.split(':')[0] !== w.puzzleId) throw new Error('mismatched workspace library key');
+  puzzleKey(w.libraryKey, known);
+  if (w.libraryKey.split(':')[0] !== w.puzzleId || (known && w.libraryKey !== w.puzzleId && w.libraryKey !== `${w.puzzleId}:${w.id}`))
+    throw new Error('mismatched workspace library key');
   return {
     id: w.id,
     puzzleId: w.puzzleId,
@@ -81,12 +76,12 @@ export function decodeSyncedWorkspace(raw: unknown): SyncedWorkspace {
   };
 }
 
-export function decodeWorkspaceOperation(raw: unknown): WorkspaceOperation {
+export function decodeWorkspaceOperation(raw: unknown, known = true): WorkspaceOperation {
   const o = object(raw);
   if (o.version !== 1) throw new Error('unsupported workspace sync version');
   if (o.kind === 'put') {
     fields(o, ['version', 'kind', 'workspace']);
-    return {version: 1, kind: 'put', workspace: decodeSyncedWorkspace(o.workspace)};
+    return {version: 1, kind: 'put', workspace: decodeSyncedWorkspace(o.workspace, known)};
   }
   if (o.kind === 'delete') {
     fields(o, ['version', 'kind', 'id']);
@@ -115,18 +110,10 @@ export function decodeWorkspaceSnapshot(raw: unknown): WorkspaceSnapshot {
       if (r.workspace !== null) throw new Error('invalid workspace tombstone');
       records.push({id: r.id, revision: r.revision, deleted: true, workspace: null});
     } else {
-      const ws = decodeSyncedWorkspace(r.workspace);
+      const ws = decodeSyncedWorkspace(r.workspace, false);
       if (ws.id !== r.id) throw new Error('mismatched workspace id');
       records.push({id: r.id, revision: r.revision, deleted: false, workspace: ws});
     }
   }
   return {version: 1, revision: s.revision, records};
-}
-
-export function decodeWorkspaceReceipt(raw: unknown): WorkspaceReceipt {
-  const r = object(raw);
-  fields(r, ['version', 'status', 'revision']);
-  if (r.version !== 1 || r.status !== 'accepted') throw new Error('invalid workspace receipt');
-  revision(r.revision);
-  return {version: 1, status: 'accepted', revision: r.revision};
 }

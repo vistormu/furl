@@ -91,7 +91,6 @@ export default defineConfig({
   // the proxy rewrites Origin to the target so the sync server's same-origin CSRF check stays strict
   server: {
     proxy: {
-      '/sync': proxyToApi(),
       '/api': proxyToApi(),
       '/agent/browser': {...proxyToApi(), ws: true},
       '/mcp': proxyToApi(),

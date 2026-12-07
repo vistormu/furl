@@ -26,7 +26,7 @@ furl runs as one container behind tailscale and caddy. the image is published on
 2. publish port 3000 to caddy only. tailscale is the access gate, furl has no login.
 3. set `FURL_TRUST_PROXY=1` only when the trusted proxy owns ingress and appends the client address to `X-Forwarded-For`. otherwise clients can spoof it.
 4. set `FURL_MCP_HTTPS=1` when caddy or tailscale terminates tls.
-5. the proxy must send `X-Forwarded-Proto` and `X-Forwarded-Host` with the public scheme and host. same-origin checks on `POST /api/visitors` and `/sync/*` compare `Origin` with them, and only the first value of each counts.
+5. the proxy must send `X-Forwarded-Proto` and `X-Forwarded-Host` with the public scheme and host. same-origin checks on `POST /api/visitors` and `POST /api/sync` compare `Origin` with them, and only the first value of each counts.
 
 ## verify
 

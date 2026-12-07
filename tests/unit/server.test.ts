@@ -42,17 +42,25 @@ test('visitors: read, same-origin increment, csrf, unknown api',async()=>{
   expect((await get('/api')).status).toBe(404);
 });
 
-test('sync endpoints: no-store, csrf, content type, errors',async()=>{
-  const snap=await get('/sync/snapshot');expect(snap.status).toBe(200);expect(snap.headers.get('cache-control')).toBe('no-store');
-  const ws=await get('/sync/workspaces');expect(ws.status).toBe(200);expect(ws.headers.get('cache-control')).toBe('no-store');
-  for(const path of ['/sync/mutations','/sync/workspaces']){
-    const bad=await get(path,json({},{origin:'http://evil.example'}));expect(bad.status).toBe(403);expect(bad.headers.get('cache-control')).toBe('no-store');
-    const text=await get(path,{method:'POST',headers:{'content-type':'text/plain'},body:'{}'});expect(text.status).toBe(415);expect(text.headers.get('cache-control')).toBe('no-store');
-    const err=await get(path,json({nonsense:true}));expect(err.status).toBe(400);expect(typeof (await err.json()).error).toBe('string');
-    const malformed=await get(path,{method:'POST',headers:{'content-type':'application/json'},body:'{'});expect(malformed.status).toBe(400);
+test('sync is post-only, no-store and same-origin', async () => {
+  const path = '/api/sync';
+  const snap = await get(path, json({since:0, ops:[]}));
+  expect(snap.status).toBe(200);
+  expect(snap.headers.get('cache-control')).toBe('no-store');
+  expect(await snap.json()).toMatchObject({rev:expect.any(Number), changes:expect.any(Array), rejected:[]});
+  expect((await get(path)).status).toBe(405);
+  const bad = await get(path, json({}, {origin:'http://evil.example'}));
+  expect(bad.status).toBe(403);
+  expect(bad.headers.get('cache-control')).toBe('no-store');
+  const text = await get(path, {method:'POST', headers:{'content-type':'text/plain'}, body:'{}'});
+  expect(text.status).toBe(415);
+  expect(text.headers.get('cache-control')).toBe('no-store');
+  expect((await get(path, json({nonsense:true}))).status).toBe(400);
+  expect((await get(path, {method:'POST', headers:{'content-type':'application/json'}, body:'{'})).status).toBe(400);
+  for (const old of ['/sync/unknown','/sync/snapshot','/sync/mutations','/sync/workspaces']) {
+    expect((await get(old)).status).toBe(404);
+    expect((await get(old, json({}))).status).toBe(404);
   }
-  expect((await get('/sync/unknown')).status).toBe(404);
-  expect((await get('/sync/snapshot',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})).status).toBe(404);
 });
 
 test('agent link, methods, static files and spa fallback',async()=>{
@@ -62,7 +70,7 @@ test('agent link, methods, static files and spa fallback',async()=>{
   expect((await get('/',{method:'PUT'})).status).toBe(405);
   expect(await (await get('/')).text()).toBe('<html>shell</html>');
   expect(await (await get('/some/client/route')).text()).toBe('<html>shell</html>');
-  expect((await get('/sync')).status).toBe(200);
+  expect((await get('/sync')).status).toBe(404);
   expect(await (await get('/assets/a.js')).text()).toBe('1');
   expect((await get('/assets/missing')).status).toBe(404);
   expect((await get('/missing.png')).status).toBe(404);
@@ -108,7 +116,7 @@ test('HEAD keeps representation headers and has no body',async()=>{
   }
   expect((await get('/mcp',{method:'HEAD'})).status).toBe(405);
   expect((await get('/api/visitors',{method:'HEAD'})).status).toBe(405);
-  expect((await get('/sync/snapshot',{method:'HEAD'})).status).toBe(404);
+  expect((await get('/api/sync',{method:'HEAD'})).status).toBe(405);
 });
 
 test('forwarded origin: first proto and host values are used, mismatches are rejected without mutation',async()=>{
@@ -121,12 +129,13 @@ test('forwarded origin: first proto and host values are used, mismatches are rej
     const r=await get('/api/visitors',{method:'POST',headers:{...fwd,origin:bad}});expect(r.status).toBe(403);
   }
   expect(await count()).toBe(before+1);
-  const revisionBefore=await (await get('/sync/snapshot')).text();
-  for(const path of ['/sync/mutations','/sync/workspaces']){
-    const ok=await get(path,json({nonsense:true},{...fwd,origin:'https://furl.example'}));expect(ok.status).toBe(400);
-    const bad=await get(path,json({nonsense:true},{...fwd,origin:'https://evil.example'}));expect(bad.status).toBe(403);
-  }
-  expect(await (await get('/sync/snapshot')).text()).toBe(revisionBefore);
+  const revision = async () => (await (await get('/api/sync', json({since:0,ops:[]}))).json()).rev;
+  const revisionBefore = await revision();
+  const ok = await get('/api/sync', json({since:0,ops:[]}, {...fwd,origin:'https://furl.example'}));
+  expect(ok.status).toBe(200);
+  const bad = await get('/api/sync', json({since:0,ops:[]}, {...fwd,origin:'https://evil.example'}));
+  expect(bad.status).toBe(403);
+  expect(await revision()).toBe(revisionBefore);
 });
 
 const run=(args:string[],env:Record<string,string>={})=>{

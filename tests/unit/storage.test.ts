@@ -1,3 +1,7 @@
+import {asSyncOp, type SyncResponse, type WorkspaceSyncOp} from '../../src/storage/sync-codec';
+import {StorageClient} from '../../src/storage/client';
+import {storageFixture} from './storage-fixture';
+import {createServer} from '../../server/index';
 import {strict as assert} from 'node:assert';
 import {Database} from 'bun:sqlite';
 import {mkdtemp} from 'node:fs/promises';
@@ -38,16 +42,6 @@ test('schema and target checks accept undefined names and self cycles',()=>{
  }finally{store.close();}
 });
 
-test('HTTP sync admission and no-store snapshot',async()=>{
- const {createServer}=await import('../../server/index');const server=createServer('dist');
- try{
-  const url=server.url;
-  assert.equal((await fetch(new URL('/sync/mutations',url),{method:'POST',body:'{}'})).status,415);
-  assert.equal((await fetch(new URL('/sync/mutations',url),{method:'POST',headers:{origin:'https://other.invalid','content-type':'application/json'},body:'{}'})).status,403);
-  const response=await fetch(new URL('/sync/snapshot',url));assert.equal(response.headers.get('cache-control'),'no-store');assert.equal((await response.json()).revision,0);
- }finally{await server.stop(true);}
-});
-
 test('backup CLI preserves an existing destination and restores durable receipts',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'furl-backup-cli-')),source=join(dir,'source.sqlite'),dest=join(dir,'backup.sqlite');
  const store=new Store(source),operation=put(entry()),receipt=store.mutate(operation);store.close();
@@ -74,37 +68,6 @@ test('server store accepts all registered puzzles including 3x3x2 without browse
  }finally{store.close();}
 });
 
-test('server workspace sync persists, deletes, restores and enforces HTTP guards',async()=>{
- const dir=await mkdtemp(join(tmpdir(),'furl-ws-sync-')),path=join(dir,'ws.sqlite');
- const {createServer}=await import('../../server/index');
- const server=createServer('dist',{dbPath:path});
- try{
-  const base=`http://127.0.0.1:${server.port}`;
-  const snap0=await fetch(`${base}/sync/workspaces`);
-  assert.equal(snap0.headers.get('cache-control'),'no-store');
-  assert.deepEqual(await snap0.json(),{version:1,revision:0,records:[]});
-  assert.equal((await fetch(`${base}/sync/workspaces`,{method:'POST',body:'{}'})).status,415);
-  assert.equal((await fetch(`${base}/sync/workspaces`,{method:'POST',headers:{origin:'https://other.invalid','content-type':'application/json'},body:'{}'})).status,403);
-  const id=crypto.randomUUID();
-  const ws={id,puzzleId:'3x3x2',name:'my 3x3x2',background:'#f4efe2',defaultView:'iso-ufr',primitives:[{symbol:'U',move:'U'},{symbol:'R',move:'R'}],libraryKey:`3x3x2:${id}`};
-  const putRes=await fetch(`${base}/sync/workspaces`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({version:1,kind:'put',workspace:ws})});
-  assert.equal(putRes.status,200);
-  assert.deepEqual(await putRes.json(),{version:1,status:'accepted',revision:1});
-  const snap1=await (await fetch(`${base}/sync/workspaces`)).json();
-  assert.equal(snap1.revision,1);
-  assert.equal(snap1.records.length,1);
-  assert.deepEqual(snap1.records[0].workspace,ws);
-  const delRes=await fetch(`${base}/sync/workspaces`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({version:1,kind:'delete',id})});
-  assert.equal(delRes.status,200);
-  assert.deepEqual(await delRes.json(),{version:1,status:'accepted',revision:2});
-  const snap2=await (await fetch(`${base}/sync/workspaces`)).json();
-  assert.equal(snap2.records[0].deleted,true);
-  assert.equal(snap2.records[0].workspace,null);
-  const badRes=await fetch(`${base}/sync/workspaces`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({version:1,kind:'put',workspace:{...ws,puzzleId:'nope',libraryKey:`nope:${id}`}})});
-  assert.equal(badRes.status,400);
- }finally{await server.stop(true);}
-});
-
 test('stored data for a puzzle this build no longer ships is rejected for writes but kept when read', () => {
   const id = crypto.randomUUID();
   const entry = {version: 1, id, puzzle: `2x2x4:${crypto.randomUUID()}`, notation: 1, name: null, expression: 'R', bindings: []};
@@ -114,4 +77,197 @@ test('stored data for a puzzle this build no longer ships is rejected for writes
   assert.throws(() => decodeSnapshot({version: 1, revision: 1, records: [record]}), /unsupported puzzle/);
   assert.equal(decodeSnapshot({version: 1, revision: 1, records: [record]}, false).records.length, 1);
   assert.throws(() => decodeEntry({...entry, puzzle: 'Bad Id'}, false, false), /unsupported puzzle/);
+});
+
+const workspacePut = (rowId: string = crypto.randomUUID(), name = 'domino'): Extract<WorkspaceSyncOp,{kind:'put'}> => ({
+  id:crypto.randomUUID(), rowId, table:'workspaces', kind:'put',
+  fields:{id:rowId, puzzleId:'3x3x2', name, background:'#f4efe2', defaultView:'iso-ufr',
+    primitives:[{symbol:'U', move:'U'}], libraryKey:`3x3x2:${rowId}`},
+});
+const remove = (value: Entry): Operation => ({
+  version:1, id:crypto.randomUUID(), deviceId:crypto.randomUUID(), kind:'delete', entryId:value.id, puzzle:value.puzzle,
+});
+
+async function post(base: string, since: number, ops: unknown[] = []): Promise<SyncResponse> {
+  const response = await fetch(new URL('/api/sync', base), {
+    method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({since, ops}),
+  });
+  assert.equal(response.status, 200);
+  return response.json();
+}
+
+test('sync batches both tables, rejects individual ops and retains tombstones and receipts', async () => {
+  const server = createServer('dist');
+  try {
+    const base = server.url.origin;
+    const target = entry(), dependent = entry('$a');
+    dependent.bindings = [{kind:'saved',name:'a',targetId:target.id}];
+    const ws = workspacePut(), blocked = asSyncOp(remove(target)), bad = workspacePut();
+    const writes = [
+      asSyncOp(put(target)), ws, asSyncOp(put(dependent)), blocked,
+      {...bad, fields:{...bad.fields, background:'red'}},
+      asSyncOp(remove(dependent)), asSyncOp(remove(target)),
+    ];
+    const result = await post(base, 0, writes);
+    assert.equal(result.rev, 5);
+    assert.deepEqual(result.rejected, [
+      {id:blocked.id, reason:'InUse', dependents:[dependent.id]},
+      {id:bad.id, reason:'invalid workspace background'},
+    ]);
+    assert.deepEqual(result.changes.find(row => row.table === 'workspaces'), {
+      id:ws.rowId, table:'workspaces', rev:2, deleted:false, workspace:ws.fields,
+    });
+    const tombstones = result.changes.filter(row => row.table === 'records');
+    assert.equal(tombstones.length, 2);
+    assert(tombstones.every(row => row.deleted));
+    assert.deepEqual(await post(base, 5, writes), {rev:5, changes:[], rejected:result.rejected});
+    const del: WorkspaceSyncOp = {id:crypto.randomUUID(), rowId:ws.rowId, kind:'del', table:'workspaces'};
+    assert.deepEqual(await post(base, 5, [del, {...del, id:crypto.randomUUID()}, {...del, id:crypto.randomUUID(), rowId:crypto.randomUUID()}]), {
+      rev:6, changes:[{id:ws.rowId, table:'workspaces', rev:6, deleted:true, workspace:null}], rejected:[],
+    });
+    const replacement = workspacePut();
+    // The operation raises the resulting revision to the requested checkpoint.
+    const reset = await post(base, 7, [replacement]);
+    assert.deepEqual(reset, {rev:7, reset:true, changes:[
+      {id:replacement.rowId, table:'workspaces', rev:7, deleted:false, workspace:replacement.fields},
+    ], rejected:[]});
+  } finally { await server.stop(true); }
+});
+
+test('unexpected write failure rolls back the full mixed-table batch', () => {
+  const store = new Store(':memory:');
+  try {
+    const ops = [workspacePut(), asSyncOp(put(entry()))];
+    store.failAfterWrite = true;
+    assert.throws(() => store.sync({since:0, ops}), /injected transaction failure/);
+    assert.deepEqual(store.sync({since:0, ops:[]}), {rev:0,changes:[],rejected:[]});
+    assert.equal(store.sync({since:0, ops}).rev, 2);
+  } finally { store.close(); }
+});
+
+test('opening a v1 database unifies the counter and preserves all committed data', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'furl-migrate-')), path = join(dir, 'v1.db');
+  const old = new Store(path);
+  const a = entry(), saved = put(a), receipt = old.mutate(saved), deleted = old.mutate(remove(a));
+  const workspace = workspacePut(), tombstone = workspacePut();
+  old.sync({since:0, ops:[workspace,tombstone,{table:'workspaces',kind:'del',id:crypto.randomUUID(),rowId:tombstone.rowId}]});
+  const device = crypto.randomUUID();
+  const connection = old.createConnection(device, 'edit', 'migration test', 100);
+  old.recordVisit();
+  // v1 used the same schema with independent workspace row revisions.
+  old.db.exec('UPDATE meta SET version=1, revision=2; UPDATE workspaces SET revision=revision+12');
+  old.close();
+
+  const store = new Store(path);
+  try {
+    assert.equal(store.snapshot().revision, 17);
+    assert.equal(store.snapshot().records[0]?.deleted, true);
+    assert.equal(store.snapshot().records[0]?.revision, deleted.revision);
+    assert.deepEqual(store.mutate(saved), receipt);
+    assert.equal(store.getVisitors(), 1);
+    assert.equal(store.authenticate(connection.token, 200)?.id, connection.row.id);
+    assert.deepEqual(store.list('workspaces').map(w => w.id), [workspace.rowId]);
+    assert.equal(store.sync({since:0, ops:[]}).changes.find(w => w.id === tombstone.rowId)?.deleted, true);
+    assert.equal(store.sync({since:17, ops:[workspacePut()]}).rev, 18);
+    assert.deepEqual(store.db.query('SELECT version FROM meta').get(), {version:2});
+  } finally { store.close(); }
+  const reopened = new Store(path);
+  try { assert.equal(reopened.snapshot().revision, 18); } finally { reopened.close(); }
+});
+
+test('furl op supports stdin and both tables, validates writes and publishes revisions', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'furl-op-')), path = join(dir, 'op.db');
+  const server = createServer('dist', {dbPath:path});
+  const run = (args: string[], stdin?: string) => {
+    const p = Bun.spawnSync(['bun','server/index.ts','op',...args], {
+      env:{...process.env,FURL_DB:path}, stdin:stdin === undefined ? undefined : new TextEncoder().encode(stdin),
+    });
+    return {code:p.exitCode, out:p.stdout.toString(), error:p.stderr.toString()};
+  };
+  const output = (result: ReturnType<typeof run>) => {
+    assert.equal(result.code, 0, result.error);
+    assert.equal(result.error, '');
+    return JSON.parse(result.out);
+  };
+  try {
+    const ws = workspacePut(), a = entry();
+    assert.equal(output(run(['--db',path,'put','workspaces',ws.rowId,'-'], JSON.stringify(ws.fields))).rev, 1);
+    assert.equal(output(run(['put','records',a.id,JSON.stringify(a)])).rev, 2);
+    assert.equal(output(run(['get','records',a.id])).entry.id, a.id);
+    assert.equal(output(run(['list'])).length, 2);
+    assert.equal(output(run(['list','workspaces'])).length, 1);
+    const base = server.url.origin;
+    const synced = await post(base, 0);
+    assert.equal(synced.rev, 2);
+    assert.deepEqual(synced.changes.map(row => row.id).sort(), [a.id, ws.rowId].sort());
+
+    const dep = {...entry('$a'), bindings:[{kind:'saved' as const,name:'a',targetId:a.id}]};
+    assert.equal((await post(base, 2, [asSyncOp(put(dep))])).rev, 3);
+    const blocked = run(['del','records',a.id]);
+    assert.notEqual(blocked.code, 0);
+    assert.equal(blocked.out, '');
+    assert.match(blocked.error, /InUse/);
+    assert.equal(output(run(['del','workspaces',ws.rowId])).rev, 4);
+    assert.equal(output(run(['del','workspaces',ws.rowId])).rev, 4);
+    assert.equal((await post(base, 3)).changes[0]?.deleted, true);
+    assert.notEqual(run(['put','records',a.id,'{}']).code, 0);
+    assert.notEqual(run(['get','workspaces',ws.rowId]).code, 0);
+    assert.notEqual(run(['list','wat']).code, 0);
+  } finally { await server.stop(true); }
+});
+
+test('client replaces both stores after backup restore and retains late pending edits', async () => {
+  const fixture = storageFixture();
+  const dir = await mkdtemp(join(tmpdir(), 'furl-reset-')), path = join(dir, 'live.db'), backup = join(dir, 'backup.db');
+  const keep = entry(), lost = entry(), ws = workspacePut();
+  const store = new Store(path);
+  store.sync({since:0, ops:[asSyncOp(put(keep)), ws]});
+  backupDatabase(path, backup);
+  const lostWorkspace = workspacePut();
+  store.sync({since:2, ops:[asSyncOp(put(lost)), lostWorkspace, workspacePut(ws.rowId, 'after backup')]});
+  store.close();
+
+  let server = createServer('dist', {dbPath:path});
+  let client = await new StorageClient('reset', server.url.origin, false).open();
+  try {
+    assert.deepEqual(await client.sync(), {synced:true});
+    assert.equal((await client.read()).revision, 5);
+    assert.equal(client.workspaceSnapshot.length, 2);
+    client.close();
+    await server.stop(true);
+
+    server = createServer('dist', {dbPath:backup});
+    client = await new StorageClient('reset', server.url.origin, false).open();
+    const pending = entry('U'), local = workspacePut();
+    const rejected = {...entry('$lost'), bindings:[{kind:'saved' as const,name:'lost',targetId:lost.id}]};
+    await client.saveEntry(rejected);
+    await client.saveEntry(pending);
+    await client.writeWorkspace(local.rowId, local.fields);
+    const draft = entry('(');
+    await client.saveDraft(draft);
+
+    const realFetch = globalThis.fetch;
+    const lateWorkspace = workspacePut();
+    globalThis.fetch = Object.assign(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const response = await realFetch(input, init);
+      await client.writeWorkspace(lateWorkspace.rowId, lateWorkspace.fields);
+      return response;
+    }, realFetch);
+    try { assert.deepEqual(await client.sync(), {synced:true}); }
+    finally { globalThis.fetch = realFetch; }
+    const restored = await client.read();
+    assert.equal(restored.revision, 4);
+    assert.equal(restored.draft?.entry.id, draft.id);
+    assert.equal(restored.outbox[0]?.status, 'rejected');
+    assert.deepEqual(restored.records.map(r => r.id).sort(), [keep.id, pending.id].sort());
+    assert.deepEqual(client.workspaceSnapshot.map(w => w.id).sort(), [ws.rowId, local.rowId, lateWorkspace.rowId].sort());
+    assert.equal(client.workspaceSnapshot.find(w => w.id === ws.rowId)?.name, ws.fields.name);
+    assert.equal((await client.sync()).synced, true);
+    assert.equal((await client.read()).revision, 5);
+    assert.equal((await post(server.url.origin, 4)).changes[0]?.id, lateWorkspace.rowId);
+  } finally {
+    client.close();
+    await server.stop(true);
+    fixture.restore();
+  }
 });

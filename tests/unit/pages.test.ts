@@ -6,7 +6,9 @@ import * as D from '../../src/domain/index.ts';
 import {parseRoute} from '../../src/ui/app.ts';
 import {hexToHsv, hsvToHex, isHex, PRESET_BACKGROUNDS} from '../../src/ui/colors.ts';
 import {ensureLegacyWorkspaces} from '../../src/storage/legacy.ts';
-import {workspaceLibraryKey, createWorkspace, deleteWorkspace, getWorkspace, loadWorkspaces, putWorkspace, resetWorkspaceMemory, setTabState, syncWorkspaces, WORKSPACES_KEY} from '../../src/storage/workspaces.ts';
+import {workspaceLibraryKey, createWorkspace, deleteWorkspace, getWorkspace, loadWorkspaces, putWorkspace, bindWorkspaces, setTabState, TAB_STATE_PREFIX, WORKSPACES_KEY} from '../../src/storage/workspaces.ts';
+import {StorageClient} from '../../src/storage/client.ts';
+import {storageFixture} from './storage-fixture';
 import {decodeEntry, decodeOperation, decodeSnapshot} from '../../src/storage/codec.ts';
 import {validate} from '../../src/storage/domain.ts';
 import {Store} from '../../server/store.ts';
@@ -211,146 +213,133 @@ describe('routes', () => {
   });
 });
 
-describe('workspace storage', () => {
-  const memory = new Map<string, string>();
-  beforeEach(() => {
-    memory.clear();
-    resetWorkspaceMemory();
-    (globalThis as any).localStorage = {getItem: (k: string) => memory.get(k) ?? null, setItem: (k: string, v: string) => void memory.set(k, v), removeItem: (k: string) => void memory.delete(k), clear: () => memory.clear()};
-  });
-  afterEach(() => { delete (globalThis as any).localStorage; });
-  const input = (name: string) => ({puzzleId: '3x3x3', name, background: '#def0e4', defaultView: 'front', primitives: [{symbol: 'top', move: 'U'}]});
+describe('stored workspaces', () => {
+  let fixture: ReturnType<typeof storageFixture>;
+  beforeEach(() => { fixture = storageFixture(); });
+  afterEach(() => { fixture.restore(); });
 
-  test('several named workspaces per puzzle round-trip', () => {
-    const a = createWorkspace(input('commutators')), b = createWorkspace(input('blindfolded'));
-    expect(loadWorkspaces().map(w => w.name)).toEqual(['commutators', 'blindfolded']);
-    expect(a.id).not.toBe(b.id);
-    expect(getWorkspace(b.id)).toMatchObject({puzzleId: '3x3x3', background: '#def0e4', defaultView: 'front', primitives: [{symbol: 'top', move: 'U'}]});
-    putWorkspace({...a, name: 'renamed'});
-    expect(getWorkspace(a.id)!.name).toBe('renamed');
-    setTabState(a.id, {tabs: [], active: ''});
-    expect(getWorkspace(a.id)!.tabState).toEqual({tabs: [], active: ''});
-    expect(getWorkspace(b.id)!.tabState).toBeUndefined();
+  const input = (name: string) => ({
+    puzzleId:'3x3x3', name, background:'#def0e4', defaultView:'front', primitives:[{symbol:'top', move:'U'}],
   });
-  test('v0.1.0 bare-key sequences and drafts move into one migrated workspace; new workspaces stay isolated', async () => {
-    const entry = (puzzle: string) => ({version: 1, id: crypto.randomUUID(), puzzle, notation: 1, name: 'n', expression: 'R', bindings: []});
-    const state = (over: object) => ({version: 1, deviceId: crypto.randomUUID(), revision: 0, records: [], outbox: [], draft: null, activeId: null, ...over});
-    const record = (e: any) => ({id: e.id, puzzle: e.puzzle, revision: 1, operationId: crypto.randomUUID(), deviceId: crypto.randomUUID(), deleted: false, entry: e});
-    const storage = (s: object) => ({read: async () => state(s)}) as any;
-    // nothing legacy: nothing created
-    expect(await ensureLegacyWorkspaces(storage({}))).toEqual([]);
-    expect(await ensureLegacyWorkspaces(storage({records: [record(entry(`3x3x3:${crypto.randomUUID()}`))]}))).toEqual([]);
-    expect(loadWorkspaces()).toEqual([]);
-    // a bare saved entry, with the v0.1.0 tab list, creates the workspace once
-    memory.set('furl.tabs.v1', JSON.stringify({tabs: [], active: '', libraryOpen: true}));
-    const [id] = await ensureLegacyWorkspaces(storage({records: [record(entry('3x3x3'))]}));
-    expect(await ensureLegacyWorkspaces(storage({records: [record(entry('3x3x3'))]}))).toEqual([]);
+  async function open(name = 'workspaces', base = '') {
+    const client = await new StorageClient(name, base, false).open();
+    bindWorkspaces(client);
+    return client;
+  }
+
+  test('named workspaces hydrate on reopen and undo restores the same slot', async () => {
+    const client = await open();
+    const a = createWorkspace(input('commutators')), b = createWorkspace(input('blindfolded'));
+    expect(a.id).not.toBe(b.id);
+    expect(loadWorkspaces().map(w => w.id)).toEqual([a.id, b.id]);
+    await putWorkspace({...a, name:'renamed'});
+    setTabState(a.id, {tabs:[], active:''});
+    const removed = deleteWorkspace(a.id)!;
+    await removed.committed;
+    expect(loadWorkspaces().map(w => w.id)).toEqual([b.id]);
+    await putWorkspace(removed.workspace, removed.index);
+    expect(deleteWorkspace('missing')).toBeUndefined();
+    client.close();
+    const reopened = await open();
+    expect(loadWorkspaces().map(w => w.id)).toEqual([a.id, b.id]);
+    expect(getWorkspace(a.id)).toMatchObject({name:'renamed', tabState:{tabs:[], active:''}});
+    expect(getWorkspace(b.id)!.tabState).toBeUndefined();
+    expect(fixture.local.has(WORKSPACES_KEY)).toBe(false);
+    reopened.close();
+  });
+
+  test('v0.1.0 bare-key entries keep their library and tabs', async () => {
+    const client = await open();
+    const entry = {version:1 as const, id:crypto.randomUUID(), puzzle:'3x3x3', notation:1 as const, name:'n', expression:'R', bindings:[]};
+    await client.saveEntry({...entry, puzzle:`3x3x3:${crypto.randomUUID()}`});
+    expect(await ensureLegacyWorkspaces(client)).toEqual([]);
+    fixture.local.set('furl.tabs.v1', JSON.stringify({tabs:[], active:'', libraryOpen:true}));
+    await client.saveDraft(entry);
+    const [id] = await ensureLegacyWorkspaces(client);
+    expect(await ensureLegacyWorkspaces(client)).toEqual([]);
     const migrated = getWorkspace(id!)!;
-    expect(migrated).toMatchObject({puzzleId: '3x3x3', name: '3×3×3', libraryKey: '3x3x3', tabState: {libraryOpen: true}});
-    expect(workspaceLibraryKey(migrated)).toBe('3x3x3');
+    expect(migrated).toMatchObject({puzzleId:'3x3x3', name:'3×3×3', libraryKey:'3x3x3', tabState:{libraryOpen:true}});
     expect(migrated.primitives).toEqual([...cube.defaultPrimitives]);
-    // a second workspace gets its own key
     const second = createWorkspace(input('second'));
     expect(workspaceLibraryKey(second)).toBe(`3x3x3:${second.id}`);
-    expect(workspaceLibraryKey(second)).not.toBe(workspaceLibraryKey(migrated));
-    // a bare draft or unsent save alone also counts
-    resetWorkspaceMemory(); memory.clear();
-    expect(await ensureLegacyWorkspaces(storage({draft: {version: 1, entry: entry('3x3x3')}}))).toHaveLength(1);
-    memory.clear(); resetWorkspaceMemory();
-    expect(await ensureLegacyWorkspaces(storage({outbox: [{status: 'pending', operation: {kind: 'put', entry: entry('3x3x3')}}]}))).toHaveLength(1);
+    await deleteWorkspace(id!)!.committed;
+    expect(await ensureLegacyWorkspaces(client)).toEqual([]);
+    client.close();
   });
-  test('delete returns what undo needs to restore the same slot', () => {
-    const [a, b, c] = ['a', 'b', 'c'].map(n => createWorkspace(input(n))) as [any, any, any];
-    const removed = deleteWorkspace(b.id)!;
-    expect(loadWorkspaces().map(w => w.id)).toEqual([a.id, c.id]);
-    putWorkspace(removed.workspace, removed.index);
-    expect(loadWorkspaces().map(w => w.id)).toEqual([a.id, b.id, c.id]);
-    expect(deleteWorkspace('missing')).toBeUndefined();
-  });
-  test('a stored envelope from another version is refused and never overwritten', () => {
-    const future = JSON.stringify({version: 2, workspaces: [{anything: true}]});
-    memory.set(WORKSPACES_KEY, future);
-    expect(() => loadWorkspaces()).toThrow('unsupported workspace version');
-    expect(() => createWorkspace(input('x'))).toThrow('unsupported workspace version');
-    expect(() => setTabState('x', {})).toThrow('unsupported workspace version');
-    expect(memory.get(WORKSPACES_KEY)).toBe(future);
-  });
-  test('when localStorage fails, workspaces live in memory for the session', () => {
-    const store = (globalThis as any).localStorage;
-    store.setItem = () => { throw new Error('quota'); };
-    const a = createWorkspace(input('a'));
-    expect(loadWorkspaces().map(w => w.name)).toEqual(['a']);
-    putWorkspace({...a, name: 'b'});
-    setTabState(a.id, {tabs: []});
-    expect(getWorkspace(a.id)).toMatchObject({name: 'b', tabState: {tabs: []}});
-    expect(deleteWorkspace(a.id)!.workspace.name).toBe('b');
-    expect(loadWorkspaces()).toEqual([]);
-    (globalThis as any).localStorage = {getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); }};
-    resetWorkspaceMemory();
-    const c = createWorkspace(input('c'));
-    expect(getWorkspace(c.id)!.name).toBe('c');
-  });
-  test('corrupt or foreign records are dropped and the sequence sync keys are untouched', () => {
-    memory.set(WORKSPACES_KEY, '{nope');
-    expect(loadWorkspaces()).toEqual([]);
-    memory.set(WORKSPACES_KEY, JSON.stringify({version: 1, workspaces: [{id: 'x', puzzleId: 'unknown', name: 'n', background: '#ffffff', defaultView: 'v', primitives: []}, {id: 'y', puzzleId: '3x3x3', name: 'n', background: 'red', defaultView: 'v', primitives: []}]}));
-    expect(loadWorkspaces()).toEqual([]);
-    createWorkspace(input('ok'));
-    expect([...memory.keys()]).toEqual([WORKSPACES_KEY]);
-  });
-  test('two devices with different puzzles sync workspaces without losing local tabState or duplicating legacy workspaces', async () => {
-    const dist = await mkdtemp(join(tmpdir(), 'furl-ws-two-dev-'));
-    const server = createServer(dist);
-    try {
-      const base = `http://127.0.0.1:${server.port}`;
-      const devA = new Map<string, string>();
-      const devB = new Map<string, string>();
-      const use = (store: Map<string, string>) => {
-        resetWorkspaceMemory();
-        (globalThis as any).localStorage = {
-          getItem: (k: string) => store.get(k) ?? null,
-          setItem: (k: string, v: string) => void store.set(k, v),
-          removeItem: (k: string) => void store.delete(k),
-          clear: () => store.clear(),
-        };
-      };
 
-      // Device A (phone) already has a pre-sync legacy 3x3x3 workspace; Device B (desktop) has a pre-sync 3x3x2 workspace and a duplicate legacy 3x3x3
-      const idA = crypto.randomUUID(), idB = crypto.randomUUID(), dupLegacy = crypto.randomUUID();
-      devA.set(WORKSPACES_KEY, JSON.stringify({
-        version: 1,
-        workspaces: [{id: idA, puzzleId: '3x3x3', name: 'my 3x3x3', background: '#e7f0fb', defaultView: 'iso-ufr', primitives: [{symbol: 'R', move: 'R'}], libraryKey: '3x3x3', tabState: {tabs: ['phone-tab']}}],
+  test('v1 workspace migration copies pending puts and deletes once and keeps tab state local', async () => {
+    const id = crypto.randomUUID(), deleted = crypto.randomUUID();
+    const fields = {...input('offline'), id, libraryKey:`3x3x3:${id}`};
+    fixture.local.set(WORKSPACES_KEY, JSON.stringify({
+      version:1,
+      workspaces:[{...fields, tabState:{active:'private-tab'}}],
+      sync:{revision:7, outbox:[{version:1, kind:'put', workspace:fields}, {version:1, kind:'delete', id:deleted}]},
+    }));
+    const failed = new StorageClient('workspaces', '', false);
+    failed.abortNext = true;
+    await expect(failed.open()).rejects.toThrow('aborted');
+    expect(fixture.local.has(WORKSPACES_KEY)).toBe(true);
+    const first = await open();
+    const saved = fixture.state('workspaces') as {outbox: unknown[]};
+    expect(saved.outbox).toMatchObject([
+      {operation:{table:'workspaces', kind:'put', fields}},
+      {operation:{table:'workspaces', kind:'del', rowId:deleted}},
+    ]);
+    expect(JSON.stringify(saved)).not.toContain('private-tab');
+    expect(fixture.local.has(WORKSPACES_KEY)).toBe(false);
+    expect(fixture.local.get(TAB_STATE_PREFIX + id)).toBe('{"active":"private-tab"}');
+    expect(getWorkspace(id)?.tabState).toEqual({active:'private-tab'});
+    first.close();
+    const reopened = await open();
+    expect(fixture.state('workspaces')).toEqual(saved);
+    expect(getWorkspace(id)?.name).toBe('offline');
+    reopened.close();
+  });
+
+  test('a future workspace envelope is left intact', async () => {
+    const future = JSON.stringify({version:2, workspaces:[{anything:true}]});
+    fixture.local.set(WORKSPACES_KEY, future);
+    await expect(open()).rejects.toThrow('unsupported workspace version');
+    expect(fixture.local.get(WORKSPACES_KEY)).toBe(future);
+  });
+
+  test('workspace abort rolls back the optimistic view and leaves the outbox unchanged', async () => {
+    const client = await open();
+    client.abortNext = true;
+    const a = {...input('a'), id:crypto.randomUUID()};
+    const committed = putWorkspace(a);
+    expect(getWorkspace(a.id)?.name).toBe('a');
+    await expect(committed).rejects.toThrow('aborted');
+    expect(loadWorkspaces()).toEqual([]);
+    expect(fixture.state('workspaces')).toMatchObject({outbox:[], workspaces:[]});
+    client.close();
+  });
+
+  test('legacy workspaces seed only missing rows and retain device tabs when adopting the server identity', async () => {
+    const server = createServer('dist');
+    try {
+      const firstId = crypto.randomUUID(), secondId = crypto.randomUUID(), regularId = crypto.randomUUID();
+      const legacy = {...input('legacy'), libraryKey:'3x3x3'};
+      fixture.local.set(WORKSPACES_KEY, JSON.stringify({
+        version:1, workspaces:[{...legacy, id:firstId, tabState:{active:'device-a'}}],
       }));
-      devB.set(WORKSPACES_KEY, JSON.stringify({
-        version: 1,
-        workspaces: [
-          {id: dupLegacy, puzzleId: '3x3x3', name: '3×3×3', background: '#e7f0fb', defaultView: 'iso-ufr', primitives: [{symbol: 'R', move: 'R'}], libraryKey: '3x3x3', tabState: {tabs: ['desktop-legacy-tab']}},
-          {id: idB, puzzleId: '3x3x2', name: 'my 3x3x2', background: '#f4efe2', defaultView: 'iso-ufr', primitives: [{symbol: 'U', move: 'U'}], libraryKey: `3x3x2:${idB}`, tabState: {tabs: ['domino-tab']}},
+      const first = await open('a', server.url.origin);
+      expect((await first.sync()).synced).toBe(true);
+      first.close();
+
+      fixture.local.clear();
+      fixture.local.set(WORKSPACES_KEY, JSON.stringify({
+        version:1, workspaces:[
+          {...legacy, id:secondId, tabState:{active:'device-b'}},
+          {...input('regular'), id:regularId, libraryKey:`3x3x3:${regularId}`},
         ],
       }));
-
-      // Phone syncs first, then desktop syncs, then phone syncs again
-      use(devA);
-      expect((await syncWorkspaces(base)).synced).toBe(true);
-      use(devB);
-      expect((await syncWorkspaces(base)).synced).toBe(true);
-      const desktopList = loadWorkspaces();
-      expect(desktopList.map(w => w.puzzleId)).toEqual(['3x3x3', '3x3x2']);
-      // Desktop adopted phone's legacy 3x3x3 id instead of duplicating, and preserved its own tabState
-      expect(desktopList[0]!.id).toBe(idA);
-      expect(desktopList[0]!.tabState).toEqual({tabs: ['desktop-legacy-tab']});
-      expect(desktopList[1]!.tabState).toEqual({tabs: ['domino-tab']});
-
-      use(devA);
-      expect((await syncWorkspaces(base)).synced).toBe(true);
-      const phoneList = loadWorkspaces();
-      expect(phoneList.map(w => w.puzzleId)).toEqual(['3x3x3', '3x3x2']);
-      expect(phoneList[0]!.tabState).toEqual({tabs: ['phone-tab']});
-      expect(phoneList[1]!.id).toBe(idB);
-      expect(phoneList[1]!.tabState).toBeUndefined();
-    } finally {
-      await server.stop(true);
-    }
+      const second = await open('b', server.url.origin);
+      expect((await second.sync()).synced).toBe(true);
+      expect(loadWorkspaces().map(w => w.id).sort()).toEqual([firstId, regularId].sort());
+      expect(getWorkspace(firstId)?.tabState).toEqual({active:'device-b'});
+      second.close();
+    } finally { await server.stop(true); }
   });
 });
 

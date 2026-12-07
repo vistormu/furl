@@ -1,5 +1,4 @@
 import {Hono} from 'hono';
-import type {Context, Next} from 'hono';
 import {createMcpHttp} from './mcpHttp';
 import {createRelay} from './relay';
 import {mkdirSync} from 'node:fs';
@@ -7,7 +6,8 @@ import {dirname, resolve, sep} from 'node:path';
 import {backupDatabase} from './backup';
 import pkg from '../package.json';
 // Keep Store static: require() defers shared zod initialization past the SDK's schemas in Bun bundles.
-import {Store} from './store';
+import {InvalidSyncRequest, Store} from './store';
+import {runOp} from './op';
 
 // request is the original request: hono sees a GET clone for HEAD so the body is stripped by Bun while representation headers survive
 type Env={Bindings:{server:Bun.Server<unknown>;request:Request}};
@@ -41,24 +41,20 @@ export function createServer(distDir:string, options:{dbPath?:string;port?:numbe
     }
     return new Response(null,{status:405,headers:noStore});
   });
+  app.all('/api/sync', async c => {
+    const request = c.env.request;
+    if (request.method !== 'POST') return new Response(null, {status:405, headers:noStore});
+    if (!sameOrigin(request)) return new Response('origin rejected', {status:403, headers:noStore});
+    if (!isJson(request)) return new Response('expected JSON', {status:415, headers:noStore});
+    try {
+      return Response.json(store.sync(await request.json()), {headers:noStore});
+    } catch (error) {
+      return Response.json({error:(error as Error).message}, {status:error instanceof SyntaxError || error instanceof InvalidSyncRequest ? 400 : 500, headers:noStore});
+    }
+  });
   app.all('/api',()=>new Response('not found',{status:404,headers:noStore}));
   app.all('/api/*',()=>new Response('not found',{status:404,headers:noStore}));
-  app.all('/sync/*',async(c:Context<Env>,next:Next)=>{
-    const request=c.env.request,path=new URL(request.url).pathname;
-    if(!path.startsWith('/sync/'))return next();
-    const post=(run:(body:unknown)=>unknown)=>{
-      if(!sameOrigin(request))return new Response('origin rejected',{status:403,headers:noStore});
-      if(!isJson(request))return new Response('expected JSON',{status:415,headers:noStore});
-      return request.json().then(body=>Response.json(run(body),{headers:noStore}));
-    };
-    try {
-      if(path==='/sync/snapshot'&&request.method==='GET')return Response.json(store.snapshot(),{headers:noStore});
-      if(path==='/sync/mutations'&&request.method==='POST')return await post(body=>store.mutate(body));
-      if(path==='/sync/workspaces'&&request.method==='GET')return Response.json(store.workspaceSnapshot(),{headers:noStore});
-      if(path==='/sync/workspaces'&&request.method==='POST')return await post(body=>store.mutateWorkspace(body));
-      return new Response('not found',{status:404,headers:noStore});
-    }catch(error){return Response.json({error:String(error)},{status:400,headers:noStore});}
-  });
+  app.all('/sync/*',()=>new Response('not found',{status:404,headers:noStore}));
   app.all('*',async c=>{
     const request=c.env.request;
     if(request.method!=='GET'&&request.method!=='HEAD')return new Response(null,{status:405});
@@ -94,6 +90,13 @@ if(import.meta.main){
     fetch(`http://127.0.0.1:${port}/healthz`)
       .then(r=>{process.exit(r.ok?0:1);})
       .catch(()=>{process.exit(1);});
+  }else if(cmd==='op'){
+    try {
+      console.log(JSON.stringify(await runOp(args)));
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exitCode = 1;
+    }
   }else if(cmd==='backup'){
     const source=args.length===1?process.env.FURL_DB:args[0];
     const dest=args.length===1?args[0]:args[1];

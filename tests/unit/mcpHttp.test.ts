@@ -1,3 +1,5 @@
+import {StorageClient, bindWorkspaces} from '../../src/storage';
+import {storageFixture} from './storage-fixture';
 import {BrowserObserver} from "../../src/agent/bridge";
 import {test,expect} from 'bun:test';
 import {Store,ConnectionLimitError} from '../../server/store';
@@ -62,9 +64,10 @@ test('proxy limiter uses last forwarded address only when trusted and never lock
 test('hosted workspace tools enforce grants and replay create and delete across requests', async () => {
   const store = new Store(':memory:'), relay = createRelay({connections:store});
   const http = createMcpHttp({connections:store,relay});
-  const observer = new BrowserObserver({read:async () => ({
-    version:1,deviceId:'device',revision:0,records:[],outbox:[],draft:null,activeId:null,
-  })}, 'tab');
+  const fixture = storageFixture();
+  const client = await new StorageClient('hosted-workspaces', '', false).open();
+  bindWorkspaces(client);
+  const observer = new BrowserObserver(client, 'tab');
   const seen:string[] = [];
   const peer:any = {data:{kind:'browser'},close(){},send(raw:string){
     const frame = JSON.parse(raw);
@@ -97,5 +100,5 @@ test('hosted workspace tools enforce grants and replay create and delete across 
     expect((await call(edit,'delete_workspace',remove)).result).toEqual(deleted);
     expect((await call(edit,'delete_workspace',remove)).result).toEqual(deleted);
     expect(seen).toEqual(['create','create','delete','delete']);
-  } finally {store.close();}
+  } finally {client.close(); fixture.restore(); store.close();}
 });
