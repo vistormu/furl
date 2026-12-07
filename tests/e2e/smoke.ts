@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import type { Page } from "playwright";
-import { NAV } from './kit.mts';
+import { NAV, until } from './kit.mts';
 export default async function smoke(page: Page, url: string, errors: string[]) {
   // the site opens on the home page; a workspace is created from the puzzles grid
   await page.goto(url, NAV);
@@ -119,8 +119,16 @@ export default async function smoke(page: Page, url: string, errors: string[]) {
   const tabsKey = () => Object.keys(localStorage).filter((k) => k.startsWith("furl.workspace-tabs.v1:"));
   const deviceId = () => new Promise<string>((resolve) => { const r = indexedDB.open("furl-v1", 1); r.onsuccess = () => { const db = r.result; const g = db.transaction("local").objectStore("local").get("state"); g.onsuccess = () => { db.close(); resolve(g.result?.deviceId); }; }; });
   const deviceBefore = await page.evaluate(deviceId);
-  const before = await page.evaluate(tabsKey);
-  assert.ok(before.length > 0, "the open tabs were recorded locally, inside their workspace");
+  assert.ok(deviceBefore, "the local database holds a device id before reset");
+  const workspaceId = new URL(page.url()).pathname.split("/")[2];
+  assert.ok(workspaceId, "the entry is open inside a workspace");
+  // the open tab, with the recovered entry, is stored in this workspace's own envelope
+  const envelope = await until(
+    "recovered entry stored in the workspace's tab envelope",
+    () => page.evaluate((key) => localStorage.getItem(key), `furl.workspace-tabs.v1:${workspaceId}`),
+    (value) => value !== null && value.includes(entryName),
+  );
+  assert.ok(envelope?.includes(entryName));
   await page.goto(new URL("?reset=1", page.url()).href, NAV);
   await page.waitForSelector('#app[data-ready="true"]');
   assert.equal(new URL(page.url()).searchParams.has("reset"), false, "reset flag stripped from the URL");
@@ -128,7 +136,9 @@ export default async function smoke(page: Page, url: string, errors: string[]) {
   assert.equal(await page.getByRole("heading", { level: 1 }).count(), 1);
   assert.deepEqual(await page.evaluate(tabsKey), [], "reset wipes the saved tabs");
   // the local database is recreated with a new device id; synced server rows may return at the next sync
-  assert.notEqual(await page.evaluate(deviceId), deviceBefore, "reset wipes the local database");
+  const deviceAfter = await page.evaluate(deviceId);
+  assert.ok(deviceAfter, "the recreated local database holds a device id");
+  assert.notEqual(deviceAfter, deviceBefore, "reset wipes the local database");
   assert.equal(await page.evaluate(() => localStorage.getItem("furl.tabs.v1")), null);
   // ?reset=1 must also finish while a second tab still holds the database open
   const other = await page.context().newPage();

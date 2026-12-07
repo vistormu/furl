@@ -89,9 +89,15 @@ export default async function agent(page:Page,url:string,errors:string[],server:
   const backwards=await request('inspect_cube',{workspace_id});
   assert.equal(backwards.result.playback.direction,-1);
   await page.getByRole('textbox',{name:'Sequence notation'}).fill('(');
-  const write=async(op:string,args:Record<string,unknown>,request_id=crypto.randomUUID())=>{
-    const revision=(await request('inspect_cube',{workspace_id})).result.revision;
-    return request(op,{workspace_id,expected_revision:revision,access:'edit',request_id,...args});
+  // Writes read the current revision first. Playback and sync completions also advance it, so under load (WebKit) the
+  // revision can move between the read and the write: like any client, re-read and retry with a fresh request id.
+  // Writes that pin their own expected_revision or request_id are sent once, so conflict and replay checks stay exact.
+  const write=async(op:string,args:Record<string,unknown>,request_id?:string)=>{
+    for(let attempt=0;;attempt++){
+      const revision=(await request('inspect_cube',{workspace_id})).result.revision;
+      const reply=await request(op,{workspace_id,expected_revision:revision,access:'edit',request_id:request_id??crypto.randomUUID(),...args});
+      if(reply.error?.code!=='revision_conflict'||'expected_revision' in args||request_id||attempt===4)return reply;
+    }
   };
   const stale=(await request('inspect_cube',{workspace_id})).result.revision;
   await page.getByRole('textbox',{name:'Sequence notation'}).fill('R');
@@ -118,7 +124,7 @@ export default async function agent(page:Page,url:string,errors:string[],server:
   assert.equal((await request('inspect_cube',{workspace_id})).result.playback.step,1);
   await write('playback',{action:{kind:'play'}});await write('playback',{action:{kind:'pause'}});
   const badPatch=await write('update_settings',{patch:{workspace:{name:'must not apply'},editor:{speed:99}}});
-  assert.equal(badPatch.error.field,'editor.speed');
+  assert.equal(badPatch.error?.field,'editor.speed',JSON.stringify(badPatch));
   assert.notEqual((await request('inspect_cube',{workspace_id})).result.settings.workspace.name,'must not apply');
   const patched=await write('update_settings',{patch:{workspace:{name:'agent workspace'},editor:{analytics:true,speed:2}}});
   assert.equal(patched.result.settings.workspace.name,'agent workspace');assert.equal(patched.result.settings.editor.speed,2);

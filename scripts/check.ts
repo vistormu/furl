@@ -102,21 +102,34 @@ run('server build', ['bun', 'build', 'server/index.ts', '--target=bun', '--outdi
 console.log('server build: passed');
 
 // 5. browser e2e: every spec gets a fresh server on its own temporary SQLite database
-const only = (name: string) => process.env[name]?.split(',').map(v => v.trim()).filter(Boolean);
-const specFilter = only('FURL_E2E_SPECS'), browserFilter = only('FURL_E2E_BROWSERS');
-const specs = (await readdir(join(root, 'tests/e2e'), {recursive: true}))
-  .filter(f => f.endsWith('.ts') && (!specFilter || specFilter.includes(basename(f, '.ts')))).sort();
-if (specs.length === 0) {
+// a set filter must name at least one known spec or browser and nothing else, so a typo cannot pass by running nothing
+function only(name: string, known: readonly string[]) {
+  const raw = process.env[name];
+  if (raw === undefined) return undefined;
+  const picked = raw.split(',').map(v => v.trim()).filter(Boolean);
+  const unknown = picked.filter(v => !known.includes(v));
+  if (picked.length === 0 || unknown.length) {
+    console.error(`${name}: ${picked.length ? `unknown ${unknown.join(', ')}` : 'empty selection'}; known: ${known.join(', ')}`);
+    process.exit(1);
+  }
+  return picked;
+}
+const allSpecs = (await readdir(join(root, 'tests/e2e'), {recursive: true})).filter(f => f.endsWith('.ts')).sort();
+if (allSpecs.length === 0) {
   console.error('no e2e specs found under tests/e2e');
   process.exit(1);
 }
-const browsers = ([
+const specFilter = only('FURL_E2E_SPECS', allSpecs.map(f => basename(f, '.ts')));
+const specs = allSpecs.filter(f => !specFilter || specFilter.includes(basename(f, '.ts')));
+const allBrowsers = ([
   ['chromium', chromium, {}],
   ['firefox', firefox, {}],
   ['webkit', webkit, {}],
   ['android-emulation', chromium, devices['Pixel 7']!],
   ['iphone-emulation', webkit, devices['iPhone 15']!],
-] as const).filter(([name]) => !browserFilter || browserFilter.includes(name));
+] as const);
+const browserFilter = only('FURL_E2E_BROWSERS', allBrowsers.map(([name]) => name));
+const browsers = allBrowsers.filter(([name]) => !browserFilter || browserFilter.includes(name));
 // every spec runs in every browser even after a failure, so one run reports all of them
 const failures: string[] = [];
 for (const [name, type, options] of browsers) {
@@ -130,9 +143,11 @@ for (const [name, type, options] of browsers) {
     for (const spec of specs) {
       const dir = await mkdtemp(join(tmpdir(), 'furl-e2e-'));
       const db = join(dir, 'furl.db');
-      const server = createServer(join(root, 'dist'), {dbPath: db});
-      const context = await browser.newContext(options);
+      let server: ReturnType<typeof createServer> | undefined;
+      let context: Awaited<ReturnType<typeof browser.newContext>> | undefined;
       try {
+        server = createServer(join(root, 'dist'), {dbPath: db});
+        context = await browser.newContext(options);
         const page = await context.newPage();
         const errors: string[] = [];
         page.on('pageerror', e => errors.push(e.message));
@@ -142,9 +157,12 @@ for (const [name, type, options] of browsers) {
         failures.push(`${name} ${spec}`);
         console.error(`${name} ${spec}: FAILED\n${(error as Error).stack ?? error}`);
       } finally {
-        await context.close().catch(() => {});
-        await server.stop(true);
-        await rm(dir, {recursive: true, force: true});
+        try {
+          await context?.close().catch(() => {});
+          await server?.stop(true);
+        } finally {
+          await rm(dir, {recursive: true, force: true});
+        }
       }
     }
     const failed = failures.filter(f => f.startsWith(`${name} `)).length;

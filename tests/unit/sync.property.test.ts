@@ -2,7 +2,7 @@
 import fc from 'fast-check';
 import {strict as assert} from 'node:assert';
 import {test} from 'bun:test';
-import {mkdtemp} from 'node:fs/promises';
+import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Store} from '../../server/store';
@@ -188,13 +188,69 @@ const liveStore = (store: Store) => changeView(store.list());
 const counter = () => { let n = 0; return () => id('0000000f', n++); };
 const batches = fc.array(fc.record({device:fc.nat(2), ops:fc.array(intent, {maxLength:5})}), {minLength:1, maxLength:12});
 
+// ---- mandatory cases: every run delivers them, on rows and a workspace the generated intents never touch ----
+
+const M = (n: number) => rowId(ROWS + 1 + n);
+const MW = wsId(WORKSPACES + 1);
+const DEVICE_B = id('00000003', 1);
+const REUSED = 'operation identity reused with different payload';
+const mput = (next: () => string, row: number, expression: string, deps: string[] = [], device = DEVICE): SyncOp => ({
+  table:'records', id:next(), rowId:M(row), deviceId:device, kind:'put',
+  fields:{version:1, id:M(row), puzzle:'3x3x3', notation:1, name:null, expression, bindings:deps.map((t, n) => ({kind:'saved' as const, name:`b${n}`, targetId:t}))},
+});
+const mdel = (next: () => string, row: number): SyncOp => ({table:'records', id:next(), rowId:M(row), deviceId:DEVICE, kind:'del', puzzle:'3x3x3'});
+
+/**
+ * Dependency protection, a missing target, an exact replay, conflicting edits of one row from two devices (the later
+ * delivery wins), a live record delete, a workspace put and live delete, and an identity reused with another payload.
+ */
+function scenario(next: () => string) {
+  const target = mput(next, 0, 'R'), user = mput(next, 1, '$b0', [M(0)]);
+  const protectedDelete = mdel(next, 0), missing = mput(next, 2, '$b0', [rowId(ROWS + 9)]);
+  const reuse = {...target, fields:{...(target as {fields:Entry}).fields, expression:'D'}} as SyncOp;
+  const ops: SyncOp[] = [
+    target, user, protectedDelete, missing, structuredClone(target),
+    mput(next, 0, 'U'), mput(next, 0, 'F', [], DEVICE_B),
+    mdel(next, 1),
+    {table:'workspaces', id:next(), rowId:MW, kind:'put', fields:{...workspaceFor(0, 'one', false), id:MW, libraryKey:`3x3x2:${MW}`}},
+    {table:'workspaces', id:next(), rowId:MW, kind:'del'},
+    reuse,
+  ];
+  const expected = [
+    {id:protectedDelete.id, reason:'InUse', dependents:[M(1)]},
+    {id:missing.id, reason:'MissingReference', dependents:[]},
+    {id:reuse.id, reason:REUSED, dependents:[]},
+  ];
+  // target, user, two conflicting edits, the record delete and the workspace put and delete; the replay writes nothing
+  return {ops, expected, writes:7};
+}
+
+/** Checks the scenario's outcome explicitly, independent of the reference model. */
+function checkScenario(store: Store, response: SyncResponse, sc: ReturnType<typeof scenario>) {
+  const ids = new Set(sc.ops.map(op => op.id));
+  assert.deepEqual(rejectionView(response.rejected.filter(r => r.id !== null && ids.has(r.id))), rejectionView(sc.expected), 'scenario rejections');
+  const kept = store.list('records', M(0))[0] as {entry:Entry; deviceId:string} | undefined;
+  assert.equal(kept?.entry.expression, 'F', 'the later of two conflicting edits wins');
+  assert.equal(kept?.deviceId, DEVICE_B);
+  assert.deepEqual([store.list('records', M(1)), store.list('records', M(2)), store.list('workspaces', MW)], [[], [], []], 'live deletes and the missing target left rows');
+}
+
 test('server sync matches the reference model; mirrors converge on the live rows', () => {
-  fc.assert(fc.property(batches, plan => {
+  fc.assert(fc.property(batches, fc.nat(), fc.nat(2), (plan, at, scenarioDevice) => {
     const store = new Store(':memory:'), model = new Model(), mirrors = [new Mirror(), new Mirror(), new Mirror()];
     const history: SyncOp[] = [], next = counter();
+    const position = at % (plan.length + 1);
     try {
-      for (const {device, ops} of plan) {
-        const mirror = mirrors[device]!;
+      for (let i = 0; i <= plan.length; i++) {
+        if (i === position) {
+          const sc = scenario(next), mirror = mirrors[scenarioDevice]!, before = store.sync({since:0, ops:[]}).rev;
+          const response = exchange(store, model, mirror.since, sc.ops);
+          assert.equal(response.rev, before + sc.writes, 'scenario revision count');
+          checkScenario(store, response, sc);
+          mirror.apply(response);
+        }
+        if (i === plan.length) break;
+        const {device, ops} = plan[i]!, mirror = mirrors[device]!;
         mirror.apply(exchange(store, model, mirror.since, materialize(ops, history, next)));
       }
       assert.deepEqual(liveStore(store), view(model.live()));
@@ -213,13 +269,16 @@ test('redelivering a whole batch is idempotent and returns the original rejectio
     const store = new Store(':memory:'), history: SyncOp[] = [], next = counter();
     try {
       store.sync({since:0, ops:materialize(first, history, next)});
-      const ops = materialize(second, history, next);
+      const sc = scenario(next);
+      const ops = [...materialize(second, history, next), ...sc.ops];
       const delivered = store.sync({since:0, ops:structuredClone(ops)});
+      checkScenario(store, delivered, sc);
       const state = canonical(store.list()), rev = delivered.rev;
       const again = store.sync({since:0, ops:structuredClone(ops)});
       assert.equal(again.rev, rev, 'retry advanced the revision');
       assert.equal(canonical(store.list()), state, 'retry changed the live rows');
       assert.deepEqual(rejectionView(again.rejected), rejectionView(delivered.rejected));
+      checkScenario(store, again, sc);
     } finally { store.close(); }
   }), {numRuns:200});
 });
@@ -229,25 +288,37 @@ test('tombstones: deletes of absent rows are free, live deletes advance once and
     const store = new Store(':memory:'), next = counter();
     try {
       store.sync({since:0, ops:materialize(setup, [], next)});
+      // mandatory: a protected delete is refused with its dependents, the dependent's live delete then frees the target
+      const base = store.sync({since:0, ops:[mput(next, 0, 'R'), mput(next, 1, '$b0', [M(0)])]}).rev;
+      const refused = store.sync({since:base, ops:[mdel(next, 0)]});
+      assert.deepEqual([refused.rev, refused.rejected.map(r => [r.reason, r.dependents])], [base, [['InUse', [M(1)]]]], 'protected delete');
+      assert.equal(store.list('records', M(0)).length, 1, 'protected row was deleted');
+      const freed = store.sync({since:base, ops:[mdel(next, 1), mdel(next, 0)]});
+      assert.deepEqual([freed.rev, freed.rejected, freed.changes.map(c => [c.id, c.deleted]).sort()], [base + 2, [], [[M(0), true], [M(1), true]]], 'live deletes');
+      const absent = store.sync({since:freed.rev, ops:[mdel(next, 1), mdel(next, 3)]});
+      assert.deepEqual([absent.rev, absent.changes, absent.rejected], [freed.rev, [], []], 'deleting a tombstone or a never-written row is free');
       for (const table of ['records', 'workspaces'] as const) {
         const target = table === 'records' ? rowId(row) : wsId(ws);
-        const live = store.list(table, target)[0];
+        const live = store.list(table, target)[0] as {entry?:Entry} | undefined;
         const del = (): SyncOp => table === 'records'
           ? {table, id:next(), rowId:target, deviceId:DEVICE, kind:'del'}
           : {table, id:next(), rowId:target, kind:'del'};
         const before = store.sync({since:0, ops:[]}).rev;
+        const users = table === 'records' ? store.list('records').map(r => (r as {entry:Entry}).entry)
+          .filter(e => e.id !== target && e.bindings.some(b => b.kind === 'saved' && b.targetId === target)).map(e => e.id).sort() : [];
         const first = store.sync({since:before, ops:[del()]});
         if (!live) {
           assert.equal(first.rev, before, 'deleting an absent row advanced the revision');
-          assert.deepEqual(first.changes, []);
+          assert.deepEqual([first.changes, first.rejected], [[], []]);
           continue;
         }
-        if (first.rejected.length) {
-          assert.equal(table, 'records');
-          assert.equal(first.rejected[0]!.reason, 'InUse');
+        if (users.length) {
+          assert.deepEqual(first.rejected.map(r => [r.reason, [...r.dependents ?? []].sort()]), [['InUse', users]], 'protected delete');
+          assert.equal(first.rev, before);
           assert.ok(store.list(table, target).length === 1, 'protected row was deleted');
           continue;
         }
+        assert.deepEqual(first.rejected, []);
         assert.equal(first.rev, before + 1);
         assert.deepEqual(first.changes.map(c => [c.id, c.deleted]), [[target, true]]);
         const second = store.sync({since:first.rev, ops:[del()]});
@@ -258,40 +329,8 @@ test('tombstones: deletes of absent rows are free, live deletes advance once and
   }), {numRuns:200});
 });
 
-test('reset: after a backup restore, a device ahead of the server is replaced by the live rows', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'furl-property-reset-'));
-  let run = 0;
-  await fc.assert(fc.asyncProperty(fc.array(intent, {maxLength:10}), fc.array(intent, {minLength:1, maxLength:10}), fc.array(intent, {maxLength:4}),
-    async (before, after, pending) => {
-      const path = join(dir, `live-${run}.db`), backup = join(dir, `backup-${run++}.db`);
-      const history: SyncOp[] = [], next = counter(), model = new Model();
-      let store = new Store(path);
-      const mirrors = [new Mirror(), new Mirror()];
-      try {
-        mirrors[0]!.apply(exchange(store, model, 0, materialize(before, history, next)));
-        backupDatabase(path, backup);
-        const restoredModel = model.clone();
-        mirrors[1]!.apply(exchange(store, model, mirrors[1]!.since, materialize(after, history, next)));
-        mirrors[0]!.apply(exchange(store, model, mirrors[0]!.since, []));
-        store.close();
-        store = new Store(backup);
-        // A device whose checkpoint is ahead of the restored server when it syncs is replaced by the live rows,
-        // including the effect of ops it delivers in that request. A device synced after other writes raised the
-        // counter past its checkpoint is not detected (see the restore runbook), so only the documented case is asserted.
-        for (const [i, ops] of [[1, pending], [0, []]] as const) {
-          const mirror = mirrors[i]!, ahead = mirror.since > restoredModel.rev;
-          const response = exchange(store, restoredModel, mirror.since, materialize([...ops], history, next));
-          mirror.apply(response);
-          assert.equal(!!response.reset, ahead);
-          if (ahead) assert.deepEqual(mirror.live(), liveStore(store), 'reset device kept rows lost by the restore');
-        }
-        mirrors[1]!.apply(exchange(store, restoredModel, mirrors[1]!.since, []));
-        assert.deepEqual(mirrors[1]!.live(), liveStore(store));
-      } finally { store.close(); }
-    }), {numRuns:60});
-});
-
 test('bend decide() protects dependencies and checks targets within one library key', () => {
+  const put = (row: number, key: number, deps: number[], expression = 'R') => ({t:'rput' as const, row, key, deps, name:null, expression});
   const library = fc.array(fc.record({
     t:fc.constant('rput' as const), row:fc.nat(ROWS - 1), key:fc.nat(KEYS.length - 1),
     deps:fc.uniqueArray(fc.nat(ROWS - 1), {maxLength:2}), name:fc.constant(null), expression:fc.constant('R'),
@@ -301,7 +340,16 @@ test('bend decide() protects dependencies and checks targets within one library 
       deps:fc.uniqueArray(fc.nat(ROWS), {maxLength:3}), name:fc.constant(null), expression:fc.constant('$b0')}),
     fc.record({t:fc.constant('rdel' as const), row:fc.nat(ROWS), key:fc.nat(KEYS.length - 1)}),
   );
-  fc.assert(fc.property(library, mutation, (puts, m) => {
+  type Mutation = ReturnType<typeof put> | {t:'rdel'; row:number; key:number};
+  // mandatory cases with their expected outcome: protected delete, live delete, missing target, cross-key target, valid put
+  const mandatory: [ReturnType<typeof put>[], Mutation, boolean, string][] = [
+    [[put(0, 0, []), put(1, 0, [0])], {t:'rdel', row:0, key:0}, false, 'InUse'],
+    [[put(0, 0, [])], {t:'rdel', row:0, key:0}, true, ''],
+    [[], put(1, 0, [0], '$b0'), false, 'MissingReference'],
+    [[put(0, 1, [])], put(1, 0, [0], '$b0'), false, 'MissingReference'],
+    [[put(0, 0, [])], put(1, 0, [0], '$b0'), true, ''],
+  ];
+  const check = (puts: ReturnType<typeof put>[], m: Mutation) => {
     // Build a valid starting library by keeping only entries whose targets already exist (cycles arise from rewrites).
     let entries: Entry[] = [];
     for (const p of puts) {
@@ -310,7 +358,7 @@ test('bend decide() protects dependencies and checks targets within one library 
     }
     const op: Operation = m.t === 'rput'
       ? {version:1, id:id('0000000e', 0), deviceId:DEVICE, kind:'put', entry:entryFor(m)}
-      : {version:1, id:id('0000000e', 0), deviceId:DEVICE, kind:'delete', entryId:rowId(m.row), puzzle:KEYS[m.key!]!};
+      : {version:1, id:id('0000000e', 0), deviceId:DEVICE, kind:'delete', entryId:rowId(m.row), puzzle:KEYS[m.key]!};
     const decision = decide(entries, op);
     if (op.kind === 'put') {
       const candidate = [...entries.filter(x => x.id !== op.entry.id), op.entry];
@@ -321,9 +369,16 @@ test('bend decide() protects dependencies and checks targets within one library 
       const users = entries.filter(e => e.id !== op.entryId && e.bindings.some(b => b.kind === 'saved' && b.targetId === op.entryId)).map(e => e.id);
       assert.equal(decision.accepted, users.length === 0);
       assert.deepEqual([...decision.dependents].sort(), users.sort());
-      if (decision.accepted) assert.ok(Model.valid(decision.entries) && !decision.entries.some(e => e.id === op.entryId));
+      if (!decision.accepted) assert.equal(decision.reason, 'InUse');
+      else assert.ok(Model.valid(decision.entries) && !decision.entries.some(e => e.id === op.entryId));
     }
-  }), {numRuns:500});
+    return decision;
+  };
+  for (const [puts, m, accepted, reason] of mandatory) {
+    const decision = check(puts, m);
+    assert.deepEqual([decision.accepted, decision.reason], [accepted, reason], `mandatory case ${JSON.stringify(m)}`);
+  }
+  fc.assert(fc.property(library, mutation, (puts, m) => { check(puts, m); }), {numRuns:500});
 });
 
 test('workspace writes never change records and record writes never change workspaces', () => {
@@ -361,6 +416,35 @@ const clientStep: fc.Arbitrary<ClientStep> = fc.oneof(
   {weight:3, arbitrary:fc.record({t:fc.constant('sync' as const), device:fc.nat(1)})},
 );
 
+const clientEntry = (row: (n: number) => string, n: number, expression: string, deps: number[] = []): Entry => ({
+  version:1, id:row(n), puzzle:'3x3x3', notation:1, name:null, expression,
+  bindings:deps.map((d, k) => ({kind:'saved' as const, name:`b${k}`, targetId:row(d)})),
+});
+
+/** Applies one step and checks the local decision against the reference rules instead of swallowing refusals. */
+async function applyStep(client: StorageClient, step: ClientStep, row: (n: number) => string, ws: (n: number) => string) {
+  const library = (await client.view()).library;
+  if (step.t === 'save') {
+    const entry = clientEntry(row, step.row, step.expression, step.deps);
+    if (Model.valid([...library.filter(e => e.id !== entry.id), entry])) await client.saveEntry(entry);
+    else await assert.rejects(client.saveEntry(entry), (e: Error) => e.message === 'MissingReference');
+  } else if (step.t === 'delete') {
+    const target = row(step.row);
+    const users = library.filter(e => e.id !== target && e.bindings.some(b => b.kind === 'saved' && b.targetId === target)).map(e => e.id).sort();
+    if (!users.length) await client.deleteEntry(target);
+    else await assert.rejects(client.deleteEntry(target), (e: Error) => e.message.startsWith('InUse: ')
+      && canonical(e.message.slice('InUse: '.length).split(',').sort()) === canonical(users));
+  } else if (step.t === 'workspace') {
+    assert.equal(await client.writeWorkspace(ws(step.ws), step.remove ? undefined : {
+      ...workspaceFor(0, step.name, false), id:ws(step.ws), libraryKey:`3x3x2:${ws(step.ws)}`,
+    }), true);
+  } else assert.deepEqual(await client.sync(), {synced:true});
+}
+
+const pull = async (origin: string) => (await (await fetch(new URL('/api/sync', origin), {
+  method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({since:0, ops:[]}),
+})).json()) as SyncResponse;
+
 test('two storage clients converge on the server state after interleaved offline edits', async () => {
   const fixture = storageFixture();
   const server = createServer('dist');
@@ -372,21 +456,31 @@ test('two storage clients converge on the server state after interleaved offline
       const scope = run++;
       const row = (n: number) => id(`1${scope.toString(16).padStart(7, '0')}`, n);
       const ws = (n: number) => id(`2${scope.toString(16).padStart(7, '0')}`, n);
+      const [a, b] = clients as [StorageClient, StorageClient];
+      const ok = async (c: StorageClient) => assert.deepEqual(await c.sync(), {synced:true});
+      const serverRow = async (n: number) => (await pull(server.url.origin)).changes.find(c => c.table === 'records' && c.id === row(n)) as {entry:Entry; deleted:boolean} | undefined;
       try {
-        for (const step of steps) {
-          const client = clients[step.device]!;
-          // Local decisions may refuse a write (missing target, protected delete); that is not a divergence.
-          if (step.t === 'save') await client.saveEntry({version:1, id:row(step.row), puzzle:'3x3x3', notation:1, name:null, expression:step.expression,
-            bindings:step.deps.map((d, n) => ({kind:'saved' as const, name:`b${n}`, targetId:row(d)}))}).catch(() => {});
-          else if (step.t === 'delete') await client.deleteEntry(row(step.row)).catch(() => {});
-          else if (step.t === 'workspace') await client.writeWorkspace(ws(step.ws), step.remove ? undefined : {
-            ...workspaceFor(0, step.name, false), id:ws(step.ws), libraryKey:`3x3x2:${ws(step.ws)}`,
-          });
-          else assert.deepEqual(await client.sync(), {synced:true});
-        }
-        for (let round = 0; round < 2; round++) for (const client of clients) assert.deepEqual(await client.sync(), {synced:true});
-        const live = await fetch(new URL('/api/sync', server.url.origin), {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({since:0, ops:[]})});
-        const changes = ((await live.json()) as SyncResponse).changes;
+        // mandatory: conflicting offline edits of one row, the later delivery wins on the server and both devices
+        await a.saveEntry(clientEntry(row, 0, 'R')); await ok(a); await ok(b);
+        await a.saveEntry(clientEntry(row, 0, 'U')); await b.saveEntry(clientEntry(row, 0, 'F'));
+        await ok(a); await ok(b); await ok(a);
+        assert.equal((await serverRow(0))?.entry.expression, 'F');
+        for (const c of clients) assert.equal((await c.view()).library.find(e => e.id === row(0))?.expression, 'F', 'conflicting edit diverged');
+        // mandatory: local dependency protection
+        await a.saveEntry(clientEntry(row, 1, '$b0', [0])); await ok(a); await ok(b);
+        await assert.rejects(b.deleteEntry(row(0)), (e: Error) => e.message === `InUse: ${row(1)}`);
+        // mandatory: a delete allowed locally is refused by the server once another device made the row a target
+        const refused = await b.deleteEntry(row(1));
+        await a.saveEntry(clientEntry(row, 2, '$b0', [1])); await ok(a); await ok(b);
+        const receipt = (await b.read()).outbox.find(r => r.operation.id === refused);
+        assert.deepEqual([receipt?.status, (receipt?.receipt as {reason?:string})?.reason, (receipt?.receipt as {dependents?:string[]})?.dependents], ['rejected', 'InUse', [row(2)]]);
+        // mandatory: a live delete commits a tombstone
+        await a.deleteEntry(row(2)); await ok(a);
+        assert.equal((await serverRow(2))?.deleted, true);
+
+        for (const step of steps) await applyStep(clients[step.device]!, step, row, ws);
+        for (let round = 0; round < 2; round++) for (const client of clients) await ok(client);
+        const changes = (await pull(server.url.origin)).changes;
         const serverRecords = changes.filter(c => c.table === 'records' && !c.deleted && c.id.startsWith(row(0).slice(0, 8)))
           .map(c => canonical((c as {entry:Entry}).entry)).sort();
         const serverWorkspaces = changes.filter(c => c.table === 'workspaces' && !c.deleted && c.id.startsWith(ws(0).slice(0, 8)))
@@ -395,8 +489,8 @@ test('two storage clients converge on the server state after interleaved offline
           const state = await client.read();
           assert.ok(state.outbox.every(r => r.status !== 'pending'), 'pending operation left after sync');
           assert.deepEqual(state.records.filter(r => !r.deleted && r.id.startsWith(row(0).slice(0, 8))).map(r => canonical(r.entry)).sort(), serverRecords, 'confirmed records diverged');
-          const rejected = state.outbox.filter(r => r.status === 'rejected');
-          for (const r of rejected) assert.ok(r.receipt?.status === 'rejected' && r.receipt.reason, 'rejection lost its reason');
+          for (const r of state.outbox.filter(r => r.status === 'rejected'))
+            assert.ok(r.receipt?.status === 'rejected' && ['InUse', 'MissingReference'].includes(r.receipt.reason!), 'rejection lost its reason');
           assert.deepEqual(client.workspaceSnapshot.filter(w => w.id.startsWith(ws(0).slice(0, 8))).map(w => canonical(w)).sort(), serverWorkspaces, 'workspaces diverged');
         }
       } finally { for (const client of clients) client.close(); }
@@ -405,4 +499,66 @@ test('two storage clients converge on the server state after interleaved offline
     await server.stop(true);
     fixture.restore();
   }
-});
+}, 60000);
+
+test('reset: a storage client ahead of a restored server replaces records and workspaces and keeps its local work', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'furl-property-reset-'));
+  const fixture = storageFixture();
+  let run = 0;
+  try {
+    await fc.assert(fc.asyncProperty(fc.array(clientStep, {maxLength:8}), fc.array(clientStep, {maxLength:8}), async (before, after) => {
+      const scope = run++, live = join(dir, `live-${scope}.db`), backup = join(dir, `backup-${scope}.db`);
+      const name = `reset-${scope}`;
+      let server = createServer('dist', {dbPath:live});
+      let client = await new StorageClient(name, server.url.origin, false).open();
+      const other = await new StorageClient(`${name}-other`, server.url.origin, false).open();
+      const ok = async (c: StorageClient) => assert.deepEqual(await c.sync(), {synced:true});
+      try {
+        for (const step of before) await applyStep(client, step, rowId, wsId);
+        await ok(client);
+        // a rejected recovery row: another device deletes the target before this device delivers its dependent
+        await client.saveEntry(clientEntry(rowId, 5, 'R')); await ok(client); await ok(other);
+        const dependent = await client.saveEntry(clientEntry(rowId, 6, '$b0', [5]));
+        await other.deleteEntry(rowId(5)); await ok(other); await ok(client);
+        const rejected = (await client.read()).outbox.find(r => r.operation.id === dependent);
+        assert.deepEqual([rejected?.status, (rejected?.receipt as {reason?:string})?.reason], ['rejected', 'MissingReference']);
+        backupDatabase(live, backup);
+        // writes after the backup, at least one of each table, so the client ends ahead of the restored server
+        for (const step of after) await applyStep(client, step, rowId, wsId);
+        await client.saveEntry(clientEntry(rowId, 9, 'R'));
+        await client.writeWorkspace(wsId(9), {...workspaceFor(0, 'one', false), id:wsId(9), libraryKey:`3x3x2:${wsId(9)}`});
+        await ok(client);
+        // local work the restore must not touch: a draft of a never-synced entry and a pending save
+        await client.saveDraft(clientEntry(rowId, 8, 'D'));
+        const pending = await client.saveEntry(clientEntry(rowId, 7, 'L'));
+        const local = await client.read();
+        client.close();
+        await server.stop(true);
+
+        server = createServer('dist', {dbPath:backup});
+        const restored = (await pull(server.url.origin)).rev;
+        assert.ok(local.revision > restored, 'client is not ahead of the restored server');
+        client = await new StorageClient(name, server.url.origin, false).open();
+        await ok(client);
+        const state = await client.read(), now = await pull(server.url.origin);
+        assert.equal(state.revision, now.rev);
+        assert.equal(state.resetEpoch, (local.resetEpoch ?? 0) + 1, 'no reset happened');
+        const serverRecords = now.changes.filter(c => c.table === 'records' && !c.deleted).map(c => canonical((c as {entry:Entry}).entry)).sort();
+        assert.deepEqual(state.records.map(r => canonical(r.entry)).sort(), serverRecords, 'records not replaced by the live rows');
+        assert.ok(!state.records.some(r => r.id === rowId(9)), 'record lost by the restore survived');
+        assert.ok(state.records.some(r => r.id === rowId(7) && r.entry?.expression === 'L'), 'pending save lost in the reset');
+        const serverWorkspaces = now.changes.filter(c => c.table === 'workspaces' && !c.deleted).map(c => canonical((c as {workspace:unknown}).workspace)).sort();
+        assert.deepEqual(client.workspaceSnapshot.map(w => canonical(w)).sort(), serverWorkspaces, 'workspaces not replaced by the live rows');
+        assert.ok(!client.workspaceSnapshot.some(w => w.id === wsId(9)), 'workspace lost by the restore survived');
+        assert.deepEqual(state.draft, local.draft, 'reset changed an unaffected draft');
+        assert.deepEqual(state.outbox, local.outbox.filter(r => r.operation.id !== pending), 'reset changed unaffected outbox rows');
+      } finally {
+        client.close(); other.close();
+        await server.stop(true);
+      }
+    }), {numRuns:15});
+  } finally {
+    fixture.restore();
+    await rm(dir, {recursive:true, force:true});
+  }
+}, 60000);

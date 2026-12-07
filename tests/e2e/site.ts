@@ -2,7 +2,7 @@
 import {strict as assert} from 'node:assert';
 import type {Browser, Locator, Page} from 'playwright';
 import * as D from '../../src/domain/index.ts';
-import {App, NAV, deleteEntry, isMobile, putEntry, ready, serverWorkspaces, suffix, until, type Server} from './kit.mts';
+import {App, NAV, deleteEntry, furlOp, isMobile, putEntry, ready, serverWorkspaces, suffix, until, type Server} from './kit.mts';
 
 const rgb = (hex: string) => `rgb(${[1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
 const columns = (page: Page, selector: string) => page.locator(selector).evaluate(e => getComputedStyle(e).gridTemplateColumns.split(' ').length);
@@ -471,7 +471,7 @@ async function primitivePreviewAndEditing(page: Page, url: string) {
 }
 
 /** Fixes: workspace primitives drive notation and view-relative turns, libraries are per workspace, and deleting a sequence is undoable. */
-async function workspaceNotationAndLibraries(page: Page, url: string) {
+async function workspaceNotationAndLibraries(page: Page, url: string, server: Server) {
   await go(page, url, 'puzzles/3x3x3/setup');
   await page.locator('.prim-row').first().waitFor();
   await viewSelect(page).selectOption('right');
@@ -513,10 +513,17 @@ async function workspaceNotationAndLibraries(page: Page, url: string) {
   await page.getByRole('link', {name: 'settings', exact: true}).click();
   await page.locator('.prim-row').first().waitFor();
   await page.getByRole('button', {name: 'Remove primitive F', exact: true}).click();
+  // the workspace write is asynchronous: reload only once the removal reached the server
+  const wsId = wsPath.split('/').filter(Boolean).at(-1)!;
+  await until('F removed on the server', async () => (await furlOp(server, ['get', 'workspaces', wsId])).workspace.primitives.map((p: {symbol: string}) => p.symbol),
+    (symbols: string[]) => symbols.length > 0 && !symbols.includes('F'), 15000);
   await page.goto(new URL(wsPath.slice(1), url).href, NAV);
   await ready(page);
   await app.editor.waitFor();
-  await until('F is an unknown primitive', () => page.locator('.highlight .token-unknown-move, .highlight .token-invalid').count(), n => n > 0);
+  assert.equal(await app.editor.inputValue(), 'F', 'the restored tab keeps its expression');
+  const marked = page.locator('.highlight .token-unknown-move, .highlight .token-invalid');
+  await until('F is an unknown primitive', () => marked.allTextContents(), t => t.length > 0);
+  assert.deepEqual((await marked.allTextContents()).map(t => t.trim()), ['F'], 'the diagnostic marks the F token');
   assert.ok((await app.diagnostic.textContent())!.startsWith('■'));
   await app.type('r');
   await app.waitExpansion('r');
@@ -562,14 +569,25 @@ async function legacyLibraryMigration(page: Page, url: string, server: Server) {
   // another device saved these through the server before this device first opened the app
   await putEntry(server, target);
   await putEntry(server, caller);
+  // workspaces sync since issue 0030: the first device to sync the bare-key records migrates them, here this one;
+  // every other device then lists that same workspace and must not migrate a second copy
+  const bare = async () => (await serverWorkspaces(server)).filter(w => w.workspace.libraryKey === '3x3x3');
+  await go(page, url, 'collection');
+  const [migrated] = await until('one migrated workspace on the server', bare, rows => rows.length > 0, 15000);
   const fresh = await browser.newContext({viewport: page.viewportSize() ?? undefined});
   try {
     const device = await fresh.newPage();
     const app = new App(device, url);
     await go(device, url, 'collection');
-    const tile = device.locator('.tile').filter({hasText: '3×3×3'});
+    const tile = device.locator(`.tile[data-workspace="${migrated!.id}"]`);
     for (let i = 0; i < 20 && !(await tile.count()); i++) { await device.waitForTimeout(300); await go(device, url, 'collection'); }
-    assert.equal(await tile.count(), 1, 'the earlier library appears as one migrated workspace');
+    await device.waitForTimeout(500);
+    await go(device, url, 'collection');
+    assert.equal(await tile.count(), 1, 'the earlier library appears as the migrated workspace');
+    assert.equal(await tile.locator('.tile-tag').textContent(), '3×3×3');
+    assert.deepEqual((await bare()).map(w => w.id), [migrated!.id], 'the earlier library is migrated into exactly one workspace');
+    const listed = await device.locator('.tile').evaluateAll(els => els.map(e => (e as HTMLElement).dataset.workspace!));
+    assert.deepEqual(listed.sort(), (await serverWorkspaces(server)).map(w => w.id).sort(), 'the device lists exactly the synced workspaces');
     await tile.click();
     await device.locator('.sequences').waitFor();
     await ready(device);
@@ -633,7 +651,7 @@ export default async function site(page: Page, url: string, errors: string[], se
   await phoneInputs(page, url);
   await kebabCase(page, url);
   await primitivePreviewAndEditing(page, url);
-  await workspaceNotationAndLibraries(page, url);
+  await workspaceNotationAndLibraries(page, url, server);
   await legacyLibraryMigration(page, url, server);
   await domino3x3x2(page, url);
   const {wsPath, workspaceName} = await puzzlesAndSetup(page, url);
