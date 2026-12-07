@@ -1,10 +1,18 @@
+import {Hono} from 'hono';
+import type {Context, Next} from 'hono';
 import {createMcpHttp} from './mcpHttp';
 import {createRelay} from './relay';
 import {mkdirSync} from 'node:fs';
 import {dirname, resolve, sep} from 'node:path';
 import {backupDatabase} from './backup';
+import pkg from '../package.json';
 // Keep Store static: require() defers shared zod initialization past the SDK's schemas in Bun bundles.
 import {Store} from './store';
+
+// request is the original request: hono sees a GET clone for HEAD so the body is stripped by Bun while representation headers survive
+type Env={Bindings:{server:Bun.Server<unknown>;request:Request}};
+
+export const version:string=pkg.version;
 
 export function createServer(distDir:string, options:{dbPath?:string;port?:number;hostname?:string}={}) {
   if(options.dbPath&&options.dbPath!==':memory:')mkdirSync(dirname(resolve(options.dbPath)),{recursive:true});
@@ -12,60 +20,64 @@ export function createServer(distDir:string, options:{dbPath?:string;port?:numbe
   const root=resolve(distDir);
   const relay=createRelay({connections:store,onRevoke:id=>mcpHttp.revoke(id)});
   const mcpHttp=createMcpHttp({connections:store,relay});
-  const server=Bun.serve({websocket:relay.websocket,hostname:options.hostname??'127.0.0.1',port:options.port??0,async fetch(request, server){
-    const upgraded=relay.upgrade(request,server);
-    if(upgraded!==null)return upgraded;
-    const url=new URL(request.url),path=url.pathname;
-    if(path==='/mcp')return mcpHttp.handle(request,server.requestIP(request)?.address);
-    if(path==='/agent/link')return new Response('not found',{status:404});
-    if(path==='/healthz'&&(request.method==='GET'||request.method==='HEAD')){
-      return new Response(request.method==='HEAD'?null:'ok\n',{status:200,headers:{'cache-control':'no-store','content-type':'text/plain'}});
+  const noStore={'cache-control':'no-store'};
+  const sameOrigin=(request:Request)=>{
+    const url=new URL(request.url);
+    const proto=request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
+    const host=request.headers.get('x-forwarded-host')?.split(',')[0]?.trim()??url.host;
+    return !request.headers.has('origin')||request.headers.get('origin')===(proto?`${proto}://${host}`:url.origin);
+  };
+  const isJson=(request:Request)=>request.headers.get('content-type')?.split(';')[0]?.trim()==='application/json';
+
+  const app=new Hono<Env>({getPath:request=>new URL(request.url).pathname});
+  app.all('/mcp',c=>mcpHttp.handle(c.env.request,c.env.server.requestIP(c.env.request)?.address));
+  app.all('/agent/link',()=>new Response('not found',{status:404}));
+  app.on(['GET','HEAD'],'/healthz',c=>new Response(c.env.request.method==='HEAD'?null:'ok\n',{status:200,headers:{'cache-control':'no-store','content-type':'text/plain'}}));
+  app.all('/api/visitors',c=>{
+    if(c.env.request.method==='GET')return Response.json({count:store.getVisitors()},{headers:noStore});
+    if(c.env.request.method==='POST'){
+      if(!sameOrigin(c.env.request))return new Response('origin rejected',{status:403,headers:noStore});
+      return Response.json({count:store.recordVisit()},{headers:noStore});
     }
-    const sameOrigin=()=>{
-      const proto=request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
-      const host=request.headers.get('x-forwarded-host')?.split(',')[0]?.trim()??url.host;
-      return !request.headers.has('origin')||request.headers.get('origin')===(proto?`${proto}://${host}`:url.origin);
+    return new Response(null,{status:405,headers:noStore});
+  });
+  app.all('/api',()=>new Response('not found',{status:404,headers:noStore}));
+  app.all('/api/*',()=>new Response('not found',{status:404,headers:noStore}));
+  app.all('/sync/*',async(c:Context<Env>,next:Next)=>{
+    const request=c.env.request,path=new URL(request.url).pathname;
+    if(!path.startsWith('/sync/'))return next();
+    const post=(run:(body:unknown)=>unknown)=>{
+      if(!sameOrigin(request))return new Response('origin rejected',{status:403,headers:noStore});
+      if(!isJson(request))return new Response('expected JSON',{status:415,headers:noStore});
+      return request.json().then(body=>Response.json(run(body),{headers:noStore}));
     };
-    if(path==='/api'||path.startsWith('/api/')){
-      const headers={'cache-control':'no-store'};
-      if(path==='/api/visitors'){
-        if(request.method==='GET')return Response.json({count:store.getVisitors()},{headers});
-        if(request.method==='POST'){
-          if(!sameOrigin())return new Response('origin rejected',{status:403,headers});
-          return Response.json({count:store.recordVisit()},{headers});
-        }
-        return new Response(null,{status:405,headers});
-      }
-      return new Response('not found',{status:404,headers});
-    }
-    if(path.startsWith('/sync/')) {
-      const headers={'cache-control':'no-store'};
-      try {
-        if(path==='/sync/snapshot'&&request.method==='GET')return Response.json(store.snapshot(),{headers});
-        if(path==='/sync/mutations'&&request.method==='POST'){
-          if(!sameOrigin())return new Response('origin rejected',{status:403,headers});
-          if(request.headers.get('content-type')?.split(';')[0]?.trim()!=='application/json')return new Response('expected JSON',{status:415,headers});
-          return Response.json(store.mutate(await request.json()),{headers});
-        }
-        if(path==='/sync/workspaces'&&request.method==='GET')return Response.json(store.workspaceSnapshot(),{headers});
-        if(path==='/sync/workspaces'&&request.method==='POST'){
-          if(!sameOrigin())return new Response('origin rejected',{status:403,headers});
-          if(request.headers.get('content-type')?.split(';')[0]?.trim()!=='application/json')return new Response('expected JSON',{status:415,headers});
-          return Response.json(store.mutateWorkspace(await request.json()),{headers});
-        }
-        return new Response('not found',{status:404,headers});
-      }catch(error){return Response.json({error:String(error)},{status:400,headers});}
-    }
+    try {
+      if(path==='/sync/snapshot'&&request.method==='GET')return Response.json(store.snapshot(),{headers:noStore});
+      if(path==='/sync/mutations'&&request.method==='POST')return await post(body=>store.mutate(body));
+      if(path==='/sync/workspaces'&&request.method==='GET')return Response.json(store.workspaceSnapshot(),{headers:noStore});
+      if(path==='/sync/workspaces'&&request.method==='POST')return await post(body=>store.mutateWorkspace(body));
+      return new Response('not found',{status:404,headers:noStore});
+    }catch(error){return Response.json({error:String(error)},{status:400,headers:noStore});}
+  });
+  app.all('*',async c=>{
+    const request=c.env.request;
     if(request.method!=='GET'&&request.method!=='HEAD')return new Response(null,{status:405});
+    const path=new URL(request.url).pathname;
     // client-side routes (no file extension, not an asset path) get the app shell; missing assets stay 404
     const isRoute=path==='/'||(!path.startsWith('/assets/')&&!/\.[^/]+$/.test(path));
     const target=resolve(root,`.${isRoute?'/index.html':decodeURIComponent(path)}`);
     if(!target.startsWith(root+sep))return new Response(null,{status:403});
     const file=Bun.file(target);if(!await file.exists())return new Response('not found',{status:404});
-    const headers:Record<string,string>={};
+    const headers:Record<string,string>={'content-type':file.type};
     if(path==='/sw.js'){headers['cache-control']='no-cache';headers['content-type']='text/javascript';}
     if(path==='/manifest.webmanifest')headers['content-type']='application/manifest+json';
     return new Response(file,{headers});
+  });
+
+  const server=Bun.serve({websocket:relay.websocket,hostname:options.hostname??'127.0.0.1',port:options.port??0,async fetch(request, server){
+    const upgraded=relay.upgrade(request,server);
+    if(upgraded!==null)return upgraded;
+    return app.fetch(request.method==='HEAD'?new Request(request,{method:'GET'}):request,{server,request});
   }});
   const scratchSweep=setInterval(mcpHttp.sweep,60000).unref();
   const stop=server.stop.bind(server);let closed=false;
@@ -75,7 +87,9 @@ export function createServer(distDir:string, options:{dbPath?:string;port?:numbe
 
 if(import.meta.main){
   const [cmd,...args]=process.argv.slice(2);
-  if(cmd==='health'){
+  if(cmd==='--version'||cmd==='-v'){
+    console.log(`furl ${version}`);
+  }else if(cmd==='health'){
     const port=Number(process.env.PORT??3000);
     fetch(`http://127.0.0.1:${port}/healthz`)
       .then(r=>{process.exit(r.ok?0:1);})

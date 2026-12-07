@@ -62,6 +62,8 @@ request delivery after a durable explicit save, on reconnection/startup and when
 
 homelab backups cover committed records, tombstones and processed-operation receipts together. preserving receipts is necessary so a restored server does not reapply an old transport retry as a new winning save. device-only drafts and unreceived saves are not part of the homelab backup.
 
+operational steps are in [deploy](runbooks/deploy.md), [backup](runbooks/backup.md) and [restore](runbooks/restore.md).
+
 use a database-aware consistent snapshot, not an uncoordinated copy of the main SQLite file while WAL writes are active. the experiment verifies `VACUUM INTO` and restoration, including receipt replay after restoration. deployment must finish and verify a snapshot before making it available to the actual backup system.
 
 retention, schedule, tailnet/TLS routing, filesystem location and deployment packaging remain integration work. no real backup job or homelab service has been configured. the reference endpoints run only on loopback with temporary test data; they do not establish deployed authentication or operational durability.
