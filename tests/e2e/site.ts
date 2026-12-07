@@ -100,12 +100,12 @@ async function puzzlesAndSetup(page: Page, url: string) {
   const tiles = page.locator('.tile');
   assert.deepEqual(await page.locator('.puzzle-category h2').allInnerTexts(), ['nxnxn', 'cuboids', '3x3x3 modifications']);
   const named = async (category: string) => (await page.getByRole('region', {name: category}).locator('.tile').allInnerTexts()).map(t => t.trim());
-  assert.deepEqual(await named('nxnxn'), ['3×3×3'], 'each puzzle tile shows only its name');
-  assert.deepEqual(await named('cuboids'), ['3×3×2']);
-  assert.deepEqual(await named('3x3x3 modifications'), ['super 3×3×3', 'mixup 3×3×3']);
+  assert.deepEqual(await named('nxnxn'), ['2×2×2', '3×3×3', '4×4×4', '5×5×5', '6×6×6', '7×7×7', '8×8×8', '9×9×9'], 'each puzzle tile shows only its name');
+  assert.deepEqual(await named('cuboids'), ['2×2×3', '2×3×4', '3×3×2', '3×3×4', '3×4×5']);
+  assert.deepEqual(await named('3x3x3 modifications'), ['mixup 3×3×3', 'super 3×3×3']);
   assert.equal(await tiles.first().locator('.thumb-well').count(), 1);
-  assert.equal(await columns(page, '.puzzle-category .grid'), mobile ? 2 : 3);
-  await tiles.first().click();
+  for (const category of ['nxnxn', 'cuboids', '3x3x3 modifications']) assert.equal(await columns(page, `.puzzle-category[aria-label="${category}"] .grid`), mobile ? 2 : 3, category);
+  await page.locator('.tile[data-puzzle="3x3x3"]').click();
   await page.waitForURL(/\/puzzles\/3x3x3\/setup$/);
   await page.locator('.prim-row').first().waitFor();
   assert.equal(await crumbs(page), mobile ? 'you are here: puzzles » 3×3×3 » setup' : 'you are here: furl » puzzles » 3×3×3 » setup');
@@ -228,6 +228,7 @@ async function workspaceUsesSetup(page: Page, url: string, wsPath: string) {
   await app.button('Next turn').click();
   assert.equal(await app.step(), '02/02');
   // each open sequence keeps its own position across tab switches
+  await page.getByRole('tab', {name: 'Open library', exact: true}).click();
   await page.getByRole('button', {name: 'new sequence', exact: true}).click();
   await app.type("R U R'");
   await app.waitExpansion("R U R'");
@@ -275,7 +276,7 @@ async function collection(page: Page, url: string, workspaceName: string) {
   await page.locator('.sequences').waitFor();
 }
 
-async function settingsPage(page: Page, url: string, wsPath: string, workspaceName: string) {
+async function settingsPage(page: Page, url: string, wsPath: string, workspaceName: string, server: Server) {
   const mobile = isMobile(page);
   await page.getByRole('link', {name: 'settings', exact: true}).click();
   await page.waitForURL(u => u.pathname === `${wsPath}/settings`);
@@ -305,6 +306,7 @@ async function settingsPage(page: Page, url: string, wsPath: string, workspaceNa
   assert.equal(await page.locator('.prim-row[data-symbol="top"]').count(), 1, 'undo restores the removed primitive');
   assert.deepEqual((await page.locator('.prim-row .sym').allTextContents()).slice(-2), ['flip', 'top'], 'restored in its place');
   await page.locator('.prim-row[data-symbol="top"] .row-remove').click();
+  await until('removal reaches the server', async () => (await serverWorkspaces(server)).find(w => w.id === wsPath.split('/').filter(Boolean).at(-1))?.workspace?.primitives?.some((p: {symbol: string}) => p.symbol === 'top'), has => has === false, 15000);
   await page.reload(NAV);
   await ready(page);
   await page.locator('.prim-row').first().waitFor();
@@ -660,6 +662,6 @@ export default async function site(page: Page, url: string, errors: string[], se
   await until('workspace on the server', async () => (await serverWorkspaces(server)).find(w => w.id === wsId)?.workspace?.name, n => n === workspaceName, 15000);
   await workspaceUsesSetup(page, url, wsPath);
   await collection(page, url, workspaceName);
-  await settingsPage(page, url, wsPath, workspaceName);
+  await settingsPage(page, url, wsPath, workspaceName, server);
   assert.deepEqual(errors, []);
 }
