@@ -29,7 +29,7 @@ the toy sequence proofs do not prove arbitrary puzzle mechanics. the bounded lis
 
 ## remaining implementation checks
 
-[implementation](implementation.md) defines the single `bun run check` entry point combining bend proofs, strict typechecking, unit/integration tests, production build and five-browser Playwright acceptance checks. T0 wires the production runner; subsequent tasks expand proof and test coverage at each module boundary.
+[implementation](implementation.md) defines the single `bun run check` entry point combining bend proofs, strict typechecking, unit/integration and `fast-check` sync property tests (`tests/unit/sync.property.test.ts`), production client/server builds, and five-browser Playwright acceptance checks. each e2e spec runs against its own fresh server and temporary SQLite database (cleaned up afterwards) and verifies server state through `bun dist/server/index.js op --db <path>`. local runs support `FURL_SKIP_BEND=1` (using existing `src/generated/bend/` when `bend`/`lean` are absent) and `FURL_E2E_SPECS` / `FURL_E2E_BROWSERS` narrowing (invalid or empty filters fail; narrowed runs report that they are not a full pass).
 
 browser tests must exercise the implemented controls, focus, touch, stale-preview behavior and renderer against authoritative exact state. browser-engine and phone-emulation evidence does not replace target-browser and physical-device checks where required. the research WebGL viewer demonstrates a 3d boundary; it does not verify the eventual app's complete visual and interaction design.
 

@@ -1,6 +1,6 @@
 # harden property tests and playwright e2e to comply with verification law
 
-status: open
+status: done (`f48847a`, unpushed on `main`)
 
 furl lacks property-based sync tests and shares one server instance across all playwright e2e specs instead of verifying server state via cli `op` commands against a fresh server per test, diverging from [0003_verification.md](/Users/vistor/piwa/hall/laws/webapps/0003_verification.md).
 
