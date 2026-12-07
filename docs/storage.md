@@ -62,7 +62,7 @@ request delivery after a durable explicit save, on reconnection/startup and when
 
 startup requests persistent browser storage without waiting for the browser's decision.
 
-each build precaches its html shell, manifest, icons and emitted assets, including fonts, under the package version and a content hash. the active worker serves its own cached shell for client routes, keeping html and assets on the same build. sync, api, agent and mcp requests always go to the server.
+each build precaches its html shell, public files and emitted assets under the package version and a content hash. font precaching uses woff2. the active worker serves its own cached shell for client routes, keeping html and assets on the same build. sync, api, agent and mcp requests always go to the server.
 
 new workers install in the background. an update activates after all tabs controlled by the previous worker close and is used on the next launch. activation removes older furl shell caches. on an initial visit the worker starts controlling the page on the next navigation.
 

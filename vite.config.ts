@@ -4,29 +4,35 @@ import {join, relative, resolve, sep} from 'node:path';
 import {build, defineConfig, type Plugin} from 'vite';
 import {version} from './package.json' with {type: 'json'};
 
-const publicShell = [
-  '/', '/manifest.webmanifest', '/favicon.svg', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png',
-];
+async function filePaths(dir: string, base: string) {
+  const entries = await readdir(dir, {recursive: true, withFileTypes: true});
+  return entries.filter(file => file.isFile()).map(file =>
+    relative(base, join(file.parentPath, file.name)).split(sep).join('/'));
+}
 
 // Emit a root-scoped worker after Vite writes the HTML, public files and hashed assets.
 function serviceWorker(): Plugin {
   let worker: string;
+  let publicDir: string;
   return {
     name: 'furl-service-worker',
     apply: 'build',
     configResolved(config) {
       worker = resolve(config.root, 'src/sw.ts');
+      publicDir = config.build.copyPublicDir ? config.publicDir : '';
     },
     async writeBundle({dir = 'dist'}) {
       const dist = resolve(dir);
-      const files = await readdir(join(dist, 'assets'), {recursive: true, withFileTypes: true});
-      const assets = files.filter(file => file.isFile()).map(file =>
-        '/' + relative(dist, join(file.parentPath, file.name)).split(sep).join('/')).sort();
-      const precache = [...publicShell, ...assets];
+      const [publicFiles, assets] = await Promise.all([
+        publicDir ? filePaths(publicDir, publicDir) : [],
+        filePaths(join(dist, 'assets'), dist),
+      ]);
+      const files = [...new Set([...publicFiles, ...assets])].filter(file => !file.endsWith('.woff')).sort();
+      const precache = ['/', ...files.map(file => '/' + file.split('/').map(encodeURIComponent).join('/'))];
       const hash = createHash('sha256').update(await readFile(worker));
-      for (const path of precache) {
-        const contents = await readFile(join(dist, path === '/' ? 'index.html' : path));
-        hash.update(path).update('\0').update(createHash('sha256').update(contents).digest());
+      for (const file of ['index.html', ...files]) {
+        const contents = await readFile(join(dist, file));
+        hash.update(file).update('\0').update(createHash('sha256').update(contents).digest());
       }
       await build({
         configFile: false,
@@ -55,8 +61,8 @@ function devServiceWorker(): Plugin {
       server.middlewares.use('/sw.js', (_req, res) => {
         res.setHeader('Content-Type', 'text/javascript');
         res.setHeader('Cache-Control', 'no-cache');
-        // Take over immediately in dev so a production worker cannot keep serving an old build.
         res.end(`
+          // skipWaiting is dev-only so a stale production worker releases cached builds promptly.
           self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
           self.addEventListener('activate', event => event.waitUntil((async () => {
             await Promise.all((await caches.keys()).map(key => caches.delete(key)));

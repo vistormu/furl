@@ -1,7 +1,7 @@
 import {test, expect} from 'bun:test';
 import {mkdtemp, readdir, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join, resolve} from 'node:path';
+import {join, relative, resolve, sep} from 'node:path';
 import pkg from '../../package.json';
 
 const root = resolve(import.meta.dir, '../..');
@@ -50,15 +50,21 @@ test('docker bundle starts standalone and vite proxies live access', async()=>{
     expect(worker.headers.get('cache-control')).toBe('no-cache');
     const devScript = await worker.text();
     const cacheNames = new Set(['furl-shell-v2', 'furl-shell-prior-build']);
+    const handlers = new Map<string, (event: {waitUntil(work: Promise<unknown>): void}) => void>();
+    let skippedWaiting = false;
     let unregister = false;
-    let activate: Promise<unknown> | undefined;
     new Function('self', 'caches', devScript)({
-      addEventListener(type: string, handler: (event: unknown) => void) {
-        if (type === 'activate') handler({waitUntil: (work: Promise<unknown>) => { activate = work; }});
-      },
+      addEventListener: handlers.set.bind(handlers),
+      skipWaiting: async () => { skippedWaiting = true; },
       registration: {unregister: () => { unregister = true; }},
     }, {keys: () => [...cacheNames], delete: (key: string) => cacheNames.delete(key)});
-    await activate;
+    for (const type of ['install', 'activate']) {
+      let work: Promise<unknown> | undefined;
+      handlers.get(type)!({waitUntil: promise => { work = promise; }});
+      expect(work).toBeInstanceOf(Promise);
+      await work;
+    }
+    expect(skippedWaiting).toBe(true);
     expect(cacheNames.size).toBe(0);
     expect(unregister).toBe(true);
     expect((await fetch(`${origin}/mcp`,{method:'POST'})).status).toBe(401);
@@ -108,13 +114,20 @@ test('production build self-hosts fonts and precaches every shell file', async (
     await install;
     expect(cacheName).toMatch(/^furl-shell-\d+\.\d+\.\d+-[a-f0-9]{16}$/);
     expect(cacheName.startsWith(`furl-shell-${pkg.version}-`)).toBe(true);
-    const assets = (await readdir(join(dist, 'assets'), {recursive: true, withFileTypes: true}))
-      .filter(file => file.isFile()).map(file => file.parentPath.slice(dist.length) + '/' + file.name);
+    const fileURLs = async (dir: string, base: string) =>
+      (await readdir(dir, {recursive: true, withFileTypes: true})).filter(file => file.isFile()).map(file =>
+        '/' + relative(base, join(file.parentPath, file.name)).split(sep).map(encodeURIComponent).join('/'));
+    const publicFiles = await fileURLs(join(root, 'public'), join(root, 'public'));
+    const assets = await fileURLs(join(dist, 'assets'), dist);
+    const expectedFonts = [];
     for (const family of ['arimo', 'cousine', 'gelasio'])
-      expect(assets.some(path => path.includes(family) && path.endsWith('.woff2'))).toBe(true);
-    expect(paths.sort()).toEqual([
-      '/', '/manifest.webmanifest', '/favicon.svg', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', ...assets,
-    ].sort());
+      for (const subset of family === 'gelasio' ? ['latin', 'latin-ext'] : ['latin', 'latin-ext', 'greek'])
+        for (const weight of [400, 700])
+          for (const style of family === 'gelasio' ? ['normal', 'italic'] : ['normal'])
+            expectedFonts.push(`/assets/${family}-${subset}-${weight}-${style}`);
+    const fonts = paths.filter(path => path.endsWith('.woff2'));
+    expect(fonts.map(path => path.replace(/-(normal|italic)-[^.]+\.woff2$/, '-$1')).sort()).toEqual(expectedFonts.sort());
+    expect(paths.sort()).toEqual(['/', ...publicFiles, ...assets].filter(path => !path.endsWith('.woff')).sort());
   } finally {
     await rm(dist, {recursive: true, force: true});
   }

@@ -1,6 +1,68 @@
 import {strict as assert} from 'node:assert';
-import type {Page} from 'playwright';
+import type {BrowserContext, Page} from 'playwright';
 import {controlWithServiceWorker, NAV, ready} from './kit.mts';
+
+async function checkWorkerUpdate(context: BrowserContext, appURL: string) {
+  const worker = await fetch(new URL('/sw.js', appURL));
+  assert.ok(worker.ok);
+  let script = await worker.text();
+  // Serve two revisions of the built worker at the same origin. Only the cache version changes.
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(request) {
+      const {pathname} = new URL(request.url);
+      if (pathname === '/sw.js') return new Response(script, {
+        headers: {'Content-Type': 'text/javascript', 'Cache-Control': 'no-cache'},
+      });
+      if (pathname === '/') return new Response('<!doctype html><title>worker lifecycle</title>', {
+        headers: {'Content-Type': 'text/html'},
+      });
+      return fetch(new URL(pathname, appURL));
+    },
+  });
+  const observer = await context.newPage();
+  const client = await context.newPage();
+  const url = server.url.href;
+  try {
+    // The observer stays uncontrolled while the client installs and uses the first worker.
+    await observer.goto(url, NAV);
+    await observer.evaluate(async () => { await navigator.serviceWorker.register('/sw.js'); });
+    await observer.waitForFunction(async () => (await navigator.serviceWorker.ready).active?.state === 'activated');
+    await client.goto(url, NAV);
+    await client.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+    const [oldCache] = await client.evaluate(() => caches.keys());
+    assert.ok(oldCache && script.includes(oldCache));
+    const nextCache = oldCache + '-update';
+    script = script.replace(oldCache, nextCache);
+
+    await client.evaluate(async () => {
+      Reflect.set(window, 'initialController', navigator.serviceWorker.controller);
+      const registration = await navigator.serviceWorker.getRegistration();
+      await registration!.update();
+    });
+    await client.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.waiting?.state === 'installed');
+    assert.ok(await client.evaluate(() => {
+      const initial = Reflect.get(window, 'initialController');
+      return initial?.state === 'activated' && navigator.serviceWorker.controller === initial;
+    }), 'the new worker waits while the old worker controls the page');
+    assert.deepEqual((await client.evaluate(() => caches.keys())).sort(), [oldCache, nextCache].sort());
+
+    assert.equal(await observer.evaluate(() => navigator.serviceWorker.controller === null), true);
+    await client.close();
+    await observer.waitForFunction(async cache => {
+      const registration = await navigator.serviceWorker.getRegistration();
+      const keys = await caches.keys();
+      return registration?.active?.state === 'activated' && keys.length === 1 && keys[0] === cache;
+    }, nextCache);
+    await observer.goto(url, NAV);
+    assert.ok(await observer.evaluate(() => Boolean(navigator.serviceWorker.controller)));
+  } finally {
+    await client.close();
+    await observer.close();
+    await server.stop(true);
+  }
+}
 
 export default async function offline(page: Page, url: string, errors: string[]) {
   const context = page.context();
@@ -39,8 +101,9 @@ export default async function offline(page: Page, url: string, errors: string[])
         'italic 400 16px Gelasio', 'italic 700 16px Gelasio',
       ];
       const results = await Promise.all(fontStyles.map(async style => {
-        const faces = await document.fonts.load(style, style.includes('Cousine') ? 'Furl α' : 'Furl');
-        return faces.length > 0 && faces.every(face => face.status === 'loaded') ? null : style;
+        const gelasio = style.includes('Gelasio');
+        const faces = await document.fonts.load(style, gelasio ? 'Furl Ł' : 'Furl Ł α');
+        return faces.length === (gelasio ? 2 : 3) && faces.every(face => face.status === 'loaded') ? null : style;
       }));
       return results.filter(Boolean);
     });
@@ -50,4 +113,5 @@ export default async function offline(page: Page, url: string, errors: string[])
   }
   assert.deepEqual(externalRequests, []);
   assert.deepEqual(errors, []);
+  await checkWorkerUpdate(context, url);
 }
