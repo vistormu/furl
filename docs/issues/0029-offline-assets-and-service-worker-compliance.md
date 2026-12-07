@@ -1,6 +1,6 @@
 # make offline assets, persistence and service worker comply with webapp laws
 
-status: open
+status: done
 
 furl fetches google fonts externally, does not request persistent storage, and uses a service worker that activates mid-session without a dev-mode no-op worker, diverging from [0001_stack.md](/Users/vistor/piwa/hall/laws/webapps/0001_stack.md) and [0002_offline-and-sync.md](/Users/vistor/piwa/hall/laws/webapps/0002_offline-and-sync.md).
 
