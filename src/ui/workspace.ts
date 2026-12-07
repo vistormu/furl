@@ -235,7 +235,7 @@ export async function mountWorkspace(
   el(".cube-well").style.background = workspace.background;
   el(".cube-well").dataset.view = workspace.defaultView;
   renderer.setCameraView(D.getView(puzzle, workspace.defaultView).direction);
-  void document.fonts?.ready.then(() => renderer.refreshPatches());
+  void document.fonts?.load("700 16px Cousine", "Aα").then(() => renderer.refreshPatches()).catch(() => {});
 
   el<HTMLInputElement>("#piece-label").oninput = (e) => {
     const input = e.target as HTMLInputElement;

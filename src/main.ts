@@ -1,5 +1,13 @@
 import { StorageClient } from "./storage/index.ts";
 import { mountApp } from "./ui/app.ts";
+import "@fontsource/arimo/400.css";
+import "@fontsource/arimo/700.css";
+import "@fontsource/cousine/400.css";
+import "@fontsource/cousine/700.css";
+import "@fontsource/gelasio/400.css";
+import "@fontsource/gelasio/700.css";
+import "@fontsource/gelasio/400-italic.css";
+import "@fontsource/gelasio/700-italic.css";
 import "./styles/workspace.css";
 import "./styles/pages.css";
 
@@ -30,6 +38,11 @@ async function resetLocalState() {
 }
 
 await resetLocalState();
+try {
+  void navigator.storage?.persist?.().catch(() => {});
+} catch {
+  // Storage access can be disabled by the browser.
+}
 const app = document.getElementById("app")!;
 const storage = await new StorageClient(DATABASE).open();
 await mountApp(app, storage);

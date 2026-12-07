@@ -1,7 +1,8 @@
 import {test, expect} from 'bun:test';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {mkdtemp, readdir, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
+import pkg from '../../package.json';
 
 const root = resolve(import.meta.dir, '../..');
 function randomPort() {
@@ -43,6 +44,23 @@ test('docker bundle starts standalone and vite proxies live access', async()=>{
     await Bun.write(config,`import config from ${JSON.stringify(join(root,'vite.config.ts'))};\nexport default {...config, cacheDir:${JSON.stringify(join(dir,'vite-cache'))}};\n`);
     vite=Bun.spawn(['bun','node_modules/vite/bin/vite.js','--host','127.0.0.1','--port',String(vitePort),'--strictPort','--bypass-lock','--config',config,'--configLoader','native'],{cwd:root,env:{...process.env,FURL_API:url},stdout:'ignore',stderr:'pipe'});
     await ready(origin,vite);
+    const worker = await fetch(`${origin}/sw.js`);
+    expect(worker.status).toBe(200);
+    expect(worker.headers.get('content-type')).toContain('text/javascript');
+    expect(worker.headers.get('cache-control')).toBe('no-cache');
+    const devScript = await worker.text();
+    const cacheNames = new Set(['furl-shell-v2', 'furl-shell-prior-build']);
+    let unregister = false;
+    let activate: Promise<unknown> | undefined;
+    new Function('self', 'caches', devScript)({
+      addEventListener(type: string, handler: (event: unknown) => void) {
+        if (type === 'activate') handler({waitUntil: (work: Promise<unknown>) => { activate = work; }});
+      },
+      registration: {unregister: () => { unregister = true; }},
+    }, {keys: () => [...cacheNames], delete: (key: string) => cacheNames.delete(key)});
+    await activate;
+    expect(cacheNames.size).toBe(0);
+    expect(unregister).toBe(true);
     expect((await fetch(`${origin}/mcp`,{method:'POST'})).status).toBe(401);
     const socket=new WebSocket(`ws://127.0.0.1:${vitePort}/agent/browser`,{headers:{Origin:origin}} as any);
     try {
@@ -61,3 +79,48 @@ test('docker bundle starts standalone and vite proxies live access', async()=>{
     await rm(dir, {recursive: true, force: true});
   }
 }, 30000);
+
+test('production build self-hosts fonts and precaches every shell file', async () => {
+  const dist = await mkdtemp(join(tmpdir(), 'furl-shell-build-'));
+  try {
+    const build = Bun.spawnSync(['bun', 'run', 'build', '--outDir', dist], {cwd: root});
+    if (build.exitCode !== 0) throw new Error(build.stderr.toString());
+    const html = await Bun.file(join(dist, 'index.html')).text();
+    expect(html).not.toMatch(/<link\b[^>]*fonts\.(?:googleapis|gstatic)\.com/i);
+
+    const script = await Bun.file(join(dist, 'sw.js')).text();
+    expect(script).not.toMatch(/skipWaiting|clients\s*\.\s*claim/);
+    const origin = 'https://furl.test';
+    const paths: string[] = [];
+    let cacheName = '';
+    let install: Promise<unknown> | undefined;
+    new Function('self', 'caches', script)({
+      location: {origin},
+      addEventListener(type: string, handler: (event: unknown) => void) {
+        if (type === 'install') handler({waitUntil: (work: Promise<unknown>) => { install = work; }});
+      },
+    }, {
+      open(name: string) {
+        cacheName = name;
+        return {addAll: (requests: Request[]) => paths.push(...requests.map(request => new URL(request.url).pathname))};
+      },
+    });
+    await install;
+    expect(cacheName).toMatch(/^furl-shell-\d+\.\d+\.\d+-[a-f0-9]{16}$/);
+    expect(cacheName.startsWith(`furl-shell-${pkg.version}-`)).toBe(true);
+    const assets = (await readdir(join(dist, 'assets'), {recursive: true, withFileTypes: true}))
+      .filter(file => file.isFile()).map(file => file.parentPath.slice(dist.length) + '/' + file.name);
+    for (const family of ['arimo', 'cousine', 'gelasio'])
+      expect(assets.some(path => path.includes(family) && path.endsWith('.woff2'))).toBe(true);
+    expect(paths.sort()).toEqual([
+      '/', '/manifest.webmanifest', '/favicon.svg', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', ...assets,
+    ].sort());
+  } finally {
+    await rm(dist, {recursive: true, force: true});
+  }
+}, 30000);
+
+test('client startup requests persistent storage', async () => {
+  const main = await Bun.file(join(root, 'src/main.ts')).text();
+  expect(main).toMatch(/navigator\.storage\?\.persist\?\.\(\)/);
+});

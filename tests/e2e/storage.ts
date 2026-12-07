@@ -1,15 +1,15 @@
 import {strict as assert} from 'node:assert';
 import type {Page} from 'playwright';
-import { NAV } from './kit.mts';
+import { controlWithServiceWorker, NAV } from './kit.mts';
 export default async function(page:Page,url:string,errors:string[]){
   const bundle=await Bun.build({entrypoints:['src/storage/index.ts'],target:'browser',minify:false});
   const code=await bundle.outputs[0]!.text();
   // Run the production adapter in the actual browser without adding a test API to the app.
   const script=code.replace(/export\s*\{[^}]*\};?\s*$/,'')+'\nwindow.StorageClient=StorageClient;';
-  await page.goto(url, NAV);await page.addScriptTag({content:script});
+  await page.goto(url, NAV);
+  await controlWithServiceWorker(page);
+  await page.addScriptTag({content:script});
   const name=`storage-${crypto.randomUUID()}`,id=crypto.randomUUID();
-  await page.evaluate(async()=>{await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;});
-  await page.waitForFunction(()=>Boolean(navigator.serviceWorker.controller));
   await page.context().setOffline(true);
   await page.evaluate(async({name,id})=>{
     const C=(window as any).StorageClient,c=await new C(name,'',false).open();(window as any).client=c;

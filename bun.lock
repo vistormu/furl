@@ -5,6 +5,9 @@
     "": {
       "name": "furl",
       "dependencies": {
+        "@fontsource/arimo": "5.3.1",
+        "@fontsource/cousine": "5.3.1",
+        "@fontsource/gelasio": "5.3.1",
         "@modelcontextprotocol/sdk": "1.32.2",
         "hono": "^4.13.23",
         "three": "0.170.0",
@@ -22,6 +25,12 @@
   },
   "packages": {
     "@cubing/lazy-promise": ["@cubing/lazy-promise@0.1.3", "", {}, "sha512-WVnnVWnmX2W4GvBTk496JP4EHi9JLxtVT2WpdbgRuUN8OXpEu5AMCY1AJPj2NTeiUe/hf8bit8Y6QAyXjMorZw=="],
+
+    "@fontsource/arimo": ["@fontsource/arimo@5.3.1", "", {}, "sha512-lmRWOGRXT8x7GdxZF0OGdxVNyRdwhXWn9ovwkW5qiFacvBSbNqOdvdyaZU7T4OtTNEBctjoowK49ZNoyqWsOMA=="],
+
+    "@fontsource/cousine": ["@fontsource/cousine@5.3.1", "", {}, "sha512-uwmubVPWWAgbwvanGrzApCdO51/jZeoHZ54rS7AFMXPgqYA+OD3Atq3IzT8UOoB6IsdzrwltX7Dsc59X+L5AiA=="],
+
+    "@fontsource/gelasio": ["@fontsource/gelasio@5.3.1", "", {}, "sha512-ZYEJaVp8K7Dj3iz9erCMfNYxMtXUWUSineYCKYVI78feNPxT8vqqOUUVlEmoQnFs0Br+FFDvlUeVRKuGdshd8A=="],
 
     "@hono/node-server": ["@hono/node-server@2.1.11", "", { "peerDependencies": { "hono": "^4 || ^5.0.0-0" } }, "sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog=="],
 

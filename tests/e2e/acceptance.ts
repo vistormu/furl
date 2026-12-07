@@ -3,7 +3,7 @@
 import {strict as assert} from 'node:assert';
 import type {Browser, Page} from 'playwright';
 import {applyMoves, compileComposerText, SOLVED_3X3, statesEqual} from '../../src/domain/index.ts';
-import {App, isMobile, press, uniqueName, until} from './kit.mts';
+import {App, controlWithServiceWorker, isMobile, press, uniqueName, until} from './kit.mts';
 
 const finalState = (turns: string) => {
   const result = compileComposerText(turns);
@@ -553,11 +553,7 @@ export default async function acceptance(page: Page, url: string, errors: string
 
   await section('15 offline edit, play, analyze and save; reconnect synchronizes, drafts stay local', async () => {
     await app.reload();
-    await page.evaluate(async () => { await navigator.serviceWorker.ready; });
-    await until('service worker controls the page', () => page.evaluate(() => !!navigator.serviceWorker.controller), Boolean, 15000).catch(async () => {
-      await app.reload();
-      await until('service worker controls the page', () => page.evaluate(() => !!navigator.serviceWorker.controller), Boolean, 15000);
-    });
+    await controlWithServiceWorker(page);
     await reset(app);
     await page.context().setOffline(true);
     try {

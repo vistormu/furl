@@ -17,10 +17,15 @@ export async function until<T>(what: string, probe: () => Promise<T>, accept: (v
   }
 }
 
-/** The suite must not depend on the public internet: decorative webfonts may hang, so navigation waits for the document, not the load event. */
 export const NAV = {waitUntil: 'domcontentloaded'} as const;
 
 export const ready = (page: Page) => page.waitForSelector('#app[data-ready="true"]');
+
+export async function controlWithServiceWorker(page: Page) {
+  await page.waitForFunction(async () => (await navigator.serviceWorker.ready).active?.state === 'activated');
+  if (!await page.evaluate(() => Boolean(navigator.serviceWorker.controller))) await page.reload(NAV);
+  await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+}
 
 export class App {
   constructor(readonly page: Page, readonly url: string) {}
