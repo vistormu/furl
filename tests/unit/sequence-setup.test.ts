@@ -1,10 +1,11 @@
 // `---` setup separator (docs/language.md) and slugified library lookup for guide embeds.
 import {describe, expect, test} from 'bun:test';
 import {
-  BUDGETS, compileComposerText, compileLibrary, composerSource, CUBE_3X3X3, createPlaybackState, editValid, formatMoves, invertMoves,
-  mirrorMoves, parseComposerText, reset, resolveLibrarySlug, scrub, slugifyName, splitSequenceSections, tokenizeForHighlight,
-  type CompileResult, type SequenceSource,
+  analyzeMovesEffect, BUDGETS, compileComposerText, compileLibrary, composerSource, CUBE_3X3X3, createPlaybackState, defaultCatalog,
+  editValid, formatMoves, invertMoves, MIXUP_3X3X3, MIXUP_WIDTH, mirrorMoves, parseComposerText, reset, resolveLibrarySlug, scrub,
+  slugifyName, splitSequenceSections, tokenizeForHighlight, resolveWorkspaceMoves, type CompileResult, type Move, type PuzzleState, type SequenceSource,
 } from '../../src/domain/index.ts';
+import {PrivateStore} from '../../src/mcp/store.ts';
 import {entryText} from '../../src/ui/helpers.ts';
 import type {Entry} from '../../src/storage/index.ts';
 
@@ -214,5 +215,77 @@ describe('resolveLibrarySlug', () => {
       const r = resolveLibrarySlug(entries, ref);
       expect(r.ok ? '' : r.code).toBe('unresolved-name');
     }
+  });
+});
+
+describe('state-dependent puzzles', () => {
+  const P = MIXUP_3X3X3;
+  const physical = (moves: Move[]) => resolveWorkspaceMoves(P, P.defaultPrimitives, P.defaultView, moves);
+  // `s` is blocked right after `m` from solved, but legal once the `m'` setup is undone by `m`
+  const compiled = compileComposerText("m'\n---\nm s", [], [], {catalog: defaultCatalog(P)});
+  if (!compiled.ok) throw new Error(JSON.stringify(compiled.errors));
+  const result = {setup: physical(compiled.setup), moves: physical(compiled.moves)};
+  const start = P.applyMoves(P.solvedState(), result.setup);
+  const shown = P.applyMoves(start, result.moves);
+  test('main is legal after setup though not from solved', () => {
+    expect(() => P.applyMoves(P.solvedState(), result.moves)).toThrow();
+  });
+  test('analytics is the main effect from the post-setup state to the displayed state', () => {
+    // slot effect start -> shown: which start slot each shown piece came from, and its orientation change
+    const relative: Record<string, {pieces: number[]; orientation: number[]}> = {};
+    for (const [orbit, width] of Object.entries(MIXUP_WIDTH)) {
+      const from = start[orbit]!, to = shown[orbit]!;
+      const pieces = to.pieces.map(piece => from.pieces.indexOf(piece));
+      relative[orbit] = {pieces, orientation: to.orientation.map((o, slot) => (o - from.orientation[pieces[slot]!]! + width) % width)};
+    }
+    const analysis = analyzeMovesEffect(P, result.moves);
+    expect(analysis).toEqual(P.analyzeEffect(relative as PuzzleState));
+    expect(analysis.identity).toBe(false);
+    for (let cursor = 0; cursor <= result.moves.length; cursor++) expect(() => analyzeMovesEffect(P, result.moves.slice(0, cursor))).not.toThrow();
+  });
+});
+
+describe('MCP tools', () => {
+  test('apply_sequence plays setup first, starts playback after it and checks blocked turns against the true state', () => {
+    const store = new PrivateStore();
+    const call = (name: string, args: object) => store.call(name as never, args) as {result?: any; error?: any};
+    const s = call('create_session', {request_id: 'c', source: {puzzle_id: 'mixup-3x3x3'}}).result;
+    const applied = call('apply_sequence', {target: s.target, expected_revision: s.revision, request_id: 'a', expression: "m'\n---\nm s"});
+    expect(applied.error).toBeUndefined();
+    expect(applied.result.turns).toBe(2);
+    const session = store.sessions.get(s.target)!;
+    const P = MIXUP_3X3X3;
+    const setup = compileComposerText("m'", [], [], {catalog: defaultCatalog(P)});
+    if (!setup.ok) throw new Error('compile failed');
+    expect(session.start).toEqual(P.applyMoves(P.solvedState(), resolveWorkspaceMoves(P, P.defaultPrimitives, P.defaultView, setup.moves)));
+    expect(session.state).toEqual(MIXUP_3X3X3.applyMoves(session.start, session.moves));
+    expect([session.playback.cursor, session.playback.length]).toEqual([2, 2]);
+    // a turn blocked in main after the setup is reported with its index over setup then main
+    const fresh = call('create_session', {request_id: 'd', source: {puzzle_id: 'mixup-3x3x3'}}).result;
+    const blocked = call('apply_sequence', {target: fresh.target, expected_revision: fresh.revision, request_id: 'b', expression: 'R\n---\nm s'});
+    expect(blocked.error).toMatchObject({code: 'blocked_turn', index: 2});
+    const inSetup = call('apply_sequence', {target: fresh.target, expected_revision: fresh.revision, request_id: 'e', expression: 'm s\n---\nR'});
+    expect(inSetup.error).toMatchObject({code: 'blocked_turn', index: 1});
+  });
+  test('evaluate_sequences applies each candidate setup before its main turns', () => {
+    const store = new PrivateStore();
+    const r = (store.call('evaluate_sequences', {puzzle: 'mixup-3x3x3', sequences: ["m'\n---\nm s", 'm s', "R U F\n---\nF' U' R'"]}) as any).result;
+    expect(r.results.map((x: any) => x.ok)).toEqual([true, false, true]);
+    expect(r.results[0].turns).toBe(2);
+    expect(r.results[2]).toMatchObject({turns: 3, solved: true});
+  });
+});
+
+describe('length guard', () => {
+  test('an oversized expression is rejected before the separator split', () => {
+    const big = 'R '.repeat(BUDGETS.expressionUnits / 2) + '\n---\nU';
+    const e = errors(compileLibrary([{id: 'a', expression: big}], 'a'))[0]!;
+    expect([e.code, e.start, e.end]).toEqual(['text-too-long', BUDGETS.expressionUnits, big.length]);
+  });
+});
+
+describe('separator padding', () => {
+  test('any whitespace the lexer skips may pad ---, NBSP included', () => {
+    expect(ok(compile('R\n --- \nU'))).toEqual({setup: 'R', main: 'U'});
   });
 });

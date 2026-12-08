@@ -333,6 +333,7 @@ export const MIXUP_3X3X3: PuzzleDefinition = Object.freeze({
   heroSequence: "m' R U R' U' m'",
   solvedState: () => SOLVED_MIXUP,
   applyMoves: applyMovesMixup,
+  applyMovesUnchecked: (state, moves) => moves.reduce(applyOne, state),
   checkMove: checkMoveMixup,
   analyzeEffect: analyzeEffectMixup,
   simplifyMoves: simplifyMixup,

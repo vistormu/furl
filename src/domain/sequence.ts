@@ -136,7 +136,15 @@ export function compileLibrary(library: readonly SequenceSource[], activeId: str
 
   const errors: SequenceError[] = [];
   const sections = new Map<string, SequenceSections>();
+  // the budget guards the bend splitter too, so an oversized text never reaches it; the error is reported where the
+  // expression would have been parsed, keeping the diagnostic order
+  const oversized = new Map<string, SequenceError>();
   for (const {source} of reachable) {
+    if (source.expression.length > BUDGETS.expressionUnits) {
+      oversized.set(source.id, fail('text-too-long', source.id, BUDGETS.expressionUnits, source.expression.length, `an expression is limited to ${BUDGETS.expressionUnits} UTF-16 units`));
+      sections.set(source.id, {setup: '', main: '', extraSeparators: []});
+      continue;
+    }
     const split = splitSequenceSections(source.expression);
     sections.set(source.id, split);
     for (const extra of split.extraSeparators)
@@ -194,6 +202,8 @@ export function compileLibrary(library: readonly SequenceSource[], activeId: str
   }
   const roots: {entry: Entry; value: Data}[] = [];
   for (const entry of reachable) {
+    const tooLong = oversized.get(entry.source.id);
+    if (tooLong) { errors.push(tooLong); continue; }
     const {setup, main, separator} = sections.get(entry.source.id)!;
     // only the main section is the saved binding a `$ref` expands to; a setup is still validated
     const value = lower(entry.source.id, entry.index, main, 0);

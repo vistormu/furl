@@ -529,7 +529,7 @@ export async function mountWorkspace(
       renderer.setPlaying(state.playing);
       renderer.setAnalytics(
         state.tab === "analytics"
-          ? { analysis: puzzle.analyzeEffect(puzzle.applyMoves(puzzle.solvedState(), moves.slice(0, state.cursor))) }
+          ? { analysis: D.analyzeMovesEffect(puzzle, moves.slice(0, state.cursor)) }
           : null,
       );
     }

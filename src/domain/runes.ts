@@ -17,7 +17,7 @@ function runeKind(char: string): Data {
 
 function lineKind(char: string): string {
   if (char === '\n' || char === '\r') return 'NewlineChar';
-  if (char === ' ' || char === '\t') return 'BlankChar';
+  if (/\s/u.test(char)) return 'BlankChar'; // the same whitespace the lexer skips (NBSP included)
   if (char === '$') return 'DollarChar';
   if (/[\p{L}_]/u.test(char)) return 'NameStartChar';
   if (char === '-') return 'DashChar';

@@ -10,6 +10,11 @@ type Session = {id:string,puzzleId:string,revision:string,state:PuzzleState,star
 type Receipt = {payload:string,outcome:Record<string,unknown>};
 class Failure extends Error {constructor(readonly detail:Record<string,unknown>){super(String(detail.message));}}
 const fail = (code:string,message:string,fields={}) : never => {throw new Failure({code,message,...fields});};
+/** Physical setup and main turns of a compiled sequence (a `---` line splits them; setup is empty without one). */
+const physical=(p:PuzzleDefinition,compiled:{moves:Move[];setup:Move[]})=>({
+ setup:resolveWorkspaceMoves(p,p.defaultPrimitives,p.defaultView,compiled.setup),
+ main:resolveWorkspaceMoves(p,p.defaultPrimitives,p.defaultView,compiled.moves),
+});
 const canonical = (v:unknown):string => JSON.stringify(v,(_k,x)=>x && typeof x==='object' && !Array.isArray(x)?Object.fromEntries(Object.entries(x).sort(([a],[b])=>a.localeCompare(b))):x);
 export class PrivateStore {
  sessions = new Map<string,Session>();
@@ -70,10 +75,11 @@ export class PrivateStore {
  run(p:PuzzleDefinition,from:PuzzleState,expression:string):{error?:string;diagnostics?:unknown;index?:number;move?:Move;reason?:string;state?:PuzzleState;turns?:number}{
   const compiled=compileSequence({id:'',expression,locals:[]},[],{catalog:defaultCatalog(p)});
   if(!compiled.ok){const d=compiled.errors[0];return {error:'invalid sequence'+(d?`: ${d.message} at ${d.start}-${d.end}`:''),diagnostics:compiled.errors};}
-  const moves=resolveWorkspaceMoves(p,p.defaultPrimitives,p.defaultView,compiled.moves);
-  const valid=validateMoves(p,moves,from);
+  // setup turns play first, so a turn in setup or main is checked against the state it really meets; `index` counts both
+  const {setup,main}=physical(p,compiled);
+  const valid=validateMoves(p,[...setup,...main],from);
   if(!valid.ok)return {error:`blocked turn ${valid.index}: ${valid.reason}`,index:valid.index,move:valid.move,reason:valid.reason};
-  return {state:p.applyMoves(from,moves),turns:moves.length};
+  return {state:p.applyMoves(p.applyMoves(from,setup),main),turns:main.length};
  }
  meta(s:Session){return {target:s.id,workspace_id:s.id,puzzle_id:s.puzzleId,active_entry_id:null,revision:s.revision};}
  execute(name:Tool,a:any):unknown {
@@ -95,10 +101,11 @@ export class PrivateStore {
   if(name==='close_session'){this.sessions.delete(s.id);return {target:s.id,closed:true,receipt:{request_id:a.request_id}};}
   const compiled=compileSequence({id:s.id,expression:a.expression,locals:a.bindings??[]},[],{catalog:defaultCatalog(p)});
   if(!compiled.ok)return fail('invalid_sequence','sequence compilation failed',{diagnostics:compiled.errors});
-  const moves=resolveWorkspaceMoves(p,p.defaultPrimitives,p.defaultView,compiled.moves);
-  const valid=validateMoves(p,moves,s.state);
+  // the setup sets the playback start; playback then steps through the main turns only. `index` counts setup then main turns
+  const {setup,main:moves}=physical(p,compiled);
+  const valid=validateMoves(p,[...setup,...moves],s.state);
   if(!valid.ok)fail('blocked_turn','puzzle blocks this turn',{index:valid.index,move:valid.move,reason:valid.reason});
-  s.start=s.state;s.state=p.applyMoves(s.state,moves);s.moves=moves;s.expression=a.expression;s.bindings=a.bindings??[];
+  s.start=p.applyMoves(s.state,setup);s.state=p.applyMoves(s.start,moves);s.moves=moves;s.expression=a.expression;s.bindings=a.bindings??[];
   s.playback=scrub(editValid(s.playback,moves.length),moves.length);s.revision=crypto.randomUUID();
   return {...this.meta(s),receipt:{request_id:a.request_id},turns:moves.length};
  }
