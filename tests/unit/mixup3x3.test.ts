@@ -750,6 +750,14 @@ describe('mixup 3×3×3', () => {
       expect([...kinds].sort()).toEqual(['cycle', 'flip', 'rotation', 'twist']);
     });
 
+    test('a single m seen from the default view draws its visible middle marks', () => {
+      // the default camera looks from (1,1,1); the ring of eight wraps behind the cube, the visible centre and ridge marks remain
+      const camera = new THREE.Vector3(1, 1, 1).normalize().multiplyScalar(9.3);
+      const items = spec.computeOverlay(P.analyzeEffect(play('m')), new Set(), camera);
+      expect(items.some(item => item.kind === 'cycle')).toBe(false);
+      expect(items.map(item => (item.kind === 'cycle' ? '' : item.id)).sort()).toEqual(['MIDDLES:0', 'MIDDLES:6', 'MIDDLES:8']);
+    });
+
     test('overlay samples stay out of every rendered piece body on a shape-shifted puzzle', () => {
       const cameras = [new THREE.Vector3(8, 8, 8), new THREE.Vector3(-8, 8, 8), new THREE.Vector3(8, 8, -8), new THREE.Vector3(-8, 8, -8), new THREE.Vector3(8, -8, 8), new THREE.Vector3(-8, -8, -8), new THREE.Vector3(0, 10, 3)];
       let ridgeSamples = 0;

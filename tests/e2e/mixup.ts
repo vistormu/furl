@@ -86,7 +86,11 @@ export default async function mixupCube(page: Page, url: string, errors: string[
   assert.match(picked, /^(CORNERS|MIDDLES):\d+\/[UDRLFB]$/);
   assert.deepEqual(JSON.parse((await app.cube.getAttribute('data-cube'))!), expected('m'));
 
-  // analytics draws the ring of eight slots that `m` turned
+  // the picked sticker belongs to a corner `m` leaves alone; while it is locked, analytics hides every other path,
+  // so clicking the same sticker again unlocks it before analytics draws what `m` turned
+  const box = (await app.cube.boundingBox())!;
+  await app.cube.click({position: {x: Math.round(box.width * 0.5), y: Math.round(box.height * 0.5)}});
+  await until('selection cleared', () => page.getByTestId('piece-swatches').getAttribute('data-sticker-id'), id => id === null);
   await app.analyticsAtEnd();
   await until('overlay drawn', () => app.overlayKinds(), k => k.length > 0);
   await app.setAnalytics(false);
