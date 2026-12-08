@@ -1,6 +1,6 @@
 import * as D from '../domain/index.ts';
 import type {CameraStep} from '../renderer/index.ts';
-import {createWorkspace, deleteWorkspace, putWorkspace, type Workspace} from '../storage/index.ts';
+import {createWorkspace, deleteWorkspace, putWorkspace, restoreWorkspace, type Workspace} from '../storage/index.ts';
 import type {Page, PageContext} from './app.ts';
 import {hexToHsv, hsvToHex, isHex, PRESET_BACKGROUNDS, type Hsv} from './colors.ts';
 
@@ -125,8 +125,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
       ctx.navigate('/collection');
       if (removed)
         ctx.undo.show('workspace deleted', () => {
-          putWorkspace(removed.workspace, removed.index);
-          ctx.refresh();
+          void restoreWorkspace(removed).then(() => ctx.refresh());
         });
     };
     actions.append(reset, del);
