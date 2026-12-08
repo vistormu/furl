@@ -266,5 +266,40 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
     assert.equal(await app.step(), '03/04');
     if (prevViewport) await page.setViewportSize(prevViewport);
   }
+  const nav = page.getByRole('navigation', {name: 'Main navigation'});
+  const guidesLink = nav.getByRole('link', {name: 'guides', exact: true});
+  const agentsLink = nav.getByRole('link', {name: 'agents', exact: true});
+  const githubLink = nav.getByRole('link', {name: 'GitHub', exact: true});
+  assert.equal(await guidesLink.getAttribute('href'), '/guides');
+  assert.equal(await agentsLink.getAttribute('href'), '/agents');
+  assert.match((await githubLink.getAttribute('href'))!, /^https:\/\/github\.com\//);
+  for (const link of [guidesLink, agentsLink, githubLink])
+    assert.ok(ringOk(await ringAfterTab(link)), 'navbar link has visible keyboard focus');
+
+  await guidesLink.press('Enter');
+  await page.getByRole('region', {name: 'guides', exact: true}).waitFor();
+  await page.getByRole('combobox', {name: 'workspace', exact: true}).focus();
+  await page.keyboard.press(tabKey);
+  const newGuide = app.button('+ new guide');
+  assert.equal(await newGuide.evaluate(e => document.activeElement === e), true);
+  await page.keyboard.press('Enter');
+
+  const tabs = page.getByRole('tablist', {name: 'Guide view', exact: true});
+  const edit = tabs.getByRole('tab', {name: 'edit', selected: true});
+  await edit.waitFor();
+  assert.ok(ringOk(await ringAfterTab(edit)), 'selected guide tab has visible keyboard focus');
+  const markdown = page.getByRole('textbox', {name: 'Guide markdown', exact: true});
+  await page.keyboard.press(tabKey);
+  assert.equal(await markdown.evaluate(e => document.activeElement === e), true);
+  await markdown.fill('# Keyboard guide');
+  await edit.focus();
+  await page.keyboard.press('ArrowLeft');
+  const read = tabs.getByRole('tab', {name: 'read', selected: true});
+  assert.equal(await read.evaluate(e => document.activeElement === e), true);
+  assert.equal(await tabs.getByRole('tab', {name: 'edit', selected: false}).getAttribute('tabindex'), '-1');
+  await page.getByRole('tabpanel', {name: 'read'}).getByRole('heading', {name: 'Keyboard guide'}).waitFor();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await edit.evaluate(e => document.activeElement === e), true);
+  assert.equal(await page.getByRole('tabpanel', {name: 'edit'}).getByRole('textbox', {name: 'Guide markdown'}).inputValue(), '# Keyboard guide');
   assert.deepEqual(errors, []);
 }

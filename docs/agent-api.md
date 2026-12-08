@@ -94,7 +94,7 @@ the hosted endpoint exposes `write_sequence`, `open_sequence`, `delete_sequence`
 
 retry an uncertain write with the same request id and body. the mcp client uses that id as the command id, and the relay sends the retry to the original tab while it remains connected so the browser can replay its receipt. a timeout or tab loss after dispatch returns `outcome_unknown`; it does not mean the write failed. a revision conflict carries the latest revision. observe connections receive `access_denied` for writes without losing the connection. write results preserve the browser's receipt and report local save separately from pending sync.
 
-the hosted endpoint publishes sixteen tools: the twelve live tools, `create_session`, `apply_sequence`, `close_session` and `evaluate_sequences`.
+the hosted endpoint publishes twenty-one tools. these include seventeen live tools (five for guides), plus `create_session`, `apply_sequence`, `close_session` and `evaluate_sequences`.
 
 `create_workspace({ puzzle_id, name?, open?, request_id? })` saves a workspace with puzzle defaults and optionally opens it. blank names use the puzzle default. the result includes `workspace_id`, `target`, `puzzle_id`, `name`, `revision` and `active_entry_id`. unknown puzzles return `invalid_input`. `delete_workspace({ target, request_id? })` deletes a saved workspace and returns `workspace_id`, `target` and `deleted: true`. deleting the workspace currently displayed returns the tab to the collection. unknown and private targets return `unknown_id`. both tools require edit access and replay the original result for the same request id and inputs.
 

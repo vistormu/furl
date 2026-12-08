@@ -59,7 +59,7 @@ function openGuide(path:string, mode:'read'|'edit') {
   if(mode==='edit')return;
   // The guide page selects edit for its untitled seed, even without the edit query.
   const watcher=new MutationObserver(()=>{
-    if(location.pathname!==path){watcher.disconnect();return;}
+    if(location.pathname!==path){watcher.disconnect();clearTimeout(timeout);return;}
     const read=document.querySelector<HTMLButtonElement>('#guide-tab-read[aria-selected]');
     if(!read)return;
     watcher.disconnect();

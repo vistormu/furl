@@ -1,6 +1,6 @@
 import {strict as assert} from 'node:assert';
 import type {BrowserContext, Page} from 'playwright';
-import {controlWithServiceWorker, NAV, ready} from './kit.mts';
+import {App, controlWithServiceWorker, NAV, ready} from './kit.mts';
 
 async function checkWorkerUpdate(context: BrowserContext, appURL: string) {
   const worker = await fetch(new URL('/sw.js', appURL));
@@ -92,10 +92,26 @@ export default async function offline(page: Page, url: string, errors: string[])
     Object.defineProperty(window, 'storagePersistenceRequested', {get: () => requested});
   });
 
-  await page.goto(url, NAV);
+  await page.goto(new URL('/collection', url).href, NAV);
   await ready(page);
   assert.equal(await page.evaluate(() => Reflect.get(window, 'storagePersistenceRequested')), true);
   await controlWithServiceWorker(page);
+
+  const app = await new App(page, url).open();
+  const guidesURL = new URL('/guides', url).href;
+  await page.goto(guidesURL, NAV);
+  await app.button('+ new guide').click();
+  const editor = page.getByRole('textbox', {name: 'Guide markdown'});
+  const initial = '# Offline guide\n\nAvailable without a connection.';
+  const edited = '# Edited offline\n\nSaved without a connection.';
+  await editor.fill(initial);
+  const guideURL = new URL(new URL(page.url()).pathname, url).href;
+  await app.tab('read').click();
+  await page.getByRole('heading', {name: 'Offline guide', exact: true}).waitFor();
+  const nav = page.getByRole('navigation', {name: 'Main navigation'});
+  const guidesLink = nav.getByRole('link', {name: 'guides', exact: true});
+  await guidesLink.click();
+  await page.getByRole('link', {name: /^Offline guide/}).waitFor();
 
   await context.setOffline(true);
   try {
@@ -117,6 +133,24 @@ export default async function offline(page: Page, url: string, errors: string[])
       return results.filter(Boolean);
     });
     assert.deepEqual(unavailable, [], 'all self-hosted font faces load offline');
+
+    assert.ok((await page.goto(guidesURL, NAV))?.ok(), 'the offline guides index returns the shell');
+    await page.getByRole('link', {name: /^Offline guide/}).waitFor();
+    assert.ok((await page.goto(guideURL, NAV))?.ok(), 'the offline guide deep link returns the shell');
+    await page.getByRole('tabpanel', {name: 'read'}).getByText('Available without a connection.').waitFor();
+    await app.tab('edit').click();
+    assert.equal(await editor.inputValue(), initial);
+    await editor.fill(edited);
+    await app.tab('read').click();
+    await page.getByRole('heading', {name: 'Edited offline', exact: true}).waitFor();
+    await guidesLink.click();
+    await page.getByRole('link', {name: /^Edited offline/}).waitFor();
+
+    await page.reload(NAV);
+    await page.getByRole('link', {name: /^Edited offline/}).click();
+    await page.getByRole('tabpanel', {name: 'read'}).getByText('Saved without a connection.').waitFor();
+    await app.tab('edit').click();
+    assert.equal(await editor.inputValue(), edited);
   } finally {
     await context.setOffline(false);
   }

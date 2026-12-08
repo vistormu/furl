@@ -1,6 +1,6 @@
 # create structured guides for a puzzle from library sequences
 
-status: ready for implementation (contracts & figma settled)
+status: closed
 
 a flat sequence library is hard to read as a solving guide or reference.
 

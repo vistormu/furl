@@ -49,6 +49,8 @@ function diagnosticHtml(source: string, d: D.GuideEmbedDiagnostic): string {
   </div>`;
 }
 
+type LiveView = {readonly host: HTMLElement; readonly renderer: D.PuzzleRenderer};
+
 type Embed = {
   readonly box: HTMLElement;
   readonly well: HTMLElement;
@@ -58,7 +60,7 @@ type Embed = {
   playing: boolean;
   speed: number;
   token: number;
-  renderer: D.PuzzleRenderer | null;
+  live: LiveView | null;
   still: Snapshot | null;
   paint(): void;
 };
@@ -92,39 +94,59 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
     }
   };
   const snapshot = (e: Embed) => {
-    if (e.renderer || e.still) return;
+    if (e.live || e.still) return;
     e.still = snapshotter.render({
       puzzle: puzzle!, state: shown(e), viewId: workspace.defaultView,
       width: Math.max(1, e.well.clientWidth), height: Math.max(1, e.well.clientHeight), analysis: analysis(e),
     });
     showStill(e);
   };
-  const demote = (e: Embed) => {
-    const r = e.renderer;
-    if (!r) return;
+  const demote = (e: Embed): LiveView | undefined => {
+    const view = e.live;
+    if (!view) return;
+    const r = view.renderer;
     e.token++;
     e.playing = false;
     try {
       r.renderNow();
       e.still = {image: r.canvas.toDataURL('image/png'), overlay: overlayImage(r.overlay, e.well.clientWidth, e.well.clientHeight)};
     } catch { e.still = null; }
-    r.dispose();
-    e.renderer = null;
+    r.resetInteraction();
+    view.host.remove();
+    e.live = null;
     e.well.classList.remove('is-live');
     showStill(e);
     e.paint();
+    return view;
   };
   const promote = (e: Embed) => {
-    for (const old of pool.acquire(e)) demote(old);
-    if (e.renderer) return;
-    try {
-      e.renderer = puzzle!.createRenderer({container: e.well, state: shown(e)});
-    } catch { pool.release(e); return; }
-    e.renderer.setCameraView(D.getView(puzzle!, workspace.defaultView).direction);
-    e.renderer.setAnalytics(e.compiled.kind === 'result' ? {analysis: analysis(e)!} : null);
+    const [old] = pool.acquire(e);
+    if (e.live) return;
+    // Keep the evicted renderer's context alive and move its host into the new well.
+    // WebKit can count recently retired contexts against the limit during rapid scrolling.
+    const reuse = old && demote(old);
+    if (reuse) {
+      e.well.append(reuse.host);
+      e.live = reuse;
+    } else {
+      const host = document.createElement('div');
+      host.style.cssText = 'position:absolute;inset:0';
+      e.well.append(host);
+      try {
+        e.live = {host, renderer: puzzle!.createRenderer({container: host, state: shown(e)})};
+      } catch {
+        host.remove();
+        pool.release(e);
+        return;
+      }
+    }
+    const {renderer} = e.live;
+    renderer.setState(shown(e));
+    renderer.setCameraView(D.getView(puzzle!, workspace.defaultView).direction);
+    renderer.setAnalytics(e.compiled.kind === 'result' ? {analysis: analysis(e)!} : null);
     e.well.querySelectorAll('img.well-still').forEach(img => img.remove());
     e.well.classList.add('is-live');
-    e.renderer.renderNow();
+    renderer.renderNow();
   };
 
   placeholders.forEach((host, i) => {
@@ -166,7 +188,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
     const el = <T extends HTMLElement>(s: string) => box.querySelector<T>(s)!;
     const e: Embed = {
       box, well, compiled, start: puzzle!.applyMoves(puzzle!.solvedState(), compiled.setup),
-      cursor: player ? 0 : compiled.moves.length, playing: false, speed: D.PLAYBACK_SPEEDS.indexOf(1), token: 0, renderer: null, still: null,
+      cursor: player ? 0 : compiled.moves.length, playing: false, speed: D.PLAYBACK_SPEEDS.indexOf(1), token: 0, live: null, still: null,
       paint() {
         if (!player) return;
         el('output').textContent = `${pad(e.cursor)}/${pad(compiled.moves.length)}`;
@@ -183,16 +205,17 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
       e.token++;
       e.playing = false;
       e.cursor = Math.max(0, Math.min(compiled.moves.length, cursor));
-      if (e.renderer) e.renderer.setState(shown(e));
+      if (e.live) e.live.renderer.setState(shown(e));
       else { e.still = null; snapshot(e); }
       e.paint();
     };
     const run = async () => {
       promote(e);
       const token = ++e.token;
-      if (e.cursor >= compiled.moves.length) { e.cursor = 0; e.renderer?.setState(shown(e)); }
-      while (e.playing && token === e.token && e.renderer && e.cursor < compiled.moves.length) {
-        const done = await e.renderer.animateTurn(shown(e), compiled.moves[e.cursor]!, 300 / D.PLAYBACK_SPEEDS[e.speed]!);
+      const renderer = e.live?.renderer;
+      if (e.cursor >= compiled.moves.length) { e.cursor = 0; renderer?.setState(shown(e)); }
+      while (e.playing && token === e.token && renderer && e.cursor < compiled.moves.length) {
+        const done = await renderer.animateTurn(shown(e), compiled.moves[e.cursor]!, 300 / D.PLAYBACK_SPEEDS[e.speed]!);
         if (!done || token !== e.token) return;
         e.cursor++;
         e.paint();
@@ -204,7 +227,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
     box.addEventListener('focusin', () => promote(e));
     box.querySelectorAll<HTMLElement>('[data-step]').forEach(b => b.addEventListener('click', () => {
       promote(e);
-      e.renderer?.stepCamera(b.dataset.step as CameraStep);
+      e.live?.renderer.stepCamera(b.dataset.step as CameraStep);
     }));
     if (player) {
       const menu = el('.speed-menu'), btn = el('.speed-btn');
@@ -214,7 +237,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
         if (action === 'play') {
           e.playing = !e.playing;
           e.token++;
-          if (e.renderer) e.renderer.setState(shown(e));
+          e.live?.renderer.setState(shown(e));
           e.paint();
           if (e.playing) void run();
           return;
@@ -255,7 +278,12 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
   return () => {
     near?.disconnect();
     seen?.disconnect();
-    for (const e of live) { e.token++; e.renderer?.dispose(); e.renderer = null; }
+    for (const e of live) {
+      e.token++;
+      e.live?.renderer.dispose();
+      e.live?.host.remove();
+      e.live = null;
+    }
     pool.clear();
     snapshotter.dispose();
     cleanup.forEach(fn => fn());
