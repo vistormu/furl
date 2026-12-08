@@ -1,5 +1,5 @@
 import * as D from '../domain/index.ts';
-import {loadWorkspaces} from '../storage/index.ts';
+import {loadWorkspaces, loadGuides, createGuide, guideTitleFromBody} from '../storage/index.ts';
 import type {Page, PageContext} from './app.ts';
 import {GITHUB_URL} from './links.ts';
 import {version} from '../../package.json';
@@ -180,4 +180,34 @@ export function mountCollection(ctx: PageContext): Page {
 
 export function mountNotFound(ctx: PageContext): Page {
   ctx.root.innerHTML = `<section class="box" aria-label="not found"><h2>not found</h2><div class="box-body"><p><a href="/" data-link>back to home</a></p></div></section>`;
+}
+
+let selectedGuideWorkspace = '';
+
+export function mountGuides(ctx: PageContext): Page {
+  const workspaces = loadWorkspaces();
+  ctx.root.innerHTML = `<section class="box guides" aria-label="guides"><h2>guides</h2><div class="box-body"><div class="grid"></div><div class="guides-empty"></div><div class="grid-actions guides-actions"></div></div></section>`;
+  const grid = ctx.root.querySelector<HTMLElement>('.grid')!;
+  const empty = ctx.root.querySelector<HTMLElement>('.guides-empty')!;
+  const actions = ctx.root.querySelector<HTMLElement>('.guides-actions')!;
+  if (!workspaces.length) { empty.innerHTML = '<p>create a workspace first. <a href="/puzzles" data-link>browse puzzles »</a></p>'; return; }
+  for (const guide of loadGuides()) {
+    const workspace = workspaces.find(w => w.id === guide.workspaceId);
+    if (!workspace) continue;
+    const puzzle = D.getPuzzle(workspace.puzzleId); if (!puzzle) continue;
+    const link = document.createElement('a'); link.className = 'tile'; link.href = `/guides/${guide.id}`; link.dataset.link = '';
+    link.append(thumbnailWell(puzzle, workspace.defaultView, workspace.background));
+    const row = document.createElement('span'); row.className = 'tile-row';
+    const title = document.createElement('span'); title.className = 'tile-name'; title.textContent = guideTitleFromBody(guide.body) ?? 'untitled';
+    const tag = document.createElement('span'); tag.className = 'tile-tag'; tag.textContent = workspace.name;
+    row.append(title, tag); link.append(row); grid.append(link);
+  }
+  if (!grid.children.length) empty.textContent = 'no guides yet.';
+  const select = document.createElement('select'); select.setAttribute('aria-label', 'workspace');
+  for (const workspace of workspaces) { const option = document.createElement('option'); option.value = workspace.id; option.textContent = workspace.name; select.append(option); }
+  if (workspaces.some(workspace => workspace.id === selectedGuideWorkspace)) select.value = selectedGuideWorkspace;
+  select.addEventListener('change', () => { selectedGuideWorkspace = select.value; });
+  const button = document.createElement('button'); button.className = 'btn primary'; button.textContent = '+ new guide';
+  button.addEventListener('click', () => { button.disabled = true; void createGuide(select.value, '# untitled\n\n').then(guide => ctx.navigate(`/guides/${guide.id}?edit=1`)).catch(() => { button.disabled = false; ctx.banner.error('local guide save failed'); }); });
+  actions.append(select, button);
 }
