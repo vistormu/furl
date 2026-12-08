@@ -97,3 +97,17 @@ retry an uncertain write with the same request id and body. the mcp client uses 
 the hosted endpoint publishes sixteen tools: the twelve live tools, `create_session`, `apply_sequence`, `close_session` and `evaluate_sequences`.
 
 `create_workspace({ puzzle_id, name?, open?, request_id? })` saves a workspace with puzzle defaults and optionally opens it. blank names use the puzzle default. the result includes `workspace_id`, `target`, `puzzle_id`, `name`, `revision` and `active_entry_id`. unknown puzzles return `invalid_input`. `delete_workspace({ target, request_id? })` deletes a saved workspace and returns `workspace_id`, `target` and `deleted: true`. deleting the workspace currently displayed returns the tab to the collection. unknown and private targets return `unknown_id`. both tools require edit access and replay the original result for the same request id and inputs.
+
+## live guides
+
+the hosted `/mcp` endpoint exposes five guide tools (observe access for reads, edit access for writes, with `request_id` idempotency and `expected_revision` optimistic concurrency):
+
+| tool | inputs | result |
+| --- | --- | --- |
+| list_guides | optional `target` (live workspace handle) | `guides`: `[{guide_id, workspace_id, title, revision, updated_at}]`, `next_cursor: null` |
+| read_guide | `guide_id` | `guide_id`, `workspace_id`, `title`, `body`, `revision`, `updated_at`, `embeds`: `[{index, kind, ok, diagnostics}]` |
+| write_guide | `target` (required on create), optional `guide_id`, `body`, optional `expected_revision`, `request_id`, optional `open` | `guide_id`, `workspace_id`, `title`, `revision`, `receipt`, `embeds`: `[{index, kind, ok, diagnostics}]` |
+| open_guide | `guide_id`, optional `mode` (`read` or `edit`, default `read`) | `guide_id`, `mode`, `opened: true` |
+| delete_guide | `guide_id`, optional `expected_revision`, `request_id` | `guide_id`, `deleted: true`, `receipt` |
+
+`write_guide` validates that `body` contains a non-empty `# Title` heading (returning `invalid_input` if missing) and compiles every `player` and `result` embed against the linked workspace's puzzle, primitives and slugified library so agents receive immediate embed diagnostics on write. deleting a guide currently displayed in the connected tab navigates back to `/guides`.

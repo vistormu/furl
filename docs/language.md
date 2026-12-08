@@ -24,6 +24,19 @@ postfix operations apply from left to right: `(R U)3'` repeats the group three t
 
 local definitions are lines in the composer's text field, written `$name = expression`. the remaining line is the sequence itself.
 
+## setup separator (`---`)
+
+a sequence may contain at most one line consisting solely of `---` (ignoring surrounding whitespace and `#` comments). it splits the sequence into a **setup** section above `---` and a **main** section below `---`:
+
+- local definitions (`$name = expression`) declared above `---` remain in scope below `---`.
+- **playback**: the puzzle starts at step `0` in the post-setup state (`|◄` resets to post-setup, not solved); playback and the expanded turn strip step only through the main section.
+- **analytics**: piece cycles and center orientations are computed for the main section only, rendered on top of the post-setup state.
+- **library `$ref`**: referencing a saved sequence that contains `---` expands only its main section (not its setup).
+- **`invert` / `simplify` / `mirror`**: transform only the main section, preserving the setup.
+- more than one `---` line is a syntax diagnostic.
+
+in markdown guide embeds (` ```player ` and ` ```result `), `$name` references resolve against the linked workspace's saved library by exact name or slugified name (lowercase alphanumeric words joined by `-`, e.g. `"T Perm"` → `$t-perm`); colliding slugs report an ambiguous-reference diagnostic.
+
 variables live only inside their sequence definition. each definition has one binding scope, shared by its local expressions and linked-library aliases. a referenced saved sequence keeps its own bindings; the caller's variables cannot change their meaning. there are no global variables; saved sequences in the puzzle's library are the shared reusable definitions.
 
 `$name` refers to a binding in that composition, which may be a local expression or an explicitly selected saved sequence. a linked binding retains the library entry's stable identity independently of its displayed name. typing an unresolved reference offers the agreed local-definition or library-selection actions, without silently matching library names.

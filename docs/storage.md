@@ -4,7 +4,9 @@ furl reads and writes locally in indexeddb. the homelab server keeps committed d
 
 ## browser storage
 
-the indexeddb envelope holds the device uuid, the last server revision, confirmed sequences and workspaces, one ordered outbox, and the active draft. sequence, workspace and operation ids are generated before an offline write. the local projection and its outbox append commit together. drafts may contain unfinished text and bindings and stay on the device until saved.
+the indexeddb envelope holds the device uuid, the last server revision, confirmed sequences, workspaces and guides, one ordered outbox, and active drafts. sequence, workspace, guide and operation ids are generated before an offline write. the local projection and its outbox append commit together. drafts may contain unfinished text and bindings and stay on the device until saved.
+
+guide records store `{id, workspaceId, body, updatedAt}` (the display title is derived from the mandatory leading `# Title` heading in `body`). a guide's `workspaceId` is fixed at creation and must reference a live workspace on put. deleting a workspace cascade-deletes its linked guides in the same logical action, and the 5s undo banner restores both the workspace and its guides together.
 
 confirmed rows and pending operations form the saved library. syntax, undefined names and cycles can be saved. those errors disable playback and analytics for the affected sequences. a pending operation with a missing target or a protected deletion is excluded from the projection. a server rejection retains the payload and reason in recovery. retrying a rejected sequence creates a fresh operation id. transport retries reuse the original id.
 
@@ -16,9 +18,9 @@ on upgrade, the browser moves the old `furl.workspaces.v1` rows and pending work
 
 ## server and wire
 
-the v2 database shares `meta.revision` across `records` and `workspaces`. opening a v1 database raises the counter to at least the largest stored revision and updates the version atomically. rows, tombstones, receipts, visitors and agent connections survive the upgrade.
+the v2 database shares `meta.revision` across `records`, `workspaces` and `guides`. opening an older database raises the counter to at least the largest stored revision and creates the `guides` table atomically. rows, tombstones, receipts, visitors and agent connections survive the upgrade.
 
-`POST /api/sync` accepts `{since, epoch?, ops}`. each op has `table` (`records` or `workspaces`), its immutable operation uuid `id`, a target uuid `rowId` and `kind` (`put` or `del`). puts include the complete row payload as `fields`. record ops carry `deviceId`, and record deletes can include `puzzle`. same-origin and JSON checks apply. `/api/sync` is intentionally unauthenticated for now because furl runs on a self-hosted trusted network (homelab/tailnet).
+`POST /api/sync` accepts `{since, epoch?, ops}`. each op has `table` (`records`, `workspaces` or `guides`), its immutable operation uuid `id`, a target uuid `rowId` and `kind` (`put` or `del`). puts include the complete row payload as `fields`. record ops carry `deviceId`, and record deletes can include `puzzle`. same-origin and JSON checks apply. `/api/sync` is intentionally unauthenticated for now because furl runs on a self-hosted trusted network (homelab/tailnet).
 
 the server processes ops in request order inside one sqlite immediate transaction. savepoints isolate invalid ops and bend dependency rejections. each changed row advances the counter and receives that revision. a delete of a live row writes a tombstone. deleting an absent row or a tombstone succeeds without advancing the counter. a later valid put can recreate a deleted id. receipts deduplicate retries, including semantic rejections. reusing the same op id with a different payload is rejected.
 
@@ -30,7 +32,7 @@ the browser applies changes, retires completed ops and writes the new checkpoint
 
 ## terminal and backups
 
-use `furl op [--db <path>] list [records|workspaces]`, `get <table> <id>`, `put <table> <id> <json|->` or `del <table> <id>`. the database path comes from `--db`, then `FURL_DB`, then `/data/furl.db`. a put takes the same complete payload as sync, including the matching row id. `-` reads json from stdin. list and get show live rows. writes use the sync transaction and appear at the next client sync. successful output is json.
+use `furl op [--db <path>] list [records|workspaces|guides]`, `get <table> <id>`, `put <table> <id> <json|->` or `del <table> <id>`. the database path comes from `--db`, then `FURL_DB`, then `/data/furl.db`. a put takes the same complete payload as sync, including the matching row id. `-` reads json from stdin. list and get show live rows. writes use the sync transaction and appear at the next client sync. successful output is json.
 
 sqlite uses wal and full synchronization. `VACUUM INTO` makes a consistent backup of both tables and the operation receipts. restore can discard writes that clients have already acknowledged, and `furl restore` gives the restored database a new epoch. see [deploy](runbooks/deploy.md), [backup](runbooks/backup.md) and [restore](runbooks/restore.md).
 
