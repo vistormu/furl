@@ -116,14 +116,16 @@ export async function mountWorkspace(
   if (!tabs.length) libraryOpen = true;
 
   let state = D.createPlaybackState(),
-    expanded: D.Move[] = [], // physical moves of the whole expansion
-    expandedLabels: string[] = [], // the same turns in the workspace's own primitive symbols
+    rawLabels: string[] = [], // raw expanded turns before invert/mirror/simplify
+    expanded: D.Move[] = [], // physical moves after invert + mirror (before simplify)
+    expandedLabels: string[] = [], // labels of `expanded` in the workspace's own primitive symbols
     moves: D.Move[] = [], // physical moves played (the simplified list when simplify is on)
     moveLabels: string[] = [],
     inverse = false,
+    mirror: string | null = null,
     error: D.SequenceError | undefined;
-  // each open sequence keeps its playback position and inverse toggle while the user switches tabs
-  const positions = new Map<string, { cursor: number; inverse: boolean }>();
+  // each open sequence keeps its playback position, inverse toggle and mirror plane while the user switches tabs
+  const positions = new Map<string, { cursor: number; inverse: boolean; mirror: string | null }>();
   let displayedRevision = crypto.randomUUID();
   let displayedPosition = JSON.stringify(puzzle.solvedState());
   let lastCursor = 0, direction: 1 | -1 = 1;
@@ -153,10 +155,19 @@ export async function mountWorkspace(
           </div>
           <div class="actions">
             <button type="button" data-action="invert">invert</button>
+            <div class="mirror-control"${puzzle.mirrorPlanes.length ? "" : " hidden"}>
+              <button type="button" class="mirror-btn" data-action="mirror" aria-label="Mirror sequence" aria-haspopup="listbox" aria-expanded="false" aria-pressed="false"><span class="mirror-val">mirror</span><span aria-hidden="true">▾</span></button>
+              <div class="mirror-menu" role="listbox" aria-label="Mirror plane options" hidden>
+                <div class="mirror-menu-list">
+                  <button type="button" role="option" data-mirror-plane="" aria-selected="true">off</button>
+                  ${puzzle.mirrorPlanes.map((p) => `<button type="button" role="option" data-mirror-plane="${esc(p.id)}" aria-selected="false">${esc(p.label)}</button>`).join("")}
+                </div>
+              </div>
+            </div>
             <button type="button" data-action="simplify" aria-pressed="false">simplify</button>
           </div>
           <div class="turns" aria-label="Expanded turns" data-testid="expanded-turns"></div>
-          <div class="simplified turns" aria-label="Simplified turns" data-testid="simplified-turns" hidden></div>
+          <div class="simplified turns" aria-label="Transformed turns" data-testid="simplified-turns" hidden></div>
         </div>
         <div class="library" hidden>
           <div class="list-well" role="table" aria-label="Sequence library"></div>
@@ -201,6 +212,8 @@ export async function mountWorkspace(
   const editor = el<HTMLTextAreaElement>("textarea"),
     popup = el(".completion"),
     popupList = el(".completion-list"),
+    mirrorBtn = el<HTMLButtonElement>(".mirror-btn"),
+    mirrorMenu = el(".mirror-menu"),
     speedBtn = el<HTMLButtonElement>(".speed-btn"),
     speedMenu = el(".speed-menu");
   const current = (): Tab | undefined => tabs.find((t) => t.entry.id === active);
@@ -346,8 +359,11 @@ export async function mountWorkspace(
     const tab = current();
     if (!tab) {
       error = undefined;
+      rawLabels = [];
       expanded = [];
+      expandedLabels = [];
       moves = [];
+      moveLabels = [];
       state = D.editValid(state, 0);
       paint();
       highlight();
@@ -371,19 +387,25 @@ export async function mountWorkspace(
     error = result.ok ? undefined : result.errors[0];
     if (result.ok) {
       const own = inverse ? D.invertMoves(result.moves) : result.moves;
-      const resolved = D.resolveWorkspaceMoves(puzzle, workspace.primitives, workspace.defaultView, own);
+      const resolved = D.resolveWorkspaceMoves(puzzle, workspace.primitives, workspace.defaultView, own, mirror);
       // a puzzle with bandaging blocks some turns depending on the state: check the whole sequence from solved
       const blocked = D.validateMoves(puzzle, resolved);
       if (blocked.ok) {
-        expandedLabels = own.map(label);
+        rawLabels = result.moves.map(label);
+        expandedLabels = mirror
+          ? resolved.map((m) => D.formatPhysicalMove(puzzle, workspace.primitives, workspace.defaultView, m))
+          : own.map(label);
         expanded = resolved;
         chooseMoves(state.simplified);
         state = D.editValid(state, moves.length);
       } else {
+        const faultLabel = mirror
+          ? D.formatPhysicalMove(puzzle, workspace.primitives, workspace.defaultView, resolved[blocked.index]!)
+          : label(own[blocked.index]!);
         error = {
           code: "blocked-move" as D.SequenceError["code"],
           category: "syntax",
-          message: blockedMoveMessage(puzzle.id, label(own[blocked.index]!), blocked.index, blocked.reason),
+          message: blockedMoveMessage(puzzle.id, faultLabel, blocked.index, blocked.reason),
           owner: tab.entry.id,
           start: 0,
           end: 0,
@@ -471,7 +493,18 @@ export async function mountWorkspace(
     });
   }
 
+  function updateMirrorUI() {
+    const activePlane = mirror ? D.getMirrorPlane(puzzle, mirror) : undefined;
+    el(".mirror-val").textContent = activePlane ? `mirror: ${activePlane.label}` : "mirror";
+    mirrorBtn.setAttribute("aria-pressed", String(mirror !== null));
+    mirrorBtn.disabled = !state.valid && !mirror;
+    mirrorMenu.querySelectorAll<HTMLButtonElement>("[data-mirror-plane]").forEach((opt) => {
+      opt.setAttribute("aria-selected", String((opt.dataset.mirrorPlane || null) === mirror));
+    });
+  }
+
   function paint() {
+    const hasTransform = inverse || mirror !== null || state.simplified;
     if (state.cursor !== lastCursor) direction = state.cursor > lastCursor ? 1 : -1;
     lastCursor = state.cursor;
     renderer.setStale(!state.valid);
@@ -486,13 +519,14 @@ export async function mountWorkspace(
         state.tab === "analytics" ? { analysis: puzzle.analyzeEffect(shown) } : null,
       );
     }
-    strip(".turns", expandedLabels, state.simplified || !state.valid);
-    el(".simplified").hidden = !state.simplified;
-    if (state.simplified) strip(".simplified", moveLabels, !state.valid);
+    strip(".turns", rawLabels, hasTransform || !state.valid);
+    el(".simplified").hidden = !hasTransform;
+    if (hasTransform) strip(".simplified", moveLabels, !state.valid);
     for (const a of ["invert", "simplify", "reset", "previous", "play", "next", "end", "analytics"])
       el<HTMLButtonElement>(`[data-action="${a}"]`).disabled = !state.valid;
     // a blocked inverse must stay undoable: the toggle is the only way back to the valid forward sequence
     if (inverse) el<HTMLButtonElement>('[data-action="invert"]').disabled = false;
+    updateMirrorUI();
     el('[data-action="simplify"]').setAttribute(
       "aria-pressed",
       String(state.simplified),
@@ -708,10 +742,11 @@ export async function mountWorkspace(
     el(".composer").hidden = libraryOpen;
     el(".library").hidden = !libraryOpen;
     editor.value = tab?.text ?? "";
-    if (shownId) positions.set(shownId, { cursor: state.cursor, inverse });
+    if (shownId) positions.set(shownId, { cursor: state.cursor, inverse, mirror });
     const saved = tab ? positions.get(tab.entry.id) : undefined;
     shownId = tab?.entry.id ?? "";
     inverse = saved?.inverse ?? false;
+    mirror = saved?.mirror ?? null;
     popup.hidden = true;
     dismissed = false;
     showTabs(true);
@@ -1044,7 +1079,7 @@ export async function mountWorkspace(
     highlight();
   };
 
-  root.querySelectorAll<HTMLElement>("[data-action]").forEach(
+  root.querySelectorAll<HTMLButtonElement>('button[data-action]:not([data-action="mirror"])').forEach(
     (b) =>
       (b.onclick = () => {
         switch (b.dataset.action) {
@@ -1087,6 +1122,27 @@ export async function mountWorkspace(
         stopAndPaint();
       }),
   );
+  function closeMirrorMenu() {
+    mirrorMenu.hidden = true;
+    mirrorBtn.setAttribute("aria-expanded", "false");
+  }
+
+  mirrorBtn.onclick = (e) => {
+    e.stopPropagation();
+    const opening = mirrorMenu.hidden;
+    mirrorMenu.hidden = !opening;
+    mirrorBtn.setAttribute("aria-expanded", String(opening));
+  };
+
+  mirrorMenu.querySelectorAll<HTMLButtonElement>("[data-mirror-plane]").forEach((opt) => {
+    opt.onclick = (e) => {
+      e.stopPropagation();
+      const val = opt.dataset.mirrorPlane || null;
+      mirror = val;
+      closeMirrorMenu();
+      compile();
+    };
+  });
 
   function closeSpeedMenu() {
     speedMenu.hidden = true;
@@ -1112,11 +1168,17 @@ export async function mountWorkspace(
   });
 
   listen("click", (e) => {
+    if (!mirrorMenu.hidden && !el(".mirror-control").contains(e.target as Node))
+      closeMirrorMenu();
     if (!speedMenu.hidden && !el(".speed-control").contains(e.target as Node))
       closeSpeedMenu();
   });
 
   listen("keydown", (e) => {
+    if (e.key === "Escape" && !mirrorMenu.hidden) {
+      closeMirrorMenu();
+      mirrorBtn.focus();
+    }
     if (e.key === "Escape" && !speedMenu.hidden) {
       closeSpeedMenu();
       speedBtn.focus();
@@ -1168,7 +1230,10 @@ export async function mountWorkspace(
           compile(); updateBreadcrumb();
         }
         const ed = patch.editor;
-        if (ed?.inverse !== undefined && inverse !== ed.inverse) { inverse = ed.inverse; compile(); }
+        let recompile = false;
+        if (ed?.inverse !== undefined && inverse !== ed.inverse) { inverse = ed.inverse; recompile = true; }
+        if (ed?.mirror !== undefined && mirror !== ed.mirror) { mirror = ed.mirror; recompile = true; }
+        if (recompile) compile();
         if (ed?.simplify !== undefined && state.simplified !== ed.simplify) { chooseMoves(ed.simplify); state = D.setSimplified(state,ed.simplify,moves.length); }
         if (ed?.analytics !== undefined) state = D.switchTab(state,ed.analytics?'analytics':'playback');
         if (ed?.speed !== undefined) state = D.setSpeed(state,(D.PLAYBACK_SPEEDS as readonly number[]).indexOf(ed.speed));
@@ -1184,7 +1249,7 @@ export async function mountWorkspace(
     diagnostics: error ? [error] : [],
     playback: {step: state.cursor, length: state.length, direction,
       playing: state.playing, pending_turn: pendingTurn},
-    editor: {inverse, simplify: state.simplified, analytics: state.tab === "analytics", speed: D.PLAYBACK_SPEEDS[state.speedIndex]!},
+    editor: {inverse, simplify: state.simplified, mirror, analytics: state.tab === "analytics", speed: D.PLAYBACK_SPEEDS[state.speedIndex]!},
   })));
   load();
   void refresh().catch(fail);

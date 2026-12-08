@@ -80,7 +80,7 @@ export class PrivateStore {
   if(name==='list_targets')return {targets:a.kind==='live'?[]:[...this.sessions.values()].map(s=>({...this.meta(s),label:getPuzzle(s.puzzleId)!.name,kind:'private',access:'edit',connection:'connected'})),next_cursor:null};
   if(name==='describe_puzzle'){
    const puzzles=a.puzzle_id?[getPuzzle(a.puzzle_id)??fail('unknown_id','unknown puzzle')]:PUZZLES;
-   return {puzzles:puzzles.map(p=>({id:p.id,name:p.name,orbits:Object.entries(p.solvedState()).map(([id,o])=>({id,slots:o.pieces.map((_,i)=>i),pieces:o.pieces.map(i=>id+":"+i)})),views:p.views,legal_moves:p.legalMoves,primitives:p.defaultPrimitives,settings_schema:z.toJSONSchema(settings)})),next_cursor:null};
+   return {puzzles:puzzles.map(p=>({id:p.id,name:p.name,orbits:Object.entries(p.solvedState()).map(([id,o])=>({id,slots:o.pieces.map((_,i)=>i),pieces:o.pieces.map(i=>id+":"+i)})),views:p.views,legal_moves:p.legalMoves,primitives:p.defaultPrimitives,mirror_planes:p.mirrorPlanes.map(({id,label})=>({id,label})),settings_schema:z.toJSONSchema(settings)})),next_cursor:null};
   }
   if(name==='create_session'){
    const p=getPuzzle(a.source.puzzle_id)??fail('unknown_id','unknown puzzle');
@@ -112,7 +112,7 @@ export class PrivateStore {
    if(section==='selection')out.selection={piece:null,sticker:null};
    if(section==='view')out.view={camera_pose:p.views.find(v=>v.id===p.defaultView)!.direction,notation_frame:p.defaultView,physical_rotation:null};
    if(section==='playback')out.playback={step:s.playback.cursor,length:s.playback.length,direction:1,playing:false,pending_turn:null};
-   if(section==='settings')out.settings={workspace:{name:p.defaultWorkspaceName,background:p.defaultBackground,default_view:p.defaultView,primitives:p.defaultPrimitives},editor:{inverse:false,simplify:false,analytics:false,speed:1}};
+   if(section==='settings')out.settings={workspace:{name:p.defaultWorkspaceName,background:p.defaultBackground,default_view:p.defaultView,primitives:p.defaultPrimitives},editor:{inverse:false,simplify:false,mirror:null,analytics:false,speed:1}};
    if(section==='editor')out.editor={expression:s.expression,bindings:s.bindings,diagnostics:[],displayed_revision:s.revision};
   }
   return out;

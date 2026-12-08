@@ -88,7 +88,7 @@ export default async function acceptance(page: Page, url: string, errors: string
     assert.equal(await app.step(), '00/04');
     const speedBtn = page.getByRole('button', {name: 'Playback speed', exact: true});
     await speedBtn.click();
-    assert.deepEqual(await page.locator('.speed-menu [role=option]').allTextContents(), ['0.5×', '1×', '2×', '4×']);
+    assert.deepEqual(await page.locator('.speed-menu [role=option]').allTextContents(), ['0.25×', '0.5×', '1×', '2×', '4×']);
     await page.locator('.speed-menu').getByRole('option', {name: '0.5×', exact: true}).click();
     await app.button('Play').click();
     await app.button('Pause').waitFor();
@@ -154,10 +154,11 @@ export default async function acceptance(page: Page, url: string, errors: string
     assert.equal(await app.editor.inputValue(), `$${saved}`);
     await app.waitExpansion('R R U');
     await app.button('invert').click();
-    await app.waitExpansion("U' R' R'");
+    await app.waitExpansion("U' R' R'", app.simplified);
     assert.equal(await app.button('invert').getAttribute('aria-pressed'), 'true');
     assert.equal(await app.editor.inputValue(), `$${saved}`, 'invert does not rewrite the text');
     await app.button('invert').click();
+    assert.equal(await app.simplified.isHidden(), true);
     await app.waitExpansion('R R U');
     await app.button('simplify').click();
     await app.waitExpansion('R2 U', app.simplified);
@@ -203,7 +204,7 @@ export default async function acceptance(page: Page, url: string, errors: string
     const entries = await app.rowCount();
     await app.type("R U F'");
     await app.button('invert').click();
-    await app.waitExpansion("F U' R'");
+    await app.waitExpansion("F U' R'", app.simplified);
     assert.equal(await app.step(), '00/03', 'the forward sequence is not applied first');
     await app.type("F (R U)' D");
     await app.waitExpansion("F U' R' D");
@@ -865,6 +866,42 @@ export default async function acceptance(page: Page, url: string, errors: string
     await reset(app);
     await app.type('R U');
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  });
+
+  await section('mirror dropdown and stacking with invert and simplify', async () => {
+    await reset(app);
+    await app.type("R U U' F");
+    await app.waitExpansion("R U U' F");
+    const mirrorBtn = page.locator('[data-action="mirror"]');
+    const pickMirror = async (label: string) => {
+      await mirrorBtn.click();
+      await page.locator('.mirror-menu').getByRole('option', {name: label, exact: true}).click();
+    };
+    assert.equal(await mirrorBtn.getAttribute('aria-pressed'), 'false');
+    await pickMirror('left–right');
+    await app.waitExpansion("L' U' U F'", app.simplified);
+    assert.equal(await mirrorBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(await app.expanded.evaluate(e => e.classList.contains('muted')), true);
+    await pickMirror('top–bottom');
+    await app.waitExpansion("R' D' D F'", app.simplified);
+    await pickMirror('front–back');
+    await app.waitExpansion("R' U' U B'", app.simplified);
+    // Stack mirror (lr) + invert + simplify — all three share the single transformed row underneath
+    await pickMirror('left–right');
+    await app.button('invert').click();
+    await app.waitExpansion("F U' U L", app.simplified);
+    await app.button('simplify').click();
+    await app.waitExpansion('F L', app.simplified);
+    assert.equal(await app.simplified.isVisible(), true);
+    assert.equal(await app.step(), '00/02');
+    // Turn mirror off -> invert + simplify remain active in the transformed row
+    await pickMirror('off');
+    await app.waitExpansion("F' R'", app.simplified);
+    await app.button('simplify').click();
+    await app.waitExpansion("F' U U' R'", app.simplified);
+    await app.button('invert').click();
+    assert.equal(await app.simplified.isHidden(), true);
+    await app.waitExpansion("R U U' F");
   });
 
   assert.equal(isMobile(page) ? await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth) : true, true);

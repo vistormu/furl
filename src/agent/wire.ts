@@ -80,7 +80,7 @@ export const playbackAction = z.discriminatedUnion('kind', [
 ]);
 export const settingsPatch = z.object({
   workspace: z.object({name: z.string(), background: z.string(), default_view: id, primitives: z.array(z.object({symbol: z.string(), move: z.string()}).strict())}).partial().strict().optional(),
-  editor: z.object({inverse: z.boolean(), simplify: z.boolean(), analytics: z.boolean(), speed: z.number()}).partial().strict().optional(),
+  editor: z.object({inverse: z.boolean(), simplify: z.boolean(), mirror: id.nullable(), analytics: z.boolean(), speed: z.number()}).partial().strict().optional(),
   view: z.object({camera_pose: z.array(z.number()), selection: z.object({piece: id.nullable(), sticker: id.nullable()}).strict()}).partial().strict().optional(),
 }).strict();
 export const writeCommands = {

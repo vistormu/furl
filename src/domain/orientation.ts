@@ -4,7 +4,7 @@ import {CUBE_3X3_FAMILIES} from './catalog.ts';
 import type {Vec3} from './rigid.ts';
 import {dot as along} from './rigid.ts';
 import type {Move} from './sequence-types.ts';
-import {frameToView, frameToWorld, IDENTITY_FRAME, OCTAHEDRAL_FRAMES, type Frame} from './symmetry.ts';
+import {frameToView, frameToWorld, IDENTITY_FRAME, OCTAHEDRAL_FRAMES, ORTHOGONAL_MIRROR_PLANES, reflectVec, type Frame, type MirrorPlane} from './symmetry.ts';
 
 type Vec = Vec3;
 
@@ -37,3 +37,25 @@ function conjugate(move: Move, carry: (v: Vec) => Vec): Move {
 export const mapCubeMove = (viewId: string, move: Move): Move => conjugate(move, v => frameToWorld(frameOf(viewId), v));
 /** The inverse of `mapCubeMove`: a physical move as it is named in `viewId`'s frame. */
 export const unmapCubeMove = (viewId: string, move: Move): Move => conjugate(move, v => frameToView(frameOf(viewId), v));
+
+/** The three orthogonal mirror planes of the 3×3×3. Virtual half-turn families stay virtual and keep their direction. */
+export const CUBE_3X3_MIRROR_PLANES: readonly MirrorPlane[] = Object.freeze(
+  ORTHOGONAL_MIRROR_PLANES.map(({id, label, normal}) =>
+    Object.freeze({
+      id,
+      label,
+      mirrorMove: (move: Move): Move => {
+        const base = move.family % FAMILY_COUNT;
+        const [from, to] = GROUPS.find(([a, b]) => base >= a && base < b)!;
+        const axis = reflectVec(FAMILY_AXES[base]!, normal);
+        const offset = move.family - base;
+        const selfInverse = offset > 0 || (move.amount * 2) % 4 === 0;
+        for (const sign of [1, -1])
+          for (let family = from; family < to; family++)
+            if (along(axis, FAMILY_AXES[family]!) === sign)
+              return {family: family + offset, amount: move.amount, reversed: selfInverse ? move.reversed : sign > 0 ? !move.reversed : move.reversed};
+        throw new RangeError(`no family turns about ${axis}`);
+      },
+    }),
+  ),
+);

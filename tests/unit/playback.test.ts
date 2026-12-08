@@ -9,8 +9,9 @@ const ready = (length = 5): PlaybackState => editValid(createPlaybackState(), le
 describe('playback transitions', () => {
   test('initial state', () => {
     expect(createPlaybackState()).toEqual({
-      editVersion: 0, cursor: 0, length: 0, playing: false, valid: true, stale: false, tab: 'playback', simplified: false, speedIndex: 1,
+      editVersion: 0, cursor: 0, length: 0, playing: false, valid: true, stale: false, tab: 'playback', simplified: false, speedIndex: 2,
     });
+    expect(PLAYBACK_SPEEDS[0]).toBe(0.25);
     expect(PLAYBACK_SPEEDS[createPlaybackState().speedIndex]).toBe(1);
   });
 

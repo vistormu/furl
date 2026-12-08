@@ -126,8 +126,16 @@ export default async function agent(page:Page,url:string,errors:string[],server:
   const badPatch=await write('update_settings',{patch:{workspace:{name:'must not apply'},editor:{speed:99}}});
   assert.equal(badPatch.error?.field,'editor.speed',JSON.stringify(badPatch));
   assert.notEqual((await request('inspect_cube',{workspace_id})).result.settings.workspace.name,'must not apply');
-  const patched=await write('update_settings',{patch:{workspace:{name:'agent workspace'},editor:{analytics:true,speed:2}}});
-  assert.equal(patched.result.settings.workspace.name,'agent workspace');assert.equal(patched.result.settings.editor.speed,2);
+  const badMirror=await write('update_settings',{patch:{editor:{mirror:'nonexistent'}}});
+  assert.equal(badMirror.error?.field,'editor.mirror',JSON.stringify(badMirror));
+  const patched=await write('update_settings',{patch:{workspace:{name:'agent workspace'},editor:{analytics:true,speed:2,mirror:'lr'}}});
+  assert.equal(patched.result.settings.workspace.name,'agent workspace');assert.equal(patched.result.settings.editor.speed,2);assert.equal(patched.result.settings.editor.mirror,'lr');
+  assert.equal(await page.locator('[data-action="mirror"]').getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('.mirror-val').textContent(),'mirror: left–right');
+  const clearedMirror=await write('update_settings',{patch:{editor:{mirror:null}}});
+  assert.equal(clearedMirror.result.settings.editor.mirror,null);
+  assert.equal(await page.locator('[data-action="mirror"]').getAttribute('aria-pressed'),'false');
+  assert.equal(await page.locator('.mirror-val').textContent(),'mirror');
   // regression: selection writes agree with the visible sticker control; rejected piece-only patches preserve it.
   const selection=selected.result.selection;
   const selectedWrite=await write('update_settings',{patch:{view:{selection}}});assert(selectedWrite.ok);

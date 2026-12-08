@@ -13,7 +13,7 @@ export type LiveView = {
   camera: number[]; position: D.PuzzleState; selected: string | null; labels: ReadonlyMap<string,string>;
   displayedRevision: string; valid: boolean; diagnostics: D.SequenceError[];
   playback: {step:number; length:number; direction:1|-1; playing:boolean; pending_turn:{index:number; move:D.Move}|null};
-  editor: {inverse:boolean; simplify:boolean; analytics:boolean; speed:number};
+  editor: {inverse:boolean; simplify:boolean; mirror:string|null; analytics:boolean; speed:number};
 };
 const views = new Map<string, () => LiveView>();
 export function registerAgentView(id: string, read: () => LiveView) {
@@ -70,7 +70,7 @@ export class BrowserObserver {
     const library = projection(local).library.filter(e=>e.puzzle===workspaceLibraryKey(w));
     const p = D.getPuzzle(w.puzzleId)!;
     const position = live?.position ?? p.solvedState();
-    const settings = {workspace:{name:w.name,background:w.background,default_view:w.defaultView,primitives:w.primitives},editor:live?.editor ?? {inverse:false,simplify:false,analytics:false,speed:1}};
+    const settings = {workspace:{name:w.name,background:w.background,default_view:w.defaultView,primitives:w.primitives},editor:live?.editor ?? {inverse:false,simplify:false,mirror:null,analytics:false,speed:1}};
     const diagnostics = (live?.diagnostics ?? []).map(d=>({...d,owner:w.id}));
     const view = live && (({workspace,local,...view})=>view)(live);
     const outbox = local.outbox.filter(row=>(row.operation.kind==='put' ? row.operation.entry.puzzle : row.operation.puzzle)===workspaceLibraryKey(w));
@@ -205,6 +205,7 @@ export class BrowserObserver {
       else if(ws?.background!==undefined&&!/^#[0-9a-f]{6}$/i.test(ws.background))field='workspace.background';
       else if(ws?.default_view!==undefined&&!p.views.some(v=>v.id===ws.default_view))field='workspace.default_view';
       else if(ws?.primitives&&(ws.primitives.length>40||ws.primitives.some((v,i,arr)=>!D.isPrimitiveSymbol(v.symbol)||!D.legalMove(p,v.move)||arr.findIndex(x=>x.symbol===v.symbol)!==i)))field='workspace.primitives';
+      else if(patch.editor?.mirror!==undefined&&patch.editor.mirror!==null&&!D.getMirrorPlane(p,patch.editor.mirror))field='editor.mirror';
       else if(patch.editor?.speed!==undefined&&!(D.PLAYBACK_SPEEDS as readonly number[]).includes(patch.editor.speed))field='editor.speed';
       else if(patch.view?.camera_pose)field='view.camera_pose';
       else if(patch.view?.selection){const sel=patch.view.selection;const sticker=sel.sticker?p.describeSticker(sel.sticker):null;const pieces=Object.entries(p.solvedState()).flatMap(([o,v])=>v.pieces.map(n=>o+':'+n));if(sel.piece&&(!sel.sticker||!pieces.includes(sel.piece))||sel.sticker&&(!sticker||sel.piece!==sticker.pieceId))field='view.selection';}

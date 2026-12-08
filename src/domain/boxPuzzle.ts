@@ -20,7 +20,7 @@ import type {Vec3} from './rigid.ts';
 import {turnCount} from './rigid.ts';
 import type {Move} from './sequence-types.ts';
 import {createLegalSimplifier} from './simplify-legal.ts';
-import {createViewMapper} from './symmetry.ts';
+import {createMirrorPlanes, createViewMapper} from './symmetry.ts';
 import {CUBOID_STICKER_COLORS, hexColor} from './cuboid.ts';
 
 export {MECHANISM_2X3X4, MECHANISM_3X4X5};
@@ -372,7 +372,9 @@ export function createBoxPuzzle(mechanism: BoxMechanismSpec, options: BoxPuzzleO
   // ---- view-relative moves: conjugation through the symmetries of the shape (turn the puzzle half way round y, or flip it over) ----
   const homeCoords = (axis: number) => layerCoords(dims[axis]!);
   const layersOf = (f: BoxFamilySpec) => homeCoords(f.axisIndex).filter(v => v > f.range[0] + EPS && v < f.range[1] - EPS);
-  const mapper = createViewMapper(families.map(f => ({...f, layers: layersOf(f)})), 'auto');
+  const symFamilies = families.map(f => ({...f, layers: layersOf(f)}));
+  const mapper = createViewMapper(symFamilies, 'auto');
+  const mirrorPlanes = createMirrorPlanes(symFamilies);
 
   // ---- stickers ----
   const describeSticker = (stickerId: string): StickerMeta | null => {
@@ -420,6 +422,7 @@ export function createBoxPuzzle(mechanism: BoxMechanismSpec, options: BoxPuzzleO
     describeSticker,
     mapMoveForView: mapper.map,
     unmapMoveForView: mapper.unmap,
+    mirrorPlanes,
     createRenderer: (o: PuzzleRendererOptions) => {
       if (!rendererFactory) throw new Error(`no renderer registered for ${id}`);
       return rendererFactory(o);

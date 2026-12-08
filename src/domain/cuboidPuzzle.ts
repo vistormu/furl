@@ -18,7 +18,7 @@ import {
 import type {LegalMove, Primitive, PuzzleCategory, PuzzleDefinition, PuzzleRenderer, PuzzleRendererOptions, PuzzleState} from './puzzles.ts';
 import type {Move} from './sequence-types.ts';
 import {createSimplifier, type SimplifyFamily} from './simplify-legal.ts';
-import {createViewMapper, type SymmetryFamily} from './symmetry.ts';
+import {createMirrorPlanes, createViewMapper, type SymmetryFamily} from './symmetry.ts';
 
 export type CuboidFamilySpec = SymmetryFamily & SimplifyFamily & {
   readonly name: string;
@@ -273,6 +273,7 @@ export function createCuboidPuzzle(nx: number, ny: number, nz: number, options: 
     describeSticker: makeStickerDescriber(pieceById, CUBOID_STICKER_COLORS),
     mapMoveForView: mapper.map,
     unmapMoveForView: mapper.unmap,
+    mirrorPlanes: createMirrorPlanes(families),
     createRenderer: o => {
       if (!rendererFactory) throw new Error(`no renderer registered for ${id}`);
       return rendererFactory(o);

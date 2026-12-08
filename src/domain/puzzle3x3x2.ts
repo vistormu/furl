@@ -8,7 +8,7 @@ import {
   type OrbitStep, type Vec3,
 } from './rigid.ts';
 import {createSimplifier} from './simplify-legal.ts';
-import {createViewMapper} from './symmetry.ts';
+import {createMirrorPlanes, createViewMapper} from './symmetry.ts';
 
 export type DominoOrbit = 'CORNERS' | 'EDGES' | 'CENTERS';
 export const DOMINO_ORBITS: readonly DominoOrbit[] = ['CORNERS', 'EDGES', 'CENTERS'];
@@ -186,6 +186,7 @@ export const CUBOID_3X3X2: PuzzleDefinition = Object.freeze({
   describeSticker: makeStickerDescriber(PIECE_BY_ID_3X3X2, CUBOID_STICKER_COLORS),
   mapMoveForView: mapDominoMove,
   unmapMoveForView: unmapDominoMove,
+  mirrorPlanes: createMirrorPlanes(DOMINO_FAMILIES),
   createRenderer: options => {
     if (!rendererFactory) throw new Error('no renderer registered for 3x3x2');
     return rendererFactory(options);

@@ -6,7 +6,7 @@ import {inputs,outputs} from '../../src/mcp/contract.ts';
 // Freeze wire schemas independently of the runtime and generated domain artifacts.
 test('version 1 field schemas',()=>{
  const schemas=Object.entries(inputs).map(([name,schema])=>({name,input:z.toJSONSchema(schema),output:z.toJSONSchema(outputs[name as keyof typeof inputs])}));
- expect(Bun.hash(JSON.stringify(schemas)).toString()).toMatchInlineSnapshot(`"2229171810870224158"`);
+ expect(Bun.hash(JSON.stringify(schemas)).toString()).toMatchInlineSnapshot(`"8438027843139971286"`);
 });
 test('real stdio discovery, lifecycle, errors, retries and isolation',async()=>{
  const clients:Client[]=[];

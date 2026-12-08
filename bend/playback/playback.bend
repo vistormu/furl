@@ -60,12 +60,12 @@ def not(a: Bool) -> Bool:
     case False{}: True{}
     case True{}: False{}
 
-# Highest index into the playback speed presets (four presets, owned by the TypeScript adapter).
+# Highest index into the playback speed presets (five presets, owned by the TypeScript adapter).
 def max_speed_index() -> Nat:
-  3n
+  4n
 
 def default_speed_index() -> Nat:
-  1n
+  2n
 
 # --- accessors ---
 

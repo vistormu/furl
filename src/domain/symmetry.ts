@@ -59,6 +59,34 @@ export type SymmetryFamily = {
   readonly order: number;
 };
 
+/** A reflection plane of a puzzle that maps every move family onto an exact counterpart. */
+export type MirrorPlane = {
+  readonly id: string;
+  readonly label: string;
+  /** Reflects a single move in the puzzle's canonical frame. */
+  readonly mirrorMove: (move: Move) => Move;
+};
+
+export type MirrorPlaneCandidate = {
+  readonly id: string;
+  readonly label: string;
+  /** Unit normal of the reflection plane in canonical world axes. */
+  readonly normal: Vec3;
+};
+
+/** The three orthogonal reflection planes shared by cubes and cuboids. */
+export const ORTHOGONAL_MIRROR_PLANES: readonly MirrorPlaneCandidate[] = Object.freeze([
+  Object.freeze({id: 'lr', label: 'left–right', normal: Object.freeze([1, 0, 0]) as Vec3}),
+  Object.freeze({id: 'ud', label: 'top–bottom', normal: Object.freeze([0, 1, 0]) as Vec3}),
+  Object.freeze({id: 'fb', label: 'front–back', normal: Object.freeze([0, 0, 1]) as Vec3}),
+]);
+
+/** Reflects vector `v` across the plane through the origin with unit normal `normal`. */
+export const reflectVec = (v: Vec3, normal: Vec3): Vec3 => {
+  const k = 2 * dot(v, normal);
+  return [v[0] - k * normal[0] + 0, v[1] - k * normal[1] + 0, v[2] - k * normal[2] + 0];
+};
+
 export type SymmetryKind = 'octahedral' | 'dihedral' | 'auto';
 export type ViewMapper = {
   /** a move named in `viewId`'s frame, as the physical (world-frame) move it performs */
@@ -126,4 +154,38 @@ export function createViewMapper(families: readonly SymmetryFamily[], kind: Symm
     map: (viewId, move) => conjugate(move, v => frameToWorld(frameOf(viewId), v)),
     unmap: (viewId, move) => conjugate(move, v => frameToView(frameOf(viewId), v)),
   };
+}
+
+/** Whether reflecting across `normal` is an exact symmetry of the puzzle's move families. */
+export function isMirrorSymmetry(families: readonly SymmetryFamily[], normal: Vec3): boolean {
+  const carry = (v: Vec3) => reflectVec(v, normal);
+  return families.every(spec => match(families, spec, carry(spec.orientVec), carry) !== null);
+}
+
+/**
+ * Builds the exact mirror planes of a puzzle from candidate reflection planes (default: the three orthogonal planes).
+ * Only planes that map every family onto a matching family of the same group, order and layers are kept.
+ * Because a reflection is orientation-reversing (det = -1), non-half-turn rotations flip direction once extra.
+ */
+export function createMirrorPlanes(
+  families: readonly SymmetryFamily[],
+  candidates: readonly MirrorPlaneCandidate[] = ORTHOGONAL_MIRROR_PLANES,
+): readonly MirrorPlane[] {
+  const planes: MirrorPlane[] = [];
+  for (const candidate of candidates) {
+    if (!isMirrorSymmetry(families, candidate.normal)) continue;
+    const carry = (v: Vec3) => reflectVec(v, candidate.normal);
+    const mirrorMove = (move: Move): Move => {
+      const spec = families[move.family];
+      if (!spec) throw new RangeError(`unsupported family ${move.family}`);
+      const found = match(families, spec, carry(spec.orientVec), carry);
+      if (!found) return move;
+      const order = families[found.family]!.order;
+      const selfInverse = (move.amount * 2) % order === 0;
+      const reversed = selfInverse ? move.reversed : found.sign > 0 ? !move.reversed : move.reversed;
+      return {family: found.family, amount: move.amount, reversed};
+    };
+    planes.push(Object.freeze({id: candidate.id, label: candidate.label, mirrorMove}));
+  }
+  return Object.freeze(planes);
 }

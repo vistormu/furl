@@ -738,11 +738,63 @@ textarea {
   opacity: 0.92;
 }
 
-/* Right-aligned invert / simplify row above turn strip */
+/* Right-aligned invert / mirror / simplify row above turn strip */
 .actions {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 6px;
+}
+
+.mirror-control {
+  position: relative;
+}
+
+.mirror-btn {
+  gap: 4px;
+}
+
+.mirror-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 12;
+  min-width: 112px;
+  padding: 3px;
+  background: var(--color-paper);
+  box-shadow:
+    var(--raised),
+    3px 3px 0 rgba(27, 42, 92, 0.35);
+}
+
+.mirror-menu-list {
+  background: var(--color-white);
+  box-shadow: var(--sunken);
+  padding: 2px;
+  display: flex;
+  flex-direction: column;
+}
+
+.mirror-menu button {
+  height: 24px;
+  padding: 0 10px;
+  justify-content: flex-start;
+  box-shadow: none;
+  background: var(--color-white);
+  font:
+    400 12px/16px Cousine,
+    Consolas,
+    monospace;
+}
+
+.mirror-menu button:nth-child(even) {
+  background: var(--color-recess);
+}
+
+.mirror-menu button[aria-selected="true"] {
+  background: var(--color-navy);
+  color: var(--color-white);
+  font-weight: 700;
 }
 
 /* Recessed expanded / simplified turn strips */
@@ -1277,11 +1329,6 @@ textarea {
     font-size: 11px;
     line-height: 20px;
     max-width: 72%;
-  }
-
-  .turns {
-    flex-wrap: nowrap;
-    overflow-x: auto;
   }
 
   .turns button {

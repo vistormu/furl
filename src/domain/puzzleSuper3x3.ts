@@ -19,7 +19,7 @@ import {
   type OrbitStep, type Vec3,
 } from './rigid.ts';
 import {createLegalSimplifier} from './simplify-legal.ts';
-import {createViewMapper} from './symmetry.ts';
+import {createMirrorPlanes, createViewMapper} from './symmetry.ts';
 import {
   registerPuzzle, type LegalMove, type MoveCheck, type Primitive, type PuzzleAnalysis, type PuzzleCycle, type PuzzleDefinition,
   type PuzzlePieceEffect, type PuzzleRenderer, type PuzzleRendererOptions, type PuzzleState, type StickerMeta,
@@ -381,6 +381,7 @@ export const SUPER_3X3X3: PuzzleDefinition = Object.freeze({
   describeSticker: describeStickerSuper,
   mapMoveForView: mapSuperMove,
   unmapMoveForView: unmapSuperMove,
+  mirrorPlanes: createMirrorPlanes(SUPER_FAMILIES),
   createRenderer: options => {
     if (!rendererFactory) throw new Error('no renderer registered for super-3x3x3');
     return rendererFactory(options);

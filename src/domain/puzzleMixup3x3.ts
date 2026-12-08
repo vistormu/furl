@@ -15,7 +15,7 @@ import {
   stickerShift, turnAngle, turnCount, inLayers, type OrbitStep, type Vec3,
 } from './rigid.ts';
 import {createLegalSimplifier} from './simplify-legal.ts';
-import {createViewMapper} from './symmetry.ts';
+import {createMirrorPlanes, createViewMapper} from './symmetry.ts';
 import {
   registerPuzzle, type LegalMove, type MoveCheck, type Primitive, type PuzzleAnalysis, type PuzzleDefinition, type PuzzleRenderer,
   type PuzzleRendererOptions, type PuzzleState, type StickerMeta,
@@ -349,6 +349,7 @@ export const MIXUP_3X3X3: PuzzleDefinition = Object.freeze({
   },
   mapMoveForView: mapMixupMove,
   unmapMoveForView: unmapMixupMove,
+  mirrorPlanes: createMirrorPlanes(MIXUP_FAMILIES),
   createRenderer: options => {
     if (!rendererFactory) throw new Error('no renderer registered for mixup-3x3x3');
     return rendererFactory(options);

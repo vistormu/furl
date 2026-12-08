@@ -17,7 +17,7 @@ const connToken = `furl_AbCd_-12.${'B'.repeat(43)}`;
 const rev = 'r1';
 const base = {workspace_id: 'w1', puzzle_id: '3x3x3', revision: rev};
 const diag = {code: 'bad-character', category: 'syntax', message: 'unexpected character', owner: 'w1', start: 0, end: 1, incomplete: false};
-const settings = {workspace: {name: 'a', background: '#000000', default_view: 'v', primitives: [{symbol: 'R', move: 'r'}]}, editor: {inverse: false, simplify: false, analytics: false, speed: 1}};
+const settings = {workspace: {name: 'a', background: '#000000', default_view: 'v', primitives: [{symbol: 'R', move: 'r'}]}, editor: {inverse: false, simplify: false, mirror: null, analytics: false, speed: 1}};
 
 const replies: Record<W.Op, unknown> = {
   list_targets: {workspaces: [{workspace_id: 'w1', name: 'a', puzzle_id: '3x3x3', active_entry_id: null}], views: [{tab_id: 't1', workspace_id: 'w1', focused: true}], next_cursor: null},

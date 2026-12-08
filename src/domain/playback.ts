@@ -6,7 +6,7 @@ import type {Data} from './bend.ts';
 export type PlaybackTab = 'playback' | 'analytics';
 
 /** Speed multipliers selectable in the playback bar; `speedIndex` indexes this table (bend clamps it to the last entry). */
-export const PLAYBACK_SPEEDS: readonly number[] = Object.freeze([0.5, 1, 2, 4]);
+export const PLAYBACK_SPEEDS: readonly number[] = Object.freeze([0.25, 0.5, 1, 2, 4]);
 
 export type PlaybackState = {
   /** increases on every edit (valid, invalid or simplify toggle); browser callbacks carry the version they started under */

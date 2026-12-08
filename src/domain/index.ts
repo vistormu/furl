@@ -13,13 +13,13 @@ export {
   type PieceId, type PieceInfo, type PieceKind,
 } from './puzzle3x3.ts';
 export {simplifyMoves} from './simplify.ts';
-export {mapCubeMove, unmapCubeMove} from './orientation.ts';
+export {CUBE_3X3_MIRROR_PLANES, mapCubeMove, unmapCubeMove} from './orientation.ts';
 export {
   completeStep, createPlaybackState, editInvalid, editValid, pause, play, PLAYBACK_SPEEDS, reset, scrub, setSimplified, setSpeed, stepNext, stepPrev,
   switchTab, togglePlay, type PlaybackState, type PlaybackTab,
 } from './playback.ts';
 export {
-  validateMoves, type MoveCheck, type MovesValidation, buildCatalog, CUBE_3X3X3, formatPhysicalMove, formatWorkspaceMove, resolveWorkspaceMoves, registerPuzzle, registerPuzzleRenderer, type PuzzleAnalysis, type PuzzleCycle, type PuzzlePieceEffect, type PuzzleRenderer, type PuzzleRendererOptions, type PuzzleState, type StickerMeta, defaultCatalog, expandVirtualMoves, getPuzzle, getView, isPrimitiveSymbol, legalMove, PUZZLES, PUZZLE_CATEGORIES, type PuzzleCategory,
+  validateMoves, type MoveCheck, type MovesValidation, buildCatalog, CUBE_3X3X3, formatPhysicalMove, formatWorkspaceMove, getMirrorPlane, mirrorMoves, resolveWorkspaceMoves, registerPuzzle, registerPuzzleRenderer, type MirrorPlane, type PuzzleAnalysis, type PuzzleCycle, type PuzzlePieceEffect, type PuzzleRenderer, type PuzzleRendererOptions, type PuzzleState, type StickerMeta, defaultCatalog, expandVirtualMoves, getPuzzle, getView, isPrimitiveSymbol, legalMove, PUZZLES, PUZZLE_CATEGORIES, type PuzzleCategory,
   type LegalMove, type Primitive, type PuzzleDefinition, type PuzzleView,
 } from './puzzles.ts';
 export {
@@ -41,8 +41,8 @@ export {
   rotateVec, scale, stickerShift, turnAngle, turnCount, type OrbitStep, type OrbitStepModel, type Vec3,
 } from './rigid.ts';
 export {
-  createViewMapper, DIHEDRAL_FRAMES, frameToView, frameToWorld, IDENTITY_FRAME, isSymmetryFrame, OCTAHEDRAL_FRAMES,
-  type Frame, type SymmetryFamily, type SymmetryKind, type ViewMapper,
+  createMirrorPlanes, createViewMapper, DIHEDRAL_FRAMES, frameToView, frameToWorld, IDENTITY_FRAME, isMirrorSymmetry, isSymmetryFrame, OCTAHEDRAL_FRAMES, ORTHOGONAL_MIRROR_PLANES, reflectVec,
+  type Frame, type MirrorPlaneCandidate, type SymmetryFamily, type SymmetryKind, type ViewMapper,
 } from './symmetry.ts';
 export {
   createLegalSimplifier, createSimplifier, familySimplifySpec, orbitStatesEqual, type LegalSimplifier, type LegalSimplifierConfig, type SimplifyFamily,

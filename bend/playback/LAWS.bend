@@ -11,7 +11,7 @@ law same_refl:
   {M.same(n, n) == True{} : Bool}
 
 law init_state:
-  {M.init() == M.State{0n, 0n, 0n, False{}, True{}, False{}, M.PlaybackTab{}, False{}, 1n} : M.PlaybackState}
+  {M.init() == M.State{0n, 0n, 0n, False{}, True{}, False{}, M.PlaybackTab{}, False{}, 2n} : M.PlaybackState}
 
 law edit_valid_keeps_cursor:
   for v: Nat

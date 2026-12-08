@@ -2,10 +2,13 @@
 // UI, storage, and the scene renderer talk only to these interfaces.
 import {CUBE_3X3_FAMILIES} from './catalog.ts';
 import {CUBOID_STICKER_COLORS, CUBOID_VIEWS, makeStickerDescriber} from './cuboid.ts';
-import {mapCubeMove, unmapCubeMove} from './orientation.ts';
+import {CUBE_3X3_MIRROR_PLANES, mapCubeMove, unmapCubeMove} from './orientation.ts';
 import {analyzeEffect, applyMoves, PIECE_BY_ID, SOLVED_3X3, type CubeState3x3, type OrbitState} from './puzzle3x3.ts';
 import type {Move, PrimitiveCatalog} from './sequence-types.ts';
 import {simplifyMoves} from './simplify.ts';
+import type {MirrorPlane} from './symmetry.ts';
+
+export type {MirrorPlane};
 
 /** Authoritative state of any orbit-based puzzle (or opaque record of orbits). */
 export type PuzzleState = Readonly<Record<string, OrbitState>>;
@@ -124,6 +127,8 @@ export type PuzzleDefinition = {
   readonly mapMoveForView: (viewId: string, move: Move) => Move;
   /** the inverse of `mapMoveForView`: a physical move as it is named in the frame of view `viewId` */
   readonly unmapMoveForView: (viewId: string, move: Move) => Move;
+  /** symmetry planes across which sequences can be mirrored (empty for chiral puzzles) */
+  readonly mirrorPlanes: readonly MirrorPlane[];
   readonly createRenderer: (options: PuzzleRendererOptions) => PuzzleRenderer;
   /** number of real families; catalog values at or above it are half-turn virtual families (see `expandVirtualMoves`) */
   readonly familyCount: number;
@@ -174,6 +179,7 @@ export const CUBE_3X3X3: PuzzleDefinition = Object.freeze({
   },
   mapMoveForView: mapCubeMove,
   unmapMoveForView: unmapCubeMove,
+  mirrorPlanes: CUBE_3X3_MIRROR_PLANES,
   createRenderer: options => {
     const factory = renderers.get('3x3x3');
     if (!factory) throw new Error('no renderer registered for 3x3x3');
@@ -212,6 +218,14 @@ export const getPuzzle = (id: string): PuzzleDefinition | undefined => PUZZLES.f
 export const getView = (puzzle: PuzzleDefinition, id: string): PuzzleView =>
   puzzle.views.find(v => v.id === id) ?? puzzle.views.find(v => v.id === puzzle.defaultView)!;
 export const legalMove = (puzzle: PuzzleDefinition, id: string): LegalMove | undefined => puzzle.legalMoves.find(m => m.id === id);
+export const getMirrorPlane = (puzzle: PuzzleDefinition, id: string): MirrorPlane | undefined => puzzle.mirrorPlanes.find(p => p.id === id);
+
+/** Mirrors a list of canonical moves across the puzzle's named symmetry plane. */
+export function mirrorMoves(puzzle: PuzzleDefinition, planeId: string, moves: readonly Move[]): Move[] {
+  const plane = getMirrorPlane(puzzle, planeId);
+  if (!plane) throw new RangeError(`unknown mirror plane ${planeId}`);
+  return moves.map(m => plane.mirrorMove(m));
+}
 
 /** A primitive symbol is letters with an optional layer number in front (`2R`, `3Rw`): the lexer reads trailing digits as counts. */
 export const isPrimitiveSymbol = (symbol: string): boolean => /^(?:[1-9][0-9]*)?\p{L}+$/u.test(symbol);
@@ -246,13 +260,22 @@ export function formatWorkspaceMove(primitives: readonly Primitive[], move: Move
   return `${primitive.symbol}${move.amount === 1 ? '' : move.amount}${move.reversed ? "'" : ''}`;
 }
 
-/** Workspace moves (primitive indexes) as the physical moves they perform, read relative to the workspace's default view. */
-export function resolveWorkspaceMoves(puzzle: PuzzleDefinition, primitives: readonly Primitive[], viewId: string, moves: readonly Move[]): Move[] {
+/** Workspace moves (primitive indexes) as the physical moves they perform, read relative to the workspace's default view (optionally mirrored across a view-relative plane). */
+export function resolveWorkspaceMoves(
+  puzzle: PuzzleDefinition,
+  primitives: readonly Primitive[],
+  viewId: string,
+  moves: readonly Move[],
+  mirrorPlaneId?: string | null,
+): Move[] {
+  const plane = mirrorPlaneId ? getMirrorPlane(puzzle, mirrorPlaneId) : undefined;
+  if (mirrorPlaneId && !plane) throw new RangeError(`unknown mirror plane ${mirrorPlaneId}`);
   return moves.map(m => {
     const legal = legalMove(puzzle, primitives[m.family]?.move ?? '');
     if (!legal) throw new RangeError(`unknown primitive index ${m.family}`);
     const [real] = expandVirtualMoves(puzzle, [{family: legal.family, amount: legal.amount * m.amount, reversed: m.reversed}]);
-    return puzzle.mapMoveForView(viewId, real!);
+    const reflected = plane ? plane.mirrorMove(real!) : real!;
+    return puzzle.mapMoveForView(viewId, reflected);
   });
 }
 

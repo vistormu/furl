@@ -26,7 +26,7 @@ the first version supports 3×3×3 face turns, wide turns such as `Rw`, slices s
 
 create new sequences from individual turns and saved sequences. support composition, inversion, repetition, conjugates and commutators, including combinations of these operations.
 
-compose by typing in one text field, like source code. there are no buttons to insert references, define names or apply operations; inversion, repetition, conjugates and commutators are written in the notation. below the field, the full expanded sequence is always shown, with actions to invert it and to simplify it.
+compose by typing in one text field, like source code. there are no buttons to insert references, define names or apply operations; inversion, repetition, conjugates and commutators are written in the notation. below the field, the full expanded sequence is always shown, with actions to invert it, mirror it across one of the puzzle's symmetry planes, and simplify it; these actions stack together.
 
 the [sequence language](language.md) defines the agreed starting syntax and marks the remaining language proposals.
 
@@ -89,6 +89,8 @@ the viewing camera is independent of the puzzle state. moving the camera changes
 animate explicit `x`, `y` and `z` rotations as turns of the entire puzzle; on the 3×3×3 they rotate all three layers together. analytics includes their effects relative to the fixed starting frame rather than factoring out whole-puzzle orientation.
 
 preview the inverse of a sequence as well as the sequence itself, so the user can inspect the turns needed to undo it. inversion reverses the full expanded turn order and inverts each turn, including turns contributed by linked sequences.
+
+preview a mirrored sequence across any symmetry plane defined by the active puzzle (for cubes and cuboids: left–right, top–bottom and front–back, relative to the workspace view). mirroring stacks with inversion and simplification, and is preserved per open sequence tab. puzzles without reflection symmetry hide the mirror control.
 
 preview an inverse from the same starting state as any other sequence, without automatically applying the forward sequence first. an inverse is also a composable part of larger expressions, such as `A B A'`; it does not imply returning the whole puzzle to solved.
 
