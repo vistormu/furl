@@ -148,7 +148,9 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
   const options = popup.getByRole('option');
   assert.equal(await popup.getAttribute('role'), 'listbox');
   assert.ok(await options.count() >= 3, 'two entries plus the local-definition action');
-  assert.equal(await options.nth(0).getAttribute('aria-selected'), 'true');
+  assert.equal(await options.nth(0).getAttribute('aria-selected'), 'false');
+  await page.keyboard.press('ArrowDown');
+  await until('first selected', () => options.nth(0).getAttribute('aria-selected'), v => v === 'true');
   await page.keyboard.press('ArrowDown');
   await until('second selected', () => options.nth(1).getAttribute('aria-selected'), v => v === 'true');
   assert.equal(await options.nth(0).getAttribute('aria-selected'), 'false');
@@ -167,7 +169,9 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
   await app.editor.pressSequentially(`$${one}`);
   await popup.waitFor({state: 'visible'});
   await until('filtered to the typed name', () => options.count(), n => n === 3);
-  // walk the selection onto the second entry and wait until the list says it is selected
+  // Make selection explicit even if the second entry is initially highlighted.
+  await page.keyboard.press('ArrowDown');
+  // Walk the selection onto the second entry and wait until the list says it is selected.
   for (let i = 0; i < 5 && (await options.evaluateAll(els => { const sel = els.find(e => e.getAttribute('aria-selected') === 'true'); return sel?.getAttribute('aria-label') ?? sel?.textContent; })) !== two; i++) {
     await page.keyboard.press('ArrowDown');
     await page.waitForTimeout(60);
@@ -222,6 +226,23 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
     await page.waitForTimeout(50);
     assert.ok(await overflow(page) <= 0, `390px reference width: no horizontal overflow (${await overflow(page)}px)`);
     await app.tab('New sequence').last().click().catch(() => {});
+    await app.type('R R R R R R R R R R $unknown');
+    const diagnostic = page.locator('.diagnostic');
+    await until('short diagnostic', () => diagnostic.textContent(), t => t === '■ unknown name');
+    const overlap = await page.locator('.editor-wrap').evaluate(wrap => {
+      const diag = wrap.querySelector('.diagnostic')!.getBoundingClientRect();
+      const highlight = wrap.querySelector('.highlight')!;
+      const walker = document.createTreeWalker(highlight, NodeFilter.SHOW_TEXT);
+      let node: Node | null;
+      while ((node = walker.nextNode())) {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        for (const rect of range.getClientRects())
+          if (rect.left < diag.right && rect.right > diag.left && rect.top < diag.bottom && rect.bottom > diag.top) return true;
+      }
+      return false;
+    });
+    assert.equal(overlap, false, '390px diagnostic does not overlap notation');
     await app.type("R U R' U'");
     const mobileFontSizes = await page.evaluate(() =>
       ['.tab-name-input', 'textarea', '#piece-label'].map(sel => {

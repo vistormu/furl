@@ -16,6 +16,8 @@ import type { CameraStep } from "../renderer/index.ts";
 import { StorageClient, projection, getWorkspace, setTabState, putWorkspace, loadWorkspaces, workspaceLibraryKey, type Entry, type Workspace } from "../storage/index.ts";
 import {
   completionEntries,
+  diagnosticTitle,
+  sameDismissedToken,
   entrySource,
   entryText,
   escapeHtml as esc,
@@ -129,10 +131,12 @@ export async function mountWorkspace(
   let selected: string | null = null,
     labels = new Map<string, string>(),
     popupChoices: Entry[] = [],
-    popupIndex = 0,
+    popupIndex = -1,
     popupStart = -1,
     popupQuery = "",
-    dismissed = false;
+    dismissed = false,
+    dismissedStart = -1,
+    dismissedToken = "";
   let saving = Promise.resolve(),
     animation = 0;
 
@@ -422,7 +426,8 @@ export async function mountWorkspace(
         ? `<span class="token-invalid">${esc(text)}</span>\n`
         : rendered + "\n";
     const diag = el(".diagnostic");
-    diag.textContent = error ? `■ ${error.message}` : "";
+    diag.textContent = error ? `■ ${diagnosticTitle(error.code)}` : "";
+    editor.parentElement!.classList.toggle("has-diagnostic", !!error);
     const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 27;
     const line =
       error?.owner === active
@@ -708,6 +713,7 @@ export async function mountWorkspace(
     shownId = tab?.entry.id ?? "";
     inverse = saved?.inverse ?? false;
     popup.hidden = true;
+    dismissed = false;
     showTabs(true);
     if (libraryOpen) renderLibrary();
     compile();
@@ -917,17 +923,17 @@ export async function mountWorkspace(
   }
 
   function completions() {
-    if (dismissed) {
-      popup.hidden = true;
-      return;
-    }
     const before = editor.value.slice(0, editor.selectionStart);
     const match = /\$([\p{L}\p{Nd}_-]*)$/u.exec(before);
     if (!match) {
+      dismissed = false;
       popup.hidden = true;
       return;
     }
-    popupStart = editor.selectionStart - match[0].length;
+    const start = editor.selectionStart - match[0].length;
+    if (dismissed && sameDismissedToken(start, match[0], dismissedStart, dismissedToken)) { popup.hidden = true; return; }
+    dismissed = false;
+    popupStart = start;
     popupQuery = match[1]!;
     const choices = completionEntries(library, popupQuery);
     popupChoices = choices;
@@ -989,6 +995,8 @@ export async function mountWorkspace(
     tab.text = editor.value;
     popup.hidden = true;
     dismissed = true;
+    dismissedStart = popupStart;
+    dismissedToken = editor.value.slice(popupStart, editor.selectionStart);
     compile();
     persist();
     editor.focus();
@@ -997,43 +1005,40 @@ export async function mountWorkspace(
   editor.oninput = () => {
     const tab = current();
     if (!tab) return;
-    dismissed = false;
-    popupIndex = 0;
+    popupIndex = -1;
     inverse = false;
     tab.text = editor.value;
     compile();
     persist();
     completions();
   };
-  editor.onkeyup = (e) => {
-    if (!["Escape", "Enter", "Tab", "ArrowUp", "ArrowDown"].includes(e.key))
-      completions();
-  };
-  editor.addEventListener("beforeinput", (e) => {
-    if (!popup.hidden && e.inputType === "insertLineBreak") {
-      e.preventDefault();
-      accept(popupIndex);
-    }
-  });
   editor.onkeydown = (e) => {
     if (popup.hidden) return;
     const count = completionEntries(library, popupQuery).length + 1;
     if (["Tab", "ArrowDown", "ArrowUp"].includes(e.key)) {
       e.preventDefault();
       popupIndex =
-        (popupIndex + (e.key === "ArrowUp" ? -1 : 1) + count) % count;
+        (popupIndex < 0 ? (e.key === "ArrowUp" ? count - 1 : 0) : (popupIndex + (e.key === "ArrowUp" ? -1 : 1) + count) % count);
       completions();
     }
-    if (e.key === "Enter") {
+    if (e.key === "Enter" && popupIndex >= 0) {
       e.preventDefault();
       accept(popupIndex);
     }
     if (e.key === "Escape") {
       e.preventDefault();
       dismissed = true;
+      dismissedStart = popupStart;
+      dismissedToken = editor.value.slice(popupStart, editor.selectionStart);
       popup.hidden = true;
     }
   };
+  editor.onblur = (e) => { if (!popup.contains(e.relatedTarget as Node | null)) popup.hidden = true; };
+  popup.addEventListener("focusout", (e) => {
+    if (e.relatedTarget !== editor && !popup.contains(e.relatedTarget as Node | null)) popup.hidden = true;
+  });
+  editor.onclick = () => { popup.hidden = true; };
+  editor.addEventListener("keydown", (e) => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) popup.hidden = true; });
   editor.onscroll = () => {
     el(".highlight").scrollTop = editor.scrollTop;
     highlight();
