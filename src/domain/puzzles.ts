@@ -331,3 +331,10 @@ export function formatPhysicalMove(puzzle: PuzzleDefinition, primitives: readonl
 export function defaultCatalog(puzzle: PuzzleDefinition): PrimitiveCatalog {
   return buildCatalog(puzzle, puzzle.defaultPrimitives);
 }
+
+export function blockedMoveMessage(puzzleId: string, move: string, index: number, reason: string, phase: '' | 'setup ' = ''): string {
+  const shortReason = puzzleId === "super-3x3x3"
+    ? reason.replace(/ circle is not aligned:.*$/, " circle not aligned")
+    : puzzleId === "mixup-3x3x3" ? "an edge blocks the slice" : "cut would split a piece";
+  return `${move} is blocked at ${phase}step ${index + 1}: ${shortReason}`;
+}

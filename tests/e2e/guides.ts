@@ -54,14 +54,37 @@ export default async function guides(page: Page, url: string, errors: string[], 
   await page.getByRole('combobox', {name: 'workspace', exact: true}).selectOption(workspaceId);
   await app.button('+ new guide').click();
   const editor = page.getByRole('textbox', {name: 'Guide markdown'});
+  await editor.fill('# Draft\n\n```player\n');
+  await editor.press('$');
+  const suggestion = page.getByRole('option', {name: /\$Sune/});
+  await suggestion.waitFor();
+  await editor.press('Escape');
+  await suggestion.waitFor({state: 'hidden'});
+  await editor.press('Backspace');
+  await editor.press('$');
+  await editor.press('ArrowDown');
+  await editor.press('Enter');
+  assert.ok((await editor.inputValue()).endsWith('$Sune'));
   const body = "# Sune guide\n\n```player\n$sune'\n---\n$sune\n```\n\n```result\n$sune\n```\n";
   await editor.fill(body);
   const guidePath = new URL(page.url()).pathname;
   const guideId = guidePath.split('/').at(-1)!;
+  const collectionLink = nav.getByRole('link', {name: 'collection', exact: true});
+  await collectionLink.click();
+  await page.waitForURL(u => u.pathname === workspacePath);
+  await guidesLink.click();
+  await page.waitForURL(u => u.pathname === guidePath && u.search === '?edit=1');
+  assert.equal(await editor.inputValue(), body);
   await app.tab('read').click();
 
   const player = page.getByRole('region', {name: 'player', exact: true});
   const result = page.getByRole('region', {name: 'result', exact: true});
+  for (const [embed, source] of [[player, "$sune'\n---\n$sune"], [result, '$sune']] as const) {
+    assert.equal(await embed.getByRole('button', {name: 'show viewer'}).getAttribute('aria-expanded'), 'false');
+    assert.equal(await embed.locator('.embed-source').textContent(), source);
+    assert.equal(await embed.locator('.guide-well, canvas, .well-still').count(), 0);
+  }
+  await player.getByRole('button', {name: 'show viewer'}).click();
   const step = player.getByLabel('Playback step');
   const playerWell = player.getByLabel('Cube player');
   await scrollToLiveWell(playerWell);
@@ -74,6 +97,7 @@ export default async function guides(page: Page, url: string, errors: string[], 
     await until(`cube state after ${action}`, () => playerWell.locator('[data-cube]').getAttribute('data-cube'),
       state => !!state && (counter === '00/07' ? state === start : state !== start));
   }
+  await result.getByRole('button', {name: 'show viewer'}).click();
   const canvas = result.locator('canvas');
   await scrollToLiveWell(result.getByLabel('Cube result with analytics'));
   const cycleDot = result.locator('g[data-kind="cycle"] circle[r="3.3"]').first();
@@ -93,6 +117,12 @@ export default async function guides(page: Page, url: string, errors: string[], 
   await focused.waitFor({state: 'attached'});
   await selectCycle();
   await focused.waitFor({state: 'detached'});
+  for (const embed of [player, result]) {
+    await embed.getByRole('button', {name: 'hide viewer'}).click();
+    assert.equal(await embed.getByRole('button', {name: 'show viewer'}).getAttribute('aria-expanded'), 'false');
+    assert.equal(await embed.locator('.guide-well, canvas, .well-still').count(), 0);
+    assert.ok(await embed.locator('.embed-source').isVisible());
+  }
 
   const row = async () => (await furlOp(server, ['list', 'guides'])).find((guide: {id: string}) => guide.id === guideId);
   await until('guide body reaches SQLite', row, value => value?.guide?.body === body);
@@ -100,12 +130,16 @@ export default async function guides(page: Page, url: string, errors: string[], 
   await page.reload(NAV);
   await page.getByRole('heading', {name: 'Sune guide', exact: true}).waitFor();
   assert.equal(await app.tab('read').getAttribute('aria-selected'), 'true');
-  assert.equal(await step.textContent(), '00/07');
+  assert.equal(await step.count(), 0);
   await app.tab('edit').click();
   assert.equal(await editor.inputValue(), body);
 
   const banner = page.locator('.undo-banner');
   const card = page.locator(`main a[href="${guidePath}"]`);
+  await guidesLink.click();
+  await page.waitForURL(/\/guides$/);
+  await card.click();
+  await app.tab('edit').click();
   await app.button('delete guide').click();
   await page.waitForURL(/\/guides$/);
   await banner.waitFor();
@@ -139,7 +173,12 @@ export default async function guides(page: Page, url: string, errors: string[], 
   await editor.fill('# Long guide\n' + blocks);
   await app.tab('read').click();
   const wells = page.locator('.guide-well');
-  await until('all 18 embeds render', () => wells.count(), count => count === 18);
+  const toggles = page.getByRole('button', {name: 'show viewer'});
+  await until('all 18 embeds start collapsed', () => toggles.count(), count => count === 18);
+  assert.equal(await wells.count(), 0);
+  const embeds = page.locator('.guide-embed');
+  for (let i = 0; i < 18; i++) await embeds.nth(i).getByRole('button', {name: 'show viewer'}).click();
+  assert.equal(await wells.count(), 18);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'guide fits the viewport');
   for (const i of [...Array.from({length: 18}, (_, index) => index), 0]) {
     const well = wells.nth(i);

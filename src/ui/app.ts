@@ -20,6 +20,7 @@ export type PageContext = {
   readonly root: HTMLElement;
   readonly storage: StorageClient;
   navigate(path: string): void;
+  replaceRoute(path: string): void;
   /** re-renders the current route, e.g. after an undo restored data */
   refresh(): void;
   setCrumbs(trail: readonly Crumb[], right?: Crumb): void;
@@ -62,6 +63,16 @@ const activeTab = (route: Route) =>
   : route.name === 'collection' || route.name === 'workspace' || route.name === 'settings' ? 'collection'
   : route.name === 'guides' || route.name === 'guide' ? 'guides' : route.name === 'agents' ? 'agents' : '';
 
+function routeExists(route: Route): boolean {
+  switch (route.name) {
+    case 'guide': return !!getGuide(route.id);
+    case 'workspace':
+    case 'settings': return !!getWorkspace(route.id);
+    case 'setup': return !!D.getPuzzle(route.puzzleId);
+    default: return route.name !== 'missing';
+  }
+}
+
 const esc = (text: string) => text.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!);
 
 function mountAgents(ctx: PageContext): Page {
@@ -102,10 +113,22 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
   </div>`;
 
   const main = root.querySelector<HTMLElement>('#view')!;
+  const nav = root.querySelector('nav')!;
   const crumbBar = root.querySelector<HTMLElement>('.breadcrumb')!;
   const banner = createBanner(root.querySelector<HTMLElement>('.notice-slot')!);
   let dispose: (() => void) | undefined;
   let renderId = 0;
+  const remembered = new Map<string, {route: Route; path: string}>();
+  const remember = () => {
+    const route = parseRoute(location.pathname);
+    const tab = activeTab(route);
+    if (tab && routeExists(route)) remembered.set(tab, {route, path: location.pathname + location.search});
+  };
+  const forgetMissing = () => {
+    for (const [tab, {route}] of remembered) {
+      if (!routeExists(route)) remembered.delete(tab);
+    }
+  };
 
   const setCrumbs = (trail: readonly Crumb[], right?: Crumb) => {
     crumbBar.classList.toggle('trail-long', trail.length >= 4);
@@ -127,6 +150,10 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
   const ctx: PageContext = {
     root: main, storage, banner, undo: banner, setCrumbs, setCurrent,
     navigate: path => go(path),
+    replaceRoute(path) {
+      history.replaceState(history.state, '', path);
+      remember();
+    },
     refresh: () => void render(),
   };
 
@@ -138,7 +165,9 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     main.replaceChildren();
     root.dataset.ready = 'false';
     const route = parseRoute(location.pathname);
-    for (const tab of root.querySelectorAll<HTMLAnchorElement>('[data-tab]')) {
+    forgetMissing();
+    remember();
+    for (const tab of nav.querySelectorAll<HTMLAnchorElement>('[data-tab]')) {
       if (tab.dataset.tab === activeTab(route)) tab.setAttribute('aria-current', 'page');
       else tab.removeAttribute('aria-current');
     }
@@ -227,12 +256,17 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     const a = (event.target as Element).closest<HTMLAnchorElement>('a[data-link]');
     if (!a || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    go(new URL(a.href).pathname);
+    forgetMissing();
+    const url = new URL(a.href);
+    const tab = nav.contains(a) ? a.dataset.tab : undefined;
+    const previous = tab && tab !== activeTab(parseRoute(location.pathname)) ? remembered.get(tab) : undefined;
+    go(previous?.path ?? url.pathname + url.search);
   });
   window.addEventListener('popstate', () => void render());
   bindWorkspaces(storage);
   bindGuides(storage);
   onGuidesChanged(() => {
+    forgetMissing();
     const route = parseRoute(location.pathname);
     if (route.name === 'guides') void render();
     // a direct load before sync shows not found until the guide arrives; a guide deleted elsewhere leaves the view
@@ -241,6 +275,7 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
   storage.onWorkspaceWriteFailed = () => banner.error('local workspace save failed');
   window.addEventListener('focus', () => void storage.sync());
   onWorkspacesChanged(() => {
+    forgetMissing();
     const route = parseRoute(location.pathname);
     if (route.name === 'collection' || route.name === 'guides') void render();
     else if (route.name === 'workspace' || route.name === 'settings') {

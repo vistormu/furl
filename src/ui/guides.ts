@@ -125,7 +125,7 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
     disposeEmbeds?.();
     disposeEmbeds = undefined;
     const catalog = workspace && D.getPuzzle(workspace.puzzleId) ? D.buildCatalog(D.getPuzzle(workspace.puzzleId)!, workspace.primitives) : undefined;
-    editor = mountGuideEditor({body, catalog, onChange: changed});
+    editor = mountGuideEditor({body, catalog, library: () => library, onChange: changed});
     const actions = document.createElement('div');
     actions.className = 'guide-actions';
     actions.innerHTML = '<button type="button" class="delete-guide" data-action="delete-guide">delete guide</button>';
@@ -136,6 +136,7 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
   const show = (next: 'read' | 'edit', focus = false) => {
     if (tab === 'edit' && next === 'read') flush();
     tab = next;
+    editor?.dispose();
     editor = null;
     for (const t of tabs) {
       const on = t.dataset.tab === tab;
@@ -145,7 +146,7 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
     }
     panel.setAttribute('aria-labelledby', `guide-tab-${tab}`);
     const url = tab === 'edit' ? `${location.pathname}?edit=1` : location.pathname;
-    if (url !== location.pathname + location.search) history.replaceState(history.state, '', url);
+    if (url !== location.pathname + location.search) ctx.replaceRoute(url);
     if (tab === 'read') {
       renderRead();
       // entering `read` picks up library edits made meanwhile
@@ -191,15 +192,15 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
     void loadLibrary().then(() => { if (!disposed && tab === 'read') renderRead(); });
   });
 
-  // library records have no change event: re-read them while `read` is showing and re-render only when they changed
+  // Library records have no change event. Keep editor suggestions current and repaint the read view on changes.
   const poll = window.setInterval(() => {
-    if (tab !== 'read' || disposed) return;
+    if (disposed) return;
     void refreshLibrary().then(changed => { if (changed && !disposed && tab === 'read') renderRead(); }).catch(() => {});
   }, 2000);
 
   crumbs();
   await refreshLibrary().catch(() => {});
-  show(tab);
+  if (panel.isConnected) show(tab);
 
   return {
     dispose() {
@@ -208,6 +209,7 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
       clearInterval(poll);
       offGuides();
       offWorkspaces();
+      editor?.dispose();
       disposeEmbeds?.();
     },
   };

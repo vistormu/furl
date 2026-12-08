@@ -2,6 +2,7 @@
 // mandatory `# Title` check and debounced auto-save. Helpers above `mountGuideEditor` are pure, for unit tests.
 import * as D from '../domain/index.ts';
 import {guideTitleFromBody} from '../storage/guide-codec.ts';
+import {sameDismissedToken} from './helpers.ts';
 
 const esc = (text: string) => text.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!);
 const span = (cls: string, text: string) => `<span class="${cls}">${esc(text)}</span>`;
@@ -19,7 +20,7 @@ export function guideTitleProblem(body: string): string | null {
 }
 
 /** Highlights furl notation inside an embed block: references, modifiers, the `---` setup line and comments. */
-function highlightFurl(text: string, catalog: D.PrimitiveCatalog | undefined): string {
+export function highlightFurl(text: string, catalog?: D.PrimitiveCatalog): string {
   let out = '', at = 0;
   for (const t of D.tokenizeForHighlight(text, catalog)) {
     out += esc(text.slice(at, t.start));
@@ -41,6 +42,14 @@ function highlightFurl(text: string, catalog: D.PrimitiveCatalog | undefined): s
 }
 
 const inline = (line: string) => line.split(/(`[^`]+`)/).map((part, i) => i % 2 ? span('md-code', part) : esc(part)).join('');
+
+function embedAtCaret(text: string, caret: number): string | null {
+  // Mark the caret before lexing so nested fences use the same boundaries as the rendered guide.
+  const marker = crypto.randomUUID();
+  const marked = text.slice(0, caret) + marker + text.slice(caret);
+  const block = D.extractGuideEmbeds(marked).find(({source}) => source.includes(marker));
+  return block?.source.replace(marker, '') ?? null;
+}
 
 /** Markdown source as highlighted HTML for the editor backdrop (same text, only spans added). */
 export function highlightGuideMarkdown(text: string, catalog?: D.PrimitiveCatalog): string {
@@ -72,6 +81,7 @@ export function highlightGuideMarkdown(text: string, catalog?: D.PrimitiveCatalo
 export type GuideEditorOptions = {
   readonly body: string;
   readonly catalog?: D.PrimitiveCatalog;
+  library(): readonly D.GuideEmbedLibraryEntry[];
   /** every edit, at once: the caller saves the local draft and schedules sync */
   onChange(body: string): void;
 };
@@ -83,8 +93,13 @@ export function mountGuideEditor(options: GuideEditorOptions): GuideEditor {
   wrap.className = 'guide-editor editor-wrap';
   wrap.innerHTML = `<pre class="highlight" aria-hidden="true"></pre>
     <textarea spellcheck="false" aria-label="Guide markdown" data-testid="guide-editor"></textarea>
-    <span id="guide-title-diagnostic" class="diagnostic" role="status"></span>`;
+    <span id="guide-title-diagnostic" class="diagnostic" role="status"></span>
+    <div class="completion" hidden><div class="completion-list" role="listbox" aria-label="Sequence references"></div></div>`;
   const pre = wrap.querySelector('pre')!, area = wrap.querySelector('textarea')!, diag = wrap.querySelector<HTMLElement>('.diagnostic')!;
+  const popup = wrap.querySelector<HTMLElement>('.completion')!;
+  const list = wrap.querySelector<HTMLElement>('.completion-list')!;
+  let selected = -1;
+  let dismissed: {start: number; token: string} | undefined;
   area.value = options.body;
   const paint = () => {
     pre.innerHTML = highlightGuideMarkdown(area.value, options.catalog) + '\n';
@@ -97,14 +112,100 @@ export function mountGuideEditor(options: GuideEditorOptions): GuideEditor {
     if (problem) area.setAttribute('aria-describedby', 'guide-title-diagnostic');
     else area.removeAttribute('aria-describedby');
   };
-  area.addEventListener('input', () => { paint(); options.onChange(area.value); });
-  area.addEventListener('scroll', () => { pre.scrollTop = area.scrollTop; diag.style.top = `${4 - area.scrollTop}px`; });
+  const close = () => { popup.hidden = true; selected = -1; };
+  const changed = () => { paint(); options.onChange(area.value); };
+  const complete = () => {
+    close();
+    const caret = area.selectionStart;
+    if (caret !== area.selectionEnd) return;
+    const before = area.value.slice(0, caret);
+    const match = /\$([\p{L}\p{Nd}_-]*)$/u.exec(before);
+    if (!match) { dismissed = undefined; return; }
+    const start = caret - match[0].length;
+    if (dismissed && sameDismissedToken(start, match[0], dismissed.start, dismissed.token)) return;
+    dismissed = undefined;
+    const source = embedAtCaret(area.value, caret);
+    if (source === null) return;
+    const end = caret + (/^[\p{L}\p{Nd}_-]*/u.exec(area.value.slice(caret))?.[0].length ?? 0);
+    const query = match[1]!.toLowerCase();
+    const matches = (name: string, label: string) => name.toLowerCase().startsWith(query) || label.toLowerCase().startsWith(query);
+    const choices = new Map<string, {label: string; expression: string}>();
+    for (const local of D.parseComposerText(source).definitions) {
+      choices.set(local.name, {label: local.name, expression: local.expression});
+    }
+    const library = options.library();
+    const identifier = /^[\p{L}_][\p{L}\p{Nd}_-]*$/u;
+    for (const entry of library) {
+      if (!entry.name) continue;
+      const name = identifier.test(entry.name) ? entry.name : D.slugifyName(entry.name);
+      if (!identifier.test(name) || choices.has(name) || !matches(name, entry.name)) continue;
+      const resolved = D.resolveLibrarySlug(library, name);
+      if (resolved.ok && resolved.entry === entry) choices.set(name, {label: entry.name, expression: entry.expression});
+    }
+    list.replaceChildren();
+    for (const [name, {label, expression}] of choices) {
+      if (!matches(name, label)) continue;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.role = 'option';
+      button.tabIndex = -1;
+      button.setAttribute('aria-selected', 'false');
+      button.innerHTML = span('completion-name', `$${name}`) + span('completion-body', label === name ? expression : `${label}  ${expression}`);
+      button.onmousedown = e => e.preventDefault();
+      button.onclick = () => {
+        area.setRangeText(`$${name}`, start, end, 'end');
+        dismissed = {start, token: `$${name}`};
+        close();
+        changed();
+        area.focus();
+      };
+      list.append(button);
+    }
+    if (!list.childElementCount) return;
+    const lines = before.split('\n');
+    const column = lines.at(-1)!.length - match[0].length;
+    const style = getComputedStyle(area);
+    const top = 10 + lines.length * parseFloat(style.lineHeight) - area.scrollTop;
+    popup.style.top = `${Math.min(Math.max(0, top), area.clientHeight - 28)}px`;
+    popup.style.left = `${Math.min(12 + column * parseFloat(style.fontSize) * 0.6, Math.max(8, area.clientWidth - 260))}px`;
+    popup.hidden = false;
+  };
+  area.addEventListener('input', () => { changed(); complete(); });
+  area.addEventListener('keydown', e => {
+    if (popup.hidden) return;
+    if (['Escape', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        const match = /\$[\p{L}\p{Nd}_-]*$/u.exec(area.value.slice(0, area.selectionStart));
+        if (match) dismissed = {start: match.index, token: match[0]};
+      }
+      close();
+      return;
+    }
+    const buttons = list.querySelectorAll('button');
+    if ((e.key === 'Tab' && !e.shiftKey) || (e.key === 'Enter' && selected >= 0)) {
+      e.preventDefault();
+      buttons[Math.max(0, selected)]?.click();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const count = buttons.length;
+      selected = e.key === 'ArrowDown' ? (selected + 1) % count : (Math.max(0, selected) + count - 1) % count;
+      buttons.forEach((b, i) => b.setAttribute('aria-selected', String(i === selected)));
+      buttons[selected]?.scrollIntoView({block: 'nearest'});
+    }
+  });
+  area.addEventListener('blur', e => { if (!popup.contains(e.relatedTarget as Node | null)) close(); });
+  popup.addEventListener('focusout', e => { if (e.relatedTarget !== area && !popup.contains(e.relatedTarget as Node | null)) close(); });
+  area.addEventListener('click', close);
+  area.addEventListener('scroll', () => { pre.scrollTop = area.scrollTop; diag.style.top = `${4 - area.scrollTop}px`; close(); });
   paint();
   return {
     element: wrap,
     value: () => area.value,
     setValue(body) {
       if (body === area.value) return;
+      close();
+      dismissed = undefined;
       const {selectionStart, selectionEnd} = area;
       area.value = body;
       area.setSelectionRange(Math.min(selectionStart, body.length), Math.min(selectionEnd, body.length));
