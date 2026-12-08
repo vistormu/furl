@@ -7,7 +7,9 @@ import type {CameraStep} from '../renderer/index.ts';
 import {diagnosticTitle, escapeHtml as esc} from './helpers.ts';
 import {createSnapshotter, overlayImage, type Snapshot} from './thumbs.ts';
 
-export const LIVE_EMBEDS = 4;
+/** total WebGL contexts a guide may hold: the shared offscreen snapshot renderer plus the live wells */
+export const WEBGL_BUDGET = 4;
+export const LIVE_EMBEDS = WEBGL_BUDGET - 1;
 
 const icon = (shapes: string) =>
   `<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true" focusable="false">${shapes}</svg>`;
@@ -78,13 +80,15 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
   const showStill = (e: Embed) => {
     e.well.querySelectorAll('img.well-still').forEach(img => img.remove());
     if (!e.still) return;
-    for (const url of [e.still.image, e.still.overlay]) {
+    // the cube first, then the analytics arrows above it; both stay under the d-pad
+    const dpad = e.well.querySelector('.dpad');
+    for (const [url, layer] of [[e.still.image, 'still-cube'], [e.still.overlay, 'still-overlay']] as const) {
       if (!url) continue;
       const img = document.createElement('img');
-      img.className = 'well-still';
+      img.className = `well-still ${layer}`;
       img.alt = '';
       img.src = url;
-      e.well.prepend(img);
+      e.well.insertBefore(img, dpad);
     }
   };
   const snapshot = (e: Embed) => {

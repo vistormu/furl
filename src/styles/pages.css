@@ -900,10 +900,11 @@ button.danger {
 
 /* embeds: furl boxes with coloured header bars */
 .guide-doc .guide-embed h2 { margin: 0; background: var(--sticker-green); color: var(--color-white); font: 700 12px/16px Arimo, Arial, sans-serif; }
-.guide-doc .guide-embed.embed-result h2 { background: var(--color-blue); }
+.guide-doc .guide-embed.embed-result h2 { background: #2e5ca8; }
 .guide-well { height: 372px; }
 .guide-well canvas { cursor: grab; }
-.guide-well img.well-still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.guide-well img.well-still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; z-index: 1; }
+.guide-well img.still-overlay { z-index: 2; }
 .embed-error { position: relative; }
 .embed-source {
   margin: 0;

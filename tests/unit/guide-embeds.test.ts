@@ -6,7 +6,7 @@ import {guideDefaultTab, guideTitleProblem, highlightGuideMarkdown} from '../../
 
 const P = getPuzzle('3x3x3')!;
 const workspace = {puzzleId: P.id, primitives: P.defaultPrimitives, defaultView: P.defaultView};
-const entry = (name: string | null, expression: string, id = crypto.randomUUID()): GuideEmbedLibraryEntry => ({id, name, expression, bindings: []});
+const entry = (name: string | null, expression: string, id: string = crypto.randomUUID()): GuideEmbedLibraryEntry => ({id, name, expression, bindings: []});
 
 describe('embed extraction', () => {
   test('finds player and result fences in document order and ignores other code', () => {
@@ -71,6 +71,19 @@ describe('embed compilation', () => {
     expect(blocked.ok ? null : blocked.diagnostics[0]).toMatchObject({code: 'blocked-move'});
   });
 
+  test('saved links resolve transitively and report cycles', () => {
+    const c = entry('C', 'F');
+    const b = {...entry('B', 'U $c'), bindings: [{kind: 'saved' as const, name: 'c', targetId: c.id}]};
+    const a = {...entry('A', 'R $b'), bindings: [{kind: 'saved' as const, name: 'b', targetId: b.id}]};
+    const chain = compileGuideEmbed({index: 0, kind: 'result', source: '$a $a'}, workspace, [a, b, c]);
+    expect(chain.ok && chain.labels).toEqual(['R', 'U', 'F', 'R', 'U', 'F']);
+    const x = entry('X', 'R $y', 'x-id'), y = entry('Y', 'U $x', 'y-id');
+    const loopX = {...x, bindings: [{kind: 'saved' as const, name: 'y', targetId: 'y-id'}]};
+    const loopY = {...y, bindings: [{kind: 'saved' as const, name: 'x', targetId: 'x-id'}]};
+    const cycle = compileGuideEmbed({index: 0, kind: 'player', source: '$x'}, workspace, [loopX, loopY]);
+    expect(cycle.ok ? null : cycle.diagnostics[0]).toMatchObject({code: 'reference-cycle'});
+  });
+
   test('unknown puzzle', () => {
     const r = compileGuideEmbed({index: 0, kind: 'result', source: 'R'}, {...workspace, puzzleId: 'nope'}, []);
     expect(r.ok ? null : r.diagnostics[0]?.code).toBe('unknown-puzzle');
@@ -82,6 +95,11 @@ describe('guide title and editor', () => {
     expect(guideTitleFromBody('# Sune and Antisune\n\ntext')).toBe('Sune and Antisune');
     expect(guideTitleFromBody('#   \ntext')).toBeNull();
     expect(guideTitleFromBody('## Sub\n')).toBeNull();
+    expect(guideTitleFromBody('# #')).toBeNull();
+    expect(guideTitleFromBody('# ###\ntext')).toBeNull();
+    expect(guideTitleFromBody('    # code')).toBeNull();
+    expect(guideTitleFromBody('   # Indented ok #')).toBe('Indented ok');
+    expect(guideTitleFromBody('# C# notes')).toBe('C# notes');
     expect(guideTitleProblem('# ok\n')).toBeNull();
     expect(guideTitleProblem('text only')).toBe('■ guide needs a # Title heading');
   });

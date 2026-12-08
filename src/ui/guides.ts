@@ -15,25 +15,34 @@ const DRAFT_MS = 250, SYNC_MS = 800;
 /** Guide markdown as sanitized HTML; each embed fence becomes an empty `[data-embed-slot]` placeholder. */
 export function renderGuideMarkdown(body: string): {html: string; blocks: D.GuideEmbedBlock[]} {
   const blocks: D.GuideEmbedBlock[] = [];
+  // placeholders carry a per-render nonce, and author HTML may not carry slot attributes, so raw HTML in the markdown
+  // can never stand in for (or reorder) an embed
+  const nonce = crypto.randomUUID();
   const md = new Marked({gfm: true}).use({
     renderer: {
       code(token: Tokens.Code) {
         const kind = token.codeBlockStyle === 'indented' ? null : D.guideEmbedKind(token.lang);
         if (!kind) return false;
         blocks.push({index: blocks.length, kind, source: token.text});
-        return `<div class="embed-slot" data-embed-slot="${blocks.length - 1}"></div>\n`;
+        return `<div class="embed-slot" data-embed-nonce="${nonce}:${blocks.length - 1}"></div>\n`;
       },
     },
   });
-  const html = DOMPurify.sanitize(md.parse(body, {async: false}) as string);
-  return {html, blocks};
+  const template = document.createElement('template');
+  template.innerHTML = DOMPurify.sanitize(md.parse(body, {async: false}) as string, {FORBID_ATTR: ['data-embed-slot']});
+  for (const el of template.content.querySelectorAll<HTMLElement>('[data-embed-nonce]')) {
+    const [token, index] = (el.dataset.embedNonce ?? '').split(':');
+    el.removeAttribute('data-embed-nonce');
+    if (token === nonce && index && !el.hasAttribute('data-embed-slot')) el.dataset.embedSlot = index;
+  }
+  return {html: template.innerHTML, blocks};
 }
 
 export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
   const initial = getGuide(id)!;
   const workspaceId = initial.workspaceId;
-  // a local draft newer than the stored guide (e.g. one still without a valid title) is what the user last typed
-  const draft = loadGuideDrafts().find(d => d.id === id && d.updatedAt >= initial.updatedAt);
+  // a draft still on this device is unsynced typing (sync clears drafts it delivers), whatever its timestamp
+  const draft = loadGuideDrafts().find(d => d.id === id);
   let body = draft?.body ?? initial.body;
   let saved = initial.body;
   let tab = guideDefaultTab(body, location.search);
@@ -66,6 +75,14 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
     library = (await ctx.storage.view()).library.filter(e => e.puzzle === key);
   };
 
+  let librarySeen = '';
+  const refreshLibrary = async () => {
+    await loadLibrary();
+    const seen = JSON.stringify(library);
+    const changed = seen !== librarySeen;
+    librarySeen = seen;
+    return changed;
+  };
   const renderRead = () => {
     disposeEmbeds?.();
     disposeEmbeds = undefined;
@@ -76,9 +93,12 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
     panel.replaceChildren(article);
     const puzzle = workspace ? D.getPuzzle(workspace.puzzleId) : undefined;
     const target = workspace ?? {puzzleId: '', primitives: [], defaultView: '', background: '#e7f0fb'};
-    const compiled = blocks.map(b => D.compileGuideEmbed(b, target, library));
-    const slots = blocks.map(b => article.querySelector<HTMLElement>(`[data-embed-slot="${b.index}"]`)!).filter(Boolean);
-    disposeEmbeds = mountGuideEmbeds(slots, compiled, {puzzle, workspace: target});
+    // compiler indices stay paired with their own placeholder
+    const pairs = blocks.flatMap(b => {
+      const slot = article.querySelector<HTMLElement>(`[data-embed-slot="${b.index}"]`);
+      return slot ? [{slot, compiled: D.compileGuideEmbed(b, target, library)}] : [];
+    });
+    disposeEmbeds = mountGuideEmbeds(pairs.map(p => p.slot), pairs.map(p => p.compiled), {puzzle, workspace: target});
   };
 
   const flush = () => {
@@ -126,16 +146,24 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
     panel.setAttribute('aria-labelledby', `guide-tab-${tab}`);
     const url = tab === 'edit' ? `${location.pathname}?edit=1` : location.pathname;
     if (url !== location.pathname + location.search) history.replaceState(history.state, '', url);
-    if (tab === 'read') renderRead(); else renderEdit();
+    if (tab === 'read') {
+      renderRead();
+      // entering `read` picks up library edits made meanwhile
+      void refreshLibrary().then(changed => { if (changed && !disposed && tab === 'read') renderRead(); }).catch(() => {});
+    } else renderEdit();
     if (focus) tabs.find(t => t.dataset.tab === tab)?.focus();
   };
 
   function remove() {
     clearTimeout(draftTimer); clearTimeout(syncTimer); draftTimer = syncTimer = 0;
     const restore: GuideRecord = {id, workspaceId, body: guideTitleProblem(body) ? saved : body, updatedAt: Date.now()};
+    // unsynced typing (a body without a valid title, or a draft from before) comes back as the local draft
+    const draftBody = body !== restore.body ? body : loadGuideDrafts().find(d => d.id === id && d.body !== restore.body)?.body;
     ctx.navigate('/guides');
     void deleteGuide(id).then(() => {
-      ctx.undo.undo('guide deleted', () => void putGuide({...restore, updatedAt: Date.now()}).catch(() => ctx.banner.error('local guide save failed')));
+      ctx.undo.undo('guide deleted', () => void putGuide({...restore, updatedAt: Date.now()})
+        .then(() => draftBody === undefined ? undefined : saveGuideDraft({id, workspaceId, body: draftBody, updatedAt: Date.now()}))
+        .catch(() => ctx.banner.error('local guide save failed')));
     }).catch(fail);
   }
 
@@ -163,14 +191,21 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
     void loadLibrary().then(() => { if (!disposed && tab === 'read') renderRead(); });
   });
 
+  // library records have no change event: re-read them while `read` is showing and re-render only when they changed
+  const poll = window.setInterval(() => {
+    if (tab !== 'read' || disposed) return;
+    void refreshLibrary().then(changed => { if (changed && !disposed && tab === 'read') renderRead(); }).catch(() => {});
+  }, 2000);
+
   crumbs();
-  await loadLibrary().catch(() => {});
+  await refreshLibrary().catch(() => {});
   show(tab);
 
   return {
     dispose() {
       flush();
       disposed = true;
+      clearInterval(poll);
       offGuides();
       offWorkspaces();
       disposeEmbeds?.();

@@ -84,7 +84,12 @@ export function createSnapshotter(): Snapshotter {
           const host = document.createElement('div');
           host.style.cssText = 'position:fixed;left:-10000px;top:0;pointer-events:none';
           document.body.append(host);
-          slot = {host, renderer: puzzle.createRenderer({container: host, state})};
+          try {
+            slot = {host, renderer: puzzle.createRenderer({container: host, state})};
+          } catch (error) {
+            host.remove();
+            throw error;
+          }
           shared.set(puzzle.id, slot);
         }
         const {host, renderer} = slot;
