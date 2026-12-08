@@ -24,8 +24,21 @@ the sdk negotiates stdio and publishes input and output json schemas through `to
 | apply_sequence | `target`, `expected_revision`, `request_id`, `expression`, optional ordered `bindings: [{name, expression}]` | target metadata, `receipt: {request_id}`, expanded `turns` |
 | inspect_cube | `target`, optional `sections`, `orbit`, `piece`, numeric `slot`, `sticker` | target metadata and requested sections; all sections by default |
 | close_session | `target`, `expected_revision`, `request_id` | `target`, `closed: true`, `receipt: {request_id}` |
+| evaluate_sequences | `sequences` (1 to 256 strings), and either `puzzle` with optional `setup`, or `target`; optional `filter: {okOnly?, solvedOnly?, maxMovedPieces?}` | `total`, `matched`, `results`: one entry per matching candidate, see below |
 
 target metadata contains `target`, `workspace_id` (the private target id), `puzzle_id`, `active_entry_id: null` and opaque `revision`. discovery adds `label`, `kind: private`, `access: edit`, `connection: connected`.
+
+### evaluate_sequences
+
+a read-only batch search: apply many candidate sequences to one starting state in a single call and get one compact summary each, instead of one round trip and one context entry per candidate. it is available on stdio (`just mcp`) and on the hosted `/mcp` endpoint for observe and edit connections alike.
+
+the starting state is exactly one of: `puzzle` (a puzzle id, solved), optionally followed by `setup` (a sequence applied first, for example a scramble); or `target` (an existing private session, from its current state). giving neither, both, or `setup` with `target` is `invalid_input`, as is an empty `sequences` array or more than 256 entries. a hosted target is the `private:` handle; a live workspace target gives `unknown_id`. the tool never creates, changes, touches or expires a session and records no receipt, so there is no `request_id` or `expected_revision`. every candidate starts from the same state; candidates do not build on each other.
+
+a `setup` that does not compile or is blocked fails the whole call as `invalid_sequence` or `blocked_turn`, as in `apply_sequence`. a candidate that does not compile or is blocked never fails the call: its entry is `{index, sequence, ok: false, error}` with a one-line message. candidates are plain sequences in the puzzle's default notation (no bindings).
+
+each successful entry has `index` (position in `sequences`), `sequence`, `ok: true`, `turns` (expanded turns), `solved` (the resulting state is solved), and the effect of the resulting state against the solved puzzle: `movedPieces` (pieces away from their solved slot or orientation), `cycles` (per orbit, the lengths of its piece cycles, longest first), `twists`, `flips` and `centerRotations` (counts of pieces whose orientation differs). from a scrambled start, `solved` tells whether the candidate solves it; the other counts describe the resulting position, not the change the candidate made.
+
+`filter` keeps only matching entries, so searching many candidates returns few: `okOnly` drops failed candidates, `solvedOnly` keeps candidates that leave the puzzle solved, `maxMovedPieces` keeps successful candidates with at most that many moved pieces. all given conditions must hold. `total` is always the number of candidates evaluated and `matched` the number of entries returned.
 
 inspection sections are `position`, `pieces`, `stickers`, `selection`, `view`, `playback`, `settings` and `editor`. position includes `solved` and domain orbit arrays: `pieces[slot]` is the stable piece index and `orientation[slot]` its puzzle-defined orientation. piece records expose `id`, `orbit`, `slot`, `orientation`. sticker records expose `id`, `piece_id`, `label`, `color`, and `location` with slot, orientation and original face. the slot and orientation together identify its current location. filters apply to piece and sticker records; position always reports the full state.
 
@@ -81,6 +94,6 @@ the hosted endpoint exposes `write_sequence`, `open_sequence`, `delete_sequence`
 
 retry an uncertain write with the same request id and body. the mcp client uses that id as the command id, and the relay sends the retry to the original tab while it remains connected so the browser can replay its receipt. a timeout or tab loss after dispatch returns `outcome_unknown`; it does not mean the write failed. a revision conflict carries the latest revision. observe connections receive `access_denied` for writes without losing the connection. write results preserve the browser's receipt and report local save separately from pending sync.
 
-the hosted endpoint publishes fifteen tools.
+the hosted endpoint publishes sixteen tools: the twelve live tools, `create_session`, `apply_sequence`, `close_session` and `evaluate_sequences`.
 
 `create_workspace({ puzzle_id, name?, open?, request_id? })` saves a workspace with puzzle defaults and optionally opens it. blank names use the puzzle default. the result includes `workspace_id`, `target`, `puzzle_id`, `name`, `revision` and `active_entry_id`. unknown puzzles return `invalid_input`. `delete_workspace({ target, request_id? })` deletes a saved workspace and returns `workspace_id`, `target` and `deleted: true`. deleting the workspace currently displayed returns the tab to the collection. unknown and private targets return `unknown_id`. both tools require edit access and replay the original result for the same request id and inputs.

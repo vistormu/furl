@@ -3,7 +3,7 @@ import {PrivateStore} from './store';
 import {inputs,type Tool} from './contract';
 export type LinkReply = {ok:true;op:string;result:any}|{ok:false;error:w.WireError};
 export type LiveLink = {readonly access:w.Access;readonly connection:'connected'|'disconnected';call(command:w.Command,requestId?:string):Promise<LinkReply>};
-export const hostedTools:readonly string[]=['list_targets','describe_puzzle','inspect_cube','list_sequences','read_sequence',...w.writeOps,'create_session','apply_sequence','close_session'];
+export const hostedTools:readonly string[]=['list_targets','describe_puzzle','inspect_cube','list_sequences','read_sequence',...w.writeOps,'create_session','apply_sequence','close_session','evaluate_sequences'];
 export class ToolRouter {
  constructor(readonly store=new PrivateStore(),readonly live?:LiveLink){}
  async call(name:string,raw:unknown):Promise<any>{
@@ -24,9 +24,9 @@ export class ToolRouter {
     if(!session)return {contract_version:1,error:{code:'unknown_id',message:'unknown private target'}};
     return this.store.call('describe_puzzle',{puzzle_id:session.puzzle_id});
    }
-   if(!['inspect_cube','apply_sequence','close_session'].includes(name))return {contract_version:1,error:{code:'unknown_id',message:'unknown live target'}};
+   if(!['inspect_cube','apply_sequence','close_session','evaluate_sequences'].includes(name))return {contract_version:1,error:{code:'unknown_id',message:'unknown live target'}};
    const reply=this.store.call(name as Tool,{...a,target}) as any;
-   return reply.error?reply:{...reply,result:hostedTarget(reply.result)};
+   return reply.error||name==='evaluate_sequences'?reply:{...reply,result:hostedTarget(reply.result)};
   }
   if(this.live && name==='create_workspace'){
    const {request_id,...args}=a;
@@ -37,6 +37,7 @@ export class ToolRouter {
    const reply=this.store.call(name,a) as any;
    return reply.error?reply:{...reply,result:hostedTarget(reply.result)};
   }
+  if(this.live && a.target!==undefined && name==='evaluate_sequences')return {contract_version:1,error:{code:'unknown_id',message:'unknown private target'}};
   if(this.live && (name==='apply_sequence'||name==='close_session'))return {contract_version:1,error:{code:'unknown_id',message:'unknown private target'}};
   if(name==='list_targets'){
    const local=this.store.call('list_targets',a.kind==='all'?{}:a) as any;
