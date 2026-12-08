@@ -23,7 +23,7 @@ connections, once per token (see [agent-http.md](agent-http.md) for the frames a
 
 commands, per request:
 
-1. the hosted endpoint calls `link.call({op, ...args}, requestId)`. `requestId` is the tool's `request_id` (or a random id), unique among that connection's in-flight commands (`invalid_input` / `duplicate_id` otherwise) and echoed in the reply.
+1. the hosted endpoint calls `link.call({op, ...args}, requestId)`. `requestId` is the tool's `request_id` (or a random id), unique among that connection's in-flight commands (`invalid_input` / `duplicate_id` otherwise); the relay forwards it as `request_id` alongside its own per-frame `id` (echoed by the browser in `reply`).
 2. admission. the relay applies these checks in order and returns `{ok: false, error}` at the first failure:
    1. connection live, from the relay's own record: else `access_denied`/`revoked`.
    2. `admitCommand(args, connection.access)`, whose checks are in this order: `op` is a key of `opAccess` (else `invalid_input`/`unknown_op`); `opAccess[op]` is at most the connection's access (else `access_denied`/`observe_grant`); the op has a schema in `commandSchemas` (else `invalid_input`/`unsupported_in_v1`; no op lacks one in v1, the path is kept for later reserved names); `args` match the op's strict schema (else `invalid_input`/`bad_frame`). `workspace_id` is echoed in the error when `args` holds a valid one. access therefore comes before the body: an observe connection gets `access_denied`/`observe_grant` for every write op even with a malformed body, and an unknown op gets `unknown_op` under either access.

@@ -51,7 +51,7 @@ export type LinkReply = {ok: true; op: string; result: unknown} | {ok: false; er
 ```
 
 - `LinkReply` is the existing reply frame without `type` and `id`; `ToolRouter` already reads `r.ok`, `r.result` and `r.error`, so its routing code does not change.
-- `src/mcp/server.ts` (stdio) drops `--pairing-code`, `FURL_PAIRING_CODE`, `FURL_RELAY_URL` and the `LiveClient`; it always serves the private tools from `inputs` and `outputs`. its tool list, schemas and behaviour for unpaired launches are unchanged, and its tests must still pass. add `export const hostedTools: readonly string[]` to `live.ts` (the sixteen names above).
+- `src/mcp/server.ts` (stdio) always serves the seven private tools (including `evaluate_sequences`) from `inputs` and `outputs`. add `export const hostedTools: readonly string[]` to `live.ts` (the sixteen names above).
 
 ## private sessions
 

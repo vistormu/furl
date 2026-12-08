@@ -22,8 +22,8 @@ export class PrivateStore {
    const parsed=inputs[name].safeParse(raw);
    if(!parsed.success) return {contract_version:1,error:{code:'invalid_input',message:'input does not match tool schema'}};
    const a=parsed.data as any;
-   this.sweep();
    if(name==='evaluate_sequences')return {contract_version:1,result:this.evaluate(a)};
+   this.sweep();
    const payload=canonical({name,args:a});
    const prior=a.request_id && this.receipts.get(a.request_id);
    if(prior){if(prior.payload!==payload)fail('request_id_reused','request id has a different payload');return prior.outcome;}
@@ -43,7 +43,8 @@ export class PrivateStore {
  evaluate(a:any){
   let p:PuzzleDefinition,start:PuzzleState;
   if(a.target!==undefined){
-   const s=this.sessions.get(a.target)??fail('unknown_id','unknown private target');
+   const s=this.sessions.get(a.target);
+   if(!s||this.now()-s.touched>=3600000)fail('unknown_id','unknown private target');
    p=getPuzzle(s.puzzleId)!;start=s.state;
   }else{
    p=getPuzzle(a.puzzle)??fail('unknown_id','unknown puzzle');start=p.solvedState();
