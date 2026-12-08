@@ -1,13 +1,6 @@
 import { StorageClient } from "./storage/index.ts";
 import { mountApp } from "./ui/app.ts";
-import "@fontsource/arimo/400.css";
-import "@fontsource/arimo/700.css";
-import "@fontsource/cousine/400.css";
-import "@fontsource/cousine/700.css";
-import "@fontsource/gelasio/400.css";
-import "@fontsource/gelasio/700.css";
-import "@fontsource/gelasio/400-italic.css";
-import "@fontsource/gelasio/700-italic.css";
+import "./styles/fonts.css";
 import "./styles/workspace.css";
 import "./styles/pages.css";
 
