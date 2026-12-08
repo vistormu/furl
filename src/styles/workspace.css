@@ -1299,6 +1299,7 @@ textarea {
 
   .controls button.icon {
     width: 26px;
+    min-width: 23px;
   }
 
   .controls output {
