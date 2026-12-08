@@ -1,6 +1,7 @@
 // Boundary around the proven bend pipeline: lex -> parse -> lower (scoped) -> resolve -> bounded expansion.
+// A sequence may hold one `---` line: the setup above it is played first and is never part of a `$ref` expansion.
 import {CUBE_3X3_CATALOG} from './catalog.ts';
-import {parseComposerText, type ParsedComposer} from './composer.ts';
+import {parseComposerText, splitSequenceSections, type ParsedComposer, type SequenceSections} from './composer.ts';
 import {binder, expander, fromBendMoves, graph, items, lexer, list, lowerer, parser, resolver, tag, type Data} from './bend.ts';
 import {runesOf} from './runes.ts';
 import {BUDGETS, type Move, type PrimitiveCatalog} from './sequence-types.ts';
@@ -9,7 +10,8 @@ export type SequenceErrorCode =
   | 'bad-character' | 'expected-name' | 'count-too-large' | 'missing-operand' | 'wrong-close' | 'missing-separator'
   | 'missing-close' | 'unknown-primitive' | 'unexpected-count'
   | 'text-too-long' | 'nesting-limit' | 'turn-limit' | 'work-limit' | 'too-many-definitions' | 'too-many-bindings'
-  | 'unresolved-name' | 'duplicate-name' | 'invalid-name' | 'reference-cycle' | 'missing-library-entry';
+  | 'unresolved-name' | 'duplicate-name' | 'invalid-name' | 'reference-cycle' | 'missing-library-entry'
+  | 'duplicate-separator' | 'ambiguous-reference';
 export type SequenceErrorCategory = 'syntax' | 'binding' | 'cycle' | 'budget' | 'library';
 
 export type SequenceError = {
@@ -30,12 +32,19 @@ export type LibraryLink = {readonly alias: string; readonly target: string};
 export type SequenceSource = {
   /** stable identity, independent of any display name */
   readonly id: string;
+  /** the sequence text; at most one line holding only `---` splits setup (above) from main (below) */
   readonly expression: string;
   readonly locals?: readonly LocalBinding[];
   readonly links?: readonly LibraryLink[];
 };
 export type CompileOptions = {readonly catalog?: PrimitiveCatalog};
-export type CompileResult = {readonly ok: true; readonly moves: Move[]} | {readonly ok: false; readonly errors: SequenceError[]};
+/**
+ * `moves` is the main section (what playback steps through, analytics measures and `$ref` expands to); `setup` is
+ * the active sequence's setup section, applied before step 0. `setup` is empty when there is no `---` line.
+ */
+export type CompileResult =
+  | {readonly ok: true; readonly moves: Move[]; readonly setup: Move[]}
+  | {readonly ok: false; readonly errors: SequenceError[]};
 
 /** Builds a source from multi-line composer text (`$name = expression` lines plus the sequence). */
 export function composerSource(id: string, text: string, links: readonly LibraryLink[] = []): SequenceSource {
@@ -66,7 +75,7 @@ const SYNTAX: Record<string, [SequenceErrorCode, string]> = {
 const CATEGORY: Partial<Record<SequenceErrorCode, SequenceErrorCategory>> = {
   'unresolved-name': 'binding', 'duplicate-name': 'binding', 'invalid-name': 'binding', 'too-many-definitions': 'budget',
   'too-many-bindings': 'budget', 'text-too-long': 'budget', 'nesting-limit': 'budget', 'turn-limit': 'budget', 'work-limit': 'budget',
-  'count-too-large': 'budget', 'reference-cycle': 'cycle', 'missing-library-entry': 'library',
+  'count-too-large': 'budget', 'reference-cycle': 'cycle', 'missing-library-entry': 'library', 'ambiguous-reference': 'library',
 };
 
 function fail(code: SequenceErrorCode, owner: string, start: number, end: number, message: string, incomplete = false): SequenceError {
@@ -126,6 +135,13 @@ export function compileLibrary(library: readonly SequenceSource[], activeId: str
   }
 
   const errors: SequenceError[] = [];
+  const sections = new Map<string, SequenceSections>();
+  for (const {source} of reachable) {
+    const split = splitSequenceSections(source.expression);
+    sections.set(source.id, split);
+    for (const extra of split.extraSeparators)
+      errors.push(fail('duplicate-separator', source.id, extra.start, extra.end, 'a sequence may contain only one --- setup separator'));
+  }
   const localRows: {scope: number; id: number; owner: string; name: string; nameStart: number; nameEnd: number; expr: string; offset: number}[] = [];
   let symbols: Data = tag('NoSymbols');
   for (const entry of reachable) {
@@ -160,7 +176,7 @@ export function compileLibrary(library: readonly SequenceSource[], activeId: str
 
   // Parse and lower every stored expression; collect every independent fault.
   const bindingRows: Data[] = [];
-  let activeRoot: Data | undefined;
+  let activeRoot: Data | undefined, activeSetup: Data | undefined;
   const lower = (owner: string, scope: number, text: string, offset: number): Data | undefined => {
     const parsed = parseExpression(owner, text, offset, aliases);
     if (!parsed.ok) { errors.push(parsed.error); return undefined; }
@@ -178,11 +194,17 @@ export function compileLibrary(library: readonly SequenceSource[], activeId: str
   }
   const roots: {entry: Entry; value: Data}[] = [];
   for (const entry of reachable) {
-    const value = lower(entry.source.id, entry.index, entry.source.expression, 0);
+    const {setup, main, separator} = sections.get(entry.source.id)!;
+    // only the main section is the saved binding a `$ref` expands to; a setup is still validated
+    const value = lower(entry.source.id, entry.index, main, 0);
     if (value) {
       roots.push({entry, value});
       bindingRows.push(tag('Binding', {key: tag('SavedKey', {id: entry.index}), value}));
       if (entry.source.id === activeId) activeRoot = value;
+    }
+    if (separator) {
+      const lowered = lower(entry.source.id, entry.index, setup, 0);
+      if (entry.source.id === activeId) activeSetup = lowered;
     }
   }
   if (errors.length) return {ok: false, errors};
@@ -193,7 +215,7 @@ export function compileLibrary(library: readonly SequenceSource[], activeId: str
       return {owner: row.owner, start: row.nameStart, end: row.nameEnd};
     }
     const entry = reachable.find(e => e.index === key.id)!;
-    const text = entry.source.expression;
+    const text = sections.get(entry.source.id)!.main;
     const start = text.length - text.trimStart().length;
     return {owner: entry.source.id, start, end: Math.max(start, text.trimEnd().length)};
   };
@@ -221,16 +243,31 @@ export function compileLibrary(library: readonly SequenceSource[], activeId: str
 
   const active = roots.find(r => r.entry.source.id === activeId)!;
   const whole = rangeOf(tag('SavedKey', {id: active.entry.index}));
-  const resolved = resolver.resolve!(activeRoot, env, WORK.resolve, BUDGETS.nestingLevels);
-  if (resolved.$ !== 'Resolved') return {ok: false, errors: [resolveFailure(resolved.reason as Data, whole)]};
-  const expanded = expander.bounded!(resolved.expr, tag('Forward'), WORK.expand, BUDGETS.nestingLevels, BUDGETS.expandedTurns);
-  if (expanded.$ === 'Expanded') return {ok: true, moves: fromBendMoves(expanded.moves as Data)};
-  const why = (expanded.reason as Data).$;
-  const error =
-    why === 'OutputLimit' ? fail('turn-limit', whole.owner, whole.start, whole.end, `a sequence is limited to ${BUDGETS.expandedTurns} expanded turns`)
-    : why === 'DepthLimit' ? fail('nesting-limit', whole.owner, whole.start, whole.end, `expansion is limited to ${BUDGETS.nestingLevels} levels`)
-    : fail('work-limit', whole.owner, whole.start, whole.end, 'expression is too complex');
-  return {ok: false, errors: [error]};
+  // setup and main share one expanded-turn budget
+  let setup: Move[] = [];
+  if (activeSetup) {
+    const text = sections.get(activeId)!.setup;
+    const start = text.length - text.trimStart().length;
+    const range = {owner: activeId, start, end: Math.max(start, text.trimEnd().length)};
+    const played = expand(activeSetup, range, BUDGETS.expandedTurns);
+    if (!played.ok) return played;
+    setup = played.moves;
+  }
+  const played = expand(activeRoot!, whole, BUDGETS.expandedTurns - setup.length);
+  return played.ok ? {ok: true, moves: played.moves, setup} : played;
+
+  function expand(root: Data, where: {owner: string; start: number; end: number}, turns: number): {ok: true; moves: Move[]} | {ok: false; errors: SequenceError[]} {
+    const resolved = resolver.resolve!(root, env, WORK.resolve, BUDGETS.nestingLevels);
+    if (resolved.$ !== 'Resolved') return {ok: false, errors: [resolveFailure(resolved.reason as Data, where)]};
+    const expanded = expander.bounded!(resolved.expr, tag('Forward'), WORK.expand, BUDGETS.nestingLevels, turns);
+    if (expanded.$ === 'Expanded') return {ok: true, moves: fromBendMoves(expanded.moves as Data)};
+    const why = (expanded.reason as Data).$;
+    const error =
+      why === 'OutputLimit' ? fail('turn-limit', where.owner, where.start, where.end, `a sequence is limited to ${BUDGETS.expandedTurns} expanded turns`)
+      : why === 'DepthLimit' ? fail('nesting-limit', where.owner, where.start, where.end, `expansion is limited to ${BUDGETS.nestingLevels} levels`)
+      : fail('work-limit', where.owner, where.start, where.end, 'expression is too complex');
+    return {ok: false, errors: [error]};
+  }
 }
 
 /** Convenience wrapper: compile one source, optionally against saved library entries it links to. */

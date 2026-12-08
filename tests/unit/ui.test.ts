@@ -41,6 +41,7 @@ describe("workspace helpers", () => {
       "work-limit": "complexity limit", "too-many-definitions": "too many locals", "too-many-bindings": "too many links",
       "unresolved-name": "unknown name", "duplicate-name": "duplicate name", "invalid-name": "invalid name",
       "reference-cycle": "reference cycle", "missing-library-entry": "missing entry", "blocked-move": "blocked move",
+      "duplicate-separator": "extra separator", "ambiguous-reference": "ambiguous name",
     };
     for (const [code, title] of Object.entries(titles)) expect(diagnosticTitle(code)).toBe(title);
     expect(diagnosticTitle("unresolved-name")).toBe("unknown name");

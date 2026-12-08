@@ -75,6 +75,7 @@ export function diagnosticTitle(code: string): string {
     'work-limit': 'complexity limit', 'too-many-definitions': 'too many locals', 'too-many-bindings': 'too many links',
     'unresolved-name': 'unknown name', 'duplicate-name': 'duplicate name', 'invalid-name': 'invalid name',
     'reference-cycle': 'reference cycle', 'missing-library-entry': 'missing entry', 'blocked-move': 'blocked move',
+    'duplicate-separator': 'extra separator', 'ambiguous-reference': 'ambiguous name',
   };
   return titles[code as SequenceErrorCode | 'blocked-move'] ?? 'invalid sequence';
 }

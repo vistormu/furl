@@ -1,6 +1,9 @@
 export {BUDGETS, formatMove, formatMoves, invertMoves, type Move, type PrimitiveCatalog} from './sequence-types.ts';
 export {CUBE_3X3_CATALOG, CUBE_3X3_FAMILIES} from './catalog.ts';
-export {parseComposerText, type ComposerDefinition, type ParsedComposer} from './composer.ts';
+export {
+  parseComposerText, splitSequenceSections, type ComposerDefinition, type ParsedComposer, type SeparatorRange, type SequenceSections,
+} from './composer.ts';
+export {resolveLibrarySlug, slugifyName, type LibrarySlugResult} from './library-slug.ts';
 export {tokenizeForHighlight, type HighlightKind, type HighlightToken} from './highlight.ts';
 export {
   compileComposerText, compileLibrary, compileSequence, composerSource,
