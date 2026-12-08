@@ -148,7 +148,9 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
   const options = popup.getByRole('option');
   assert.equal(await popup.getAttribute('role'), 'listbox');
   assert.ok(await options.count() >= 3, 'two entries plus the local-definition action');
-  assert.equal(await options.nth(0).getAttribute('aria-selected'), 'true');
+  assert.equal(await options.nth(0).getAttribute('aria-selected'), 'false');
+  await page.keyboard.press('ArrowDown');
+  await until('first selected', () => options.nth(0).getAttribute('aria-selected'), v => v === 'true');
   await page.keyboard.press('ArrowDown');
   await until('second selected', () => options.nth(1).getAttribute('aria-selected'), v => v === 'true');
   assert.equal(await options.nth(0).getAttribute('aria-selected'), 'false');

@@ -1381,6 +1381,8 @@ textarea {
   }
 }
 
-.editor-wrap.has-diagnostic .highlight,
-.editor-wrap.has-diagnostic textarea { padding-right: 145px; }
-.diagnostic { max-width: 130px; }
+@media (max-width: 600px) {
+  .editor-wrap { height: 90px; }
+  .editor-wrap .highlight, .editor-wrap textarea { height: calc(100% - 22px); }
+  .diagnostic { top: auto !important; bottom: 0; max-width: none; font-size: 12px; line-height: 22px; }
+}

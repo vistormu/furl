@@ -131,13 +131,12 @@ export async function mountWorkspace(
   let selected: string | null = null,
     labels = new Map<string, string>(),
     popupChoices: Entry[] = [],
-    popupIndex = 0,
+    popupIndex = -1,
     popupStart = -1,
     popupQuery = "",
     dismissed = false,
     dismissedStart = -1,
-    dismissedToken = "",
-    explicitChoice = false;
+    dismissedToken = "";
   let saving = Promise.resolve(),
     animation = 0;
 
@@ -1006,29 +1005,23 @@ export async function mountWorkspace(
   editor.oninput = () => {
     const tab = current();
     if (!tab) return;
-    popupIndex = 0;
-    explicitChoice = false;
+    popupIndex = -1;
     inverse = false;
     tab.text = editor.value;
     compile();
     persist();
     completions();
   };
-  editor.onkeyup = (e) => {
-    if (!["Escape", "Enter", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key))
-      completions();
-  };
   editor.onkeydown = (e) => {
     if (popup.hidden) return;
     const count = completionEntries(library, popupQuery).length + 1;
     if (["Tab", "ArrowDown", "ArrowUp"].includes(e.key)) {
       e.preventDefault();
-      explicitChoice = true;
       popupIndex =
-        (popupIndex + (e.key === "ArrowUp" ? -1 : 1) + count) % count;
+        (popupIndex < 0 ? (e.key === "ArrowUp" ? count - 1 : 0) : (popupIndex + (e.key === "ArrowUp" ? -1 : 1) + count) % count);
       completions();
     }
-    if (e.key === "Enter" && explicitChoice) {
+    if (e.key === "Enter" && popupIndex >= 0) {
       e.preventDefault();
       accept(popupIndex);
     }

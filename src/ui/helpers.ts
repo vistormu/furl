@@ -1,4 +1,4 @@
-import { composerSource, type SequenceSource } from "../domain/index.ts";
+import { composerSource, type SequenceErrorCode, type SequenceSource } from "../domain/index.ts";
 import type { Entry } from "../storage/index.ts";
 const names =
   "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega".split(
@@ -67,7 +67,7 @@ export function sameDismissedToken(start: number, token: string, dismissedStart:
 
 /** Compact editor titles; the full domain message remains available to the agent API. */
 export function diagnosticTitle(code: string): string {
-  const titles: Record<string, string> = {
+  const titles: Record<SequenceErrorCode | 'blocked-move', string> = {
     'bad-character': 'invalid character', 'expected-name': 'name required', 'count-too-large': 'count too large',
     'missing-operand': 'missing operand', 'wrong-close': 'wrong delimiter', 'missing-separator': 'missing separator',
     'missing-close': 'missing close', 'unknown-primitive': 'unknown move', 'unexpected-count': 'unexpected count',
@@ -76,5 +76,5 @@ export function diagnosticTitle(code: string): string {
     'unresolved-name': 'unknown name', 'duplicate-name': 'duplicate name', 'invalid-name': 'invalid name',
     'reference-cycle': 'reference cycle', 'missing-library-entry': 'missing entry', 'blocked-move': 'blocked move',
   };
-  return titles[code] ?? 'invalid sequence';
+  return titles[code as SequenceErrorCode | 'blocked-move'] ?? 'invalid sequence';
 }

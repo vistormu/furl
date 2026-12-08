@@ -54,11 +54,12 @@ export default async function acceptance(page: Page, url: string, errors: string
     await app.editor.press('Escape');
     await app.editor.pressSequentially('x');
     assert.equal(await popup.isHidden(), true, 'Escape dismisses the same token');
-    await app.type('');
-    await app.editor.pressSequentially('$other');
+    await app.editor.pressSequentially(' $other');
     await popup.waitFor({state: 'visible'});
     await app.editor.press('ArrowLeft');
     assert.equal(await popup.isHidden(), true, 'moving the cursor closes completion');
+    await app.editor.press('Shift');
+    assert.equal(await popup.isHidden(), true, 'modifier keyup keeps completion closed');
     await app.type('');
     await app.editor.pressSequentially('$other');
     await popup.waitFor({state: 'visible'});
@@ -273,20 +274,29 @@ export default async function acceptance(page: Page, url: string, errors: string
     await app.waitExpansion('B');
     assert.equal(await app.stale(), false);
     assert.equal(await app.diagnostic.textContent(), '');
-    // typing a prefix and pressing Enter autocompletes the saved name and binds by identity
+    // select a completion with the keyboard and bind it by identity
     await app.type('$Y = R U\n$Y ');
     await app.typeAtEnd(`$${lookalike.slice(0, 6)}`);
-    await page.getByRole('option', {name: lookalike, exact: true}).click();
+    await app.editor.press('ArrowDown');
+    await app.editor.press('Enter');
     await until('completion closed', () => page.locator('.completion').isHidden());
     await app.typeAtEnd(" $Y'");
     assert.equal(await app.editor.inputValue(), `$Y = R U\n$Y $${lookalike} $Y'`);
     await app.waitExpansion("R U B U' R'");
+    const boundName = uniqueName('bound');
+    await app.nameField.fill(boundName);
+    await app.settle(boundName);
+    await until('bound synced to server', async () => !!(await serverEntry(server, boundName)), Boolean, 15000);
+    await until('target synced to server', async () => !!(await serverEntry(server, lookalike)), Boolean, 15000);
+    const bound = (await serverEntry(server, boundName))!;
+    const target = (await serverEntry(server, lookalike))!;
+    assert.equal(bound.bindings.find((b: any) => b.name === lookalike)?.targetId, target.id);
     await app.tab(lookalike).evaluate(press);
     const renamed = lookalike + 'z';
     await app.nameField.fill(renamed);
     await app.tab(renamed).waitFor();
     await app.settle(renamed);
-    await app.tab('New sequence').last().evaluate(press);
+    await app.tab(boundName).evaluate(press);
     assert.equal(await app.editor.inputValue(), `$Y = R U\n$Y $${lookalike} $Y'`);
     await app.waitExpansion("R U B U' R'");
   });

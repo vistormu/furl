@@ -11,6 +11,7 @@ import {
   escapeHtml,
 } from "../../src/ui/helpers.ts";
 import { createBanner } from "../../src/ui/undo.ts";
+import type { SequenceErrorCode } from "../../src/domain/index.ts";
 import type { Entry } from "../../src/storage/index.ts";
 const entry: Entry = {
   version: 1,
@@ -32,6 +33,16 @@ describe("workspace helpers", () => {
     expect(sameDismissedToken(4, "$name", 3, "$name")).toBe(false);
   });
   test("uses concise diagnostic titles", () => {
+    const titles: Record<SequenceErrorCode | "blocked-move", string> = {
+      "bad-character": "invalid character", "expected-name": "name required", "count-too-large": "count too large",
+      "missing-operand": "missing operand", "wrong-close": "wrong delimiter", "missing-separator": "missing separator",
+      "missing-close": "missing close", "unknown-primitive": "unknown move", "unexpected-count": "unexpected count",
+      "text-too-long": "text too long", "nesting-limit": "nesting limit", "turn-limit": "turn limit",
+      "work-limit": "complexity limit", "too-many-definitions": "too many locals", "too-many-bindings": "too many links",
+      "unresolved-name": "unknown name", "duplicate-name": "duplicate name", "invalid-name": "invalid name",
+      "reference-cycle": "reference cycle", "missing-library-entry": "missing entry", "blocked-move": "blocked move",
+    };
+    for (const [code, title] of Object.entries(titles)) expect(diagnosticTitle(code)).toBe(title);
     expect(diagnosticTitle("unresolved-name")).toBe("unknown name");
     expect(diagnosticTitle("missing-library-entry")).toBe("missing entry");
     expect(diagnosticTitle("unknown-code")).toBe("invalid sequence");
