@@ -34,7 +34,7 @@ phone (`390px` reference) keeps the same 2000s chrome and stacked `sequences` / 
 
 ## authority and approved frames
 
-[product.md](product.md), [language.md](language.md), [storage.md](storage.md) and [acceptance.md](acceptance.md) are authoritative for behavior, state transitions and data contracts. figma (`4LiMuy5krWmmXFkplwKqfh`) is authoritative for visual hierarchy, tokens, bevels, spacing and diagram styling; this file bridges the two.
+[product.md](product.md), [language.md](language.md), [storage.md](storage.md) and [acceptance.md](acceptance.md) are authoritative for behavior, state transitions and data contracts. figma (`4LiMuy5krWmmXFkplwKqfh`) is authoritative for the foundation and major new screens; incremental UI additions and polish (including the go-to-end button and confirmed category banners: `nxnxn` navy, `cuboids` green, `3x3x3 modifications` orange) are governed by this file, live code and playwright screenshots.
 
 approved frames on `app` (`https://www.figma.com/design/4LiMuy5krWmmXFkplwKqfh/furl`):
 

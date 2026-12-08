@@ -18,7 +18,7 @@ on upgrade, the browser moves the old `furl.workspaces.v1` rows and pending work
 
 the v2 database shares `meta.revision` across `records` and `workspaces`. opening a v1 database raises the counter to at least the largest stored revision and updates the version atomically. rows, tombstones, receipts, visitors and agent connections survive the upgrade.
 
-`POST /api/sync` accepts `{since, ops}`. each op has `table` (`records` or `workspaces`), its immutable operation uuid `id`, a target uuid `rowId` and `kind` (`put` or `del`). puts include the complete row payload as `fields`. record ops carry `deviceId`, and record deletes can include `puzzle`. same-origin and JSON checks apply.
+`POST /api/sync` accepts `{since, ops}`. each op has `table` (`records` or `workspaces`), its immutable operation uuid `id`, a target uuid `rowId` and `kind` (`put` or `del`). puts include the complete row payload as `fields`. record ops carry `deviceId`, and record deletes can include `puzzle`. same-origin and JSON checks apply. `/api/sync` is intentionally unauthenticated for now because furl runs on a self-hosted trusted network (homelab/tailnet).
 
 the server processes ops in request order inside one sqlite immediate transaction. savepoints isolate invalid ops and bend dependency rejections. each changed row advances the counter and receives that revision. a delete of a live row writes a tombstone. deleting an absent row or a tombstone succeeds without advancing the counter. a later valid put can recreate a deleted id. receipts deduplicate retries, including semantic rejections. reusing the same op id with a different payload is rejected.
 
