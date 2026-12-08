@@ -6,7 +6,7 @@ import {legacyWorkspaceEnvelope, mergeRows, readLegacyWorkspaces, removeLegacyWo
 import {publishWorkspaces} from './workspaces';
 
 export type Outgoing = {table?:'records'; operation:Operation; status:'pending'|'acknowledged'|'rejected'; receipt?:Receipt; error?:string};
-export type LocalState = {version:1; deviceId:string; revision:number; records:RecordValue[]; outbox:Outgoing[]; draft:Draft|null; activeId:string|null; resetEpoch?:number};
+export type LocalState = {version:1; deviceId:string; revision:number; records:RecordValue[]; outbox:Outgoing[]; draft:Draft|null; activeId:string|null; resetEpoch?:number; serverEpoch?:string};
 type StoredState = Omit<LocalState,'outbox'> & {
   outbox:(Outgoing | WorkspaceOutgoing)[];
   workspaces:WorkspaceRecord[];
@@ -34,8 +34,8 @@ export function projection(state: LocalState) {
 }
 
 const sequenceView = (state: StoredState): LocalState => {
-  const {version, deviceId, revision, records, outbox, draft, activeId, resetEpoch} = state;
-  return {version, deviceId, revision, records, outbox:sequenceOps(outbox), draft, activeId, resetEpoch};
+  const {version, deviceId, revision, records, outbox, draft, activeId, resetEpoch, serverEpoch} = state;
+  return {version, deviceId, revision, records, outbox:sequenceOps(outbox), draft, activeId, resetEpoch, serverEpoch};
 };
 
 function validateState(state: StoredState) {
@@ -77,6 +77,7 @@ function reconcile(state: StoredState, response: ReturnType<typeof decodeSyncRes
   state.records = records;
   state.workspaces = replace ? response.workspaces : mergeRows(state.workspaces, response.workspaces);
   state.revision = response.rev;
+  state.serverEpoch = response.epoch;
   state.outbox = state.outbox.filter(row => {
     if (row.status === 'acknowledged') return false;
     if (row.status === 'rejected' || !sent.has(row.operation.id)) return true;
@@ -346,7 +347,7 @@ export class StorageClient {
       ids = new Set(ops.map(op => op.id));
       const response = await fetch(`${this.base}/api/sync`, {
         method:'POST', headers:{'content-type':'application/json'}, cache:'no-store',
-        body:JSON.stringify({since, ops}),
+        body:JSON.stringify({since, ops, ...(before.serverEpoch ? {epoch:before.serverEpoch} : {})}),
       });
       if (!response.ok) throw new Error(`sync transport ${response.status}`);
       const result = decodeSyncResponse(await response.json(), since, ids);

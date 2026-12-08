@@ -6,7 +6,7 @@ import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Store} from '../../server/store';
-import {backupDatabase} from '../../server/backup';
+import {backupDatabase, restoreDatabase} from '../../server/backup';
 import {createServer} from '../../server/index';
 import {StorageClient} from '../../src/storage/client';
 import {canonical, type Entry, type Operation} from '../../src/storage/codec';
@@ -80,11 +80,14 @@ type Rejection = {id:string|null; reason:string; dependents:string[]};
 
 class Model {
   rev = 0;
+  /** Identity of the database; a client checkpoint only counts against the epoch that issued it. */
+  epoch = '';
   rows = new Map<string, Row>();
   receipts = new Map<string, {request:string; rejection?:Rejection}>();
   clone() {
     const m = new Model();
     m.rev = this.rev;
+    m.epoch = this.epoch;
     m.rows = structuredClone(this.rows);
     m.receipts = structuredClone(this.receipts);
     return m;
@@ -140,11 +143,11 @@ class Model {
     return rejection;
   }
 
-  sync(since: number, ops: SyncOp[]) {
-    const reset = since > this.rev;
+  sync(since: number, ops: SyncOp[], epoch?: string) {
+    const reset = since > this.rev || (since > 0 && epoch !== this.epoch);
     const rejected = ops.map(op => this.apply(op)).filter((r): r is Rejection => !!r);
     const changes = reset ? this.live() : [...this.rows.values()].filter(r => r.rev > since);
-    return {rev:this.rev, reset, rejected, changes};
+    return {rev:this.rev, epoch:this.epoch, reset, rejected, changes};
   }
 }
 
@@ -158,6 +161,7 @@ const rejectionView = (rejected: SyncResponse['rejected'] | Rejection[]) =>
 /** A device's confirmed mirror: incremental changes upsert, a reset replaces everything. */
 class Mirror {
   since = 0;
+  epoch: string | undefined;
   rows = new Map<string, Row>();
   apply(response: SyncResponse) {
     if (response.reset) this.rows.clear();
@@ -168,14 +172,16 @@ class Mirror {
       this.rows.set(`${c.table}:${c.id}`, {table:c.table, id:c.id, rev:c.rev, deleted:c.deleted, data:c.table === 'records' ? c.entry : c.workspace});
     }
     this.since = response.rev;
+    this.epoch = response.epoch;
   }
   live() { return view([...this.rows.values()].filter(r => !r.deleted)); }
 }
 
-function exchange(store: Store, model: Model, since: number, ops: SyncOp[]) {
-  const before = model.rev;
-  const actual = store.sync(structuredClone({since, ops}));
-  const expected = model.sync(since, ops);
+function exchange(store: Store, model: Model, mirror: Mirror, ops: SyncOp[]) {
+  const before = model.rev, {since, epoch} = mirror;
+  const actual = store.sync(structuredClone({since, ops, ...(epoch === undefined ? {} : {epoch})}));
+  const expected = model.sync(since, ops, epoch);
+  assert.equal(actual.epoch, expected.epoch, 'epoch');
   assert.equal(actual.rev, expected.rev, 'revision');
   assert.ok(actual.rev >= before, 'revision went backwards');
   assert.equal(!!actual.reset, expected.reset, 'reset flag');
@@ -238,24 +244,25 @@ function checkScenario(store: Store, response: SyncResponse, sc: ReturnType<type
 test('server sync matches the reference model; mirrors converge on the live rows', () => {
   fc.assert(fc.property(batches, fc.nat(), fc.nat(2), (plan, at, scenarioDevice) => {
     const store = new Store(':memory:'), model = new Model(), mirrors = [new Mirror(), new Mirror(), new Mirror()];
+    model.epoch = store.epoch;
     const history: SyncOp[] = [], next = counter();
     const position = at % (plan.length + 1);
     try {
       for (let i = 0; i <= plan.length; i++) {
         if (i === position) {
           const sc = scenario(next), mirror = mirrors[scenarioDevice]!, before = store.sync({since:0, ops:[]}).rev;
-          const response = exchange(store, model, mirror.since, sc.ops);
+          const response = exchange(store, model, mirror, sc.ops);
           assert.equal(response.rev, before + sc.writes, 'scenario revision count');
           checkScenario(store, response, sc);
           mirror.apply(response);
         }
         if (i === plan.length) break;
         const {device, ops} = plan[i]!, mirror = mirrors[device]!;
-        mirror.apply(exchange(store, model, mirror.since, materialize(ops, history, next)));
+        mirror.apply(exchange(store, model, mirror, materialize(ops, history, next)));
       }
       assert.deepEqual(liveStore(store), view(model.live()));
       for (const mirror of mirrors) {
-        mirror.apply(exchange(store, model, mirror.since, []));
+        mirror.apply(exchange(store, model, mirror, []));
         assert.deepEqual(mirror.live(), liveStore(store), 'mirror diverged from server');
       }
       // The stored library is always valid: protected deletes and missing targets never commit.
@@ -263,6 +270,59 @@ test('server sync matches the reference model; mirrors converge on the live rows
     } finally { store.close(); }
   }), {numRuns:300});
 });
+
+test('a restored database resets every client even when new writes pass their checkpoints', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'furl-property-epoch-'));
+  let run = 0;
+  try {
+    await fc.assert(fc.asyncProperty(batches, batches, fc.array(intent, {minLength:1, maxLength:6}), fc.boolean(), async (before, after, extra, rotate) => {
+      const scope = run++, live = join(dir, `live-${scope}.db`), backup = join(dir, `backup-${scope}.db`), restored = join(dir, `restored-${scope}.db`);
+      const history: SyncOp[] = [], next = counter(), mirrors = [new Mirror(), new Mirror(), new Mirror()];
+      let store = new Store(live), model = new Model();
+      model.epoch = store.epoch;
+      try {
+        for (const {device, ops} of before) mirrors[device]!.apply(exchange(store, model, mirrors[device]!, materialize(ops, history, next)));
+        store.close();
+        backupDatabase(live, backup);
+        store = new Store(live);
+        const snapshot = model.clone(), oldEpoch = store.epoch;
+        for (const {device, ops} of after) mirrors[device]!.apply(exchange(store, model, mirrors[device]!, materialize(ops, history, next)));
+        store.close();
+
+        // restore the backup, then write until the revision passes every mirror's checkpoint
+        restoreDatabase(backup, restored);
+        store = new Store(restored);
+        model = snapshot;
+        model.epoch = store.epoch;
+        assert.notEqual(store.epoch, oldEpoch, 'restore kept the pre-restore epoch');
+        if (rotate) {
+          // a second restore of the same backup is another new database too
+          store.close();
+          const again = join(dir, `again-${scope}.db`);
+          restoreDatabase(backup, again);
+          store = new Store(again);
+          assert.notEqual(store.epoch, model.epoch, 'two restores of one backup shared an epoch');
+          model.epoch = store.epoch;
+        }
+        const top = Math.max(...mirrors.map(m => m.since));
+        const writer = new Mirror();
+        writer.epoch = store.epoch;
+        writer.since = model.rev;
+        for (let n = 0; model.rev < top + 1 || n < 1; n++) {
+          const ops = n === 0 ? materialize(extra, history, next) : [mput(next, 4, `P${n}`)];
+          writer.apply(exchange(store, model, writer, ops));
+        }
+        assert.ok(model.rev >= top, 'writes did not pass the checkpoints');
+        for (const mirror of mirrors) {
+          const response = exchange(store, model, mirror, []);
+          if (mirror.epoch !== undefined && mirror.since > 0) assert.equal(response.reset, true, 'client at an old epoch was not reset');
+          mirror.apply(response);
+          assert.deepEqual(mirror.live(), liveStore(store), 'mirror diverged after the restore');
+        }
+      } finally { store.close(); }
+    }), {numRuns:40});
+  } finally { await rm(dir, {recursive:true, force:true}); }
+}, 60000);
 
 test('redelivering a whole batch is idempotent and returns the original rejections', () => {
   fc.assert(fc.property(fc.array(intent, {maxLength:8}), fc.array(intent, {maxLength:8}), (first, second) => {
@@ -290,12 +350,12 @@ test('tombstones: deletes of absent rows are free, live deletes advance once and
       store.sync({since:0, ops:materialize(setup, [], next)});
       // mandatory: a protected delete is refused with its dependents, the dependent's live delete then frees the target
       const base = store.sync({since:0, ops:[mput(next, 0, 'R'), mput(next, 1, '$b0', [M(0)])]}).rev;
-      const refused = store.sync({since:base, ops:[mdel(next, 0)]});
+      const refused = store.sync({since:base, epoch:store.epoch, ops:[mdel(next, 0)]});
       assert.deepEqual([refused.rev, refused.rejected.map(r => [r.reason, r.dependents])], [base, [['InUse', [M(1)]]]], 'protected delete');
       assert.equal(store.list('records', M(0)).length, 1, 'protected row was deleted');
-      const freed = store.sync({since:base, ops:[mdel(next, 1), mdel(next, 0)]});
+      const freed = store.sync({since:base, epoch:store.epoch, ops:[mdel(next, 1), mdel(next, 0)]});
       assert.deepEqual([freed.rev, freed.rejected, freed.changes.map(c => [c.id, c.deleted]).sort()], [base + 2, [], [[M(0), true], [M(1), true]]], 'live deletes');
-      const absent = store.sync({since:freed.rev, ops:[mdel(next, 1), mdel(next, 3)]});
+      const absent = store.sync({since:freed.rev, epoch:store.epoch, ops:[mdel(next, 1), mdel(next, 3)]});
       assert.deepEqual([absent.rev, absent.changes, absent.rejected], [freed.rev, [], []], 'deleting a tombstone or a never-written row is free');
       for (const table of ['records', 'workspaces'] as const) {
         const target = table === 'records' ? rowId(row) : wsId(ws);
@@ -306,7 +366,7 @@ test('tombstones: deletes of absent rows are free, live deletes advance once and
         const before = store.sync({since:0, ops:[]}).rev;
         const users = table === 'records' ? store.list('records').map(r => (r as {entry:Entry}).entry)
           .filter(e => e.id !== target && e.bindings.some(b => b.kind === 'saved' && b.targetId === target)).map(e => e.id).sort() : [];
-        const first = store.sync({since:before, ops:[del()]});
+        const first = store.sync({since:before, epoch:store.epoch, ops:[del()]});
         if (!live) {
           assert.equal(first.rev, before, 'deleting an absent row advanced the revision');
           assert.deepEqual([first.changes, first.rejected], [[], []]);
@@ -321,9 +381,9 @@ test('tombstones: deletes of absent rows are free, live deletes advance once and
         assert.deepEqual(first.rejected, []);
         assert.equal(first.rev, before + 1);
         assert.deepEqual(first.changes.map(c => [c.id, c.deleted]), [[target, true]]);
-        const second = store.sync({since:first.rev, ops:[del()]});
+        const second = store.sync({since:first.rev, epoch:store.epoch, ops:[del()]});
         assert.deepEqual([second.rev, second.changes, second.rejected], [first.rev, [], []], 'tombstone delete was not a no-op');
-        assert.ok(store.sync({since:before, ops:[]}).changes.some(c => c.id === target && c.deleted), 'tombstone missing from changes');
+        assert.ok(store.sync({since:before, epoch:store.epoch, ops:[]}).changes.some(c => c.id === target && c.deleted), 'tombstone missing from changes');
       }
     } finally { store.close(); }
   }), {numRuns:200});
@@ -535,7 +595,9 @@ test('reset: a storage client ahead of a restored server replaces records and wo
         client.close();
         await server.stop(true);
 
-        server = createServer('dist', {dbPath:backup});
+        const restoredPath = join(dir, `restored-${scope}.db`);
+        restoreDatabase(backup, restoredPath);
+        server = createServer('dist', {dbPath:restoredPath});
         const restored = (await pull(server.url.origin)).rev;
         assert.ok(local.revision > restored, 'client is not ahead of the restored server');
         client = await new StorageClient(name, server.url.origin, false).open();

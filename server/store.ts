@@ -28,8 +28,8 @@ export class Store{
       this.db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL');
       this.db.transaction(() => {
         this.db.exec(`
-          CREATE TABLE IF NOT EXISTS meta(id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, revision INTEGER NOT NULL);
-          INSERT OR IGNORE INTO meta VALUES(1,2,0);
+          CREATE TABLE IF NOT EXISTS meta(id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, revision INTEGER NOT NULL, epoch TEXT);
+          INSERT OR IGNORE INTO meta(id,version,revision) VALUES(1,2,0);
           CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,puzzle TEXT NOT NULL,revision INTEGER NOT NULL,operation_id TEXT NOT NULL,device_id TEXT NOT NULL,deleted INTEGER NOT NULL,entry TEXT);
           CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY,request TEXT NOT NULL,receipt TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS visitors(id INTEGER PRIMARY KEY CHECK(id=1), count INTEGER NOT NULL);
@@ -38,6 +38,10 @@ export class Store{
           CREATE INDEX IF NOT EXISTS agent_connections_device ON agent_connections(device_id);
           CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,deleted INTEGER NOT NULL,data TEXT);
         `);
+        // Databases created before the epoch column keep their rows and get a fresh epoch.
+        if (!(this.db.query('PRAGMA table_info(meta)').all() as {name:string}[]).some(c => c.name === 'epoch'))
+          this.db.exec('ALTER TABLE meta ADD COLUMN epoch TEXT');
+        this.db.query('UPDATE meta SET epoch=? WHERE id=1 AND epoch IS NULL').run(crypto.randomUUID());
         const {version} = this.db.query('SELECT version FROM meta WHERE id=1').get() as {version:number};
         if (version === 1) {
           this.db.exec(`
@@ -73,6 +77,15 @@ export class Store{
   }
   private revision() {
     return (this.db.query('SELECT revision FROM meta WHERE id=1').get() as {revision:number}).revision;
+  }
+
+  get epoch() {
+    return (this.db.query('SELECT epoch FROM meta WHERE id=1').get() as {epoch:string}).epoch;
+  }
+
+  /** Give the database a new identity so clients holding the old one reset on their next sync. */
+  rotateEpoch() {
+    return (this.db.query('UPDATE meta SET epoch=? WHERE id=1 RETURNING epoch').get(crypto.randomUUID()) as {epoch:string}).epoch;
   }
 
   private advanceRevision() {
@@ -197,12 +210,15 @@ export class Store{
   }
 
   sync(raw: unknown): SyncResponse {
-    const {since, ops} = (raw ?? {}) as {since:unknown; ops:unknown};
+    const {since, ops, epoch} = (raw ?? {}) as {since:unknown; ops:unknown; epoch?:unknown};
+    if (epoch !== undefined && typeof epoch !== 'string') throw new InvalidSyncRequest('invalid epoch');
     try { revision(since); }
     catch (error) { throw new InvalidSyncRequest((error as Error).message); }
     if (!Array.isArray(ops)) throw new InvalidSyncRequest('invalid operations');
     return this.db.transaction(() => {
-      const reset = since > this.revision();
+      const serverEpoch = this.epoch;
+      // A checkpoint is only meaningful against the database that issued it.
+      const reset = since > this.revision() || (since > 0 && epoch !== serverEpoch);
       const rejected: SyncResponse['rejected'] = [];
       for (const rawOp of ops) {
         const id = typeof rawOp?.id === 'string' ? rawOp.id : null;
@@ -217,7 +233,7 @@ export class Store{
           rejected.push({id, reason:error.message});
         }
       }
-      return {rev:this.revision(), changes:this.changes(reset ? -1 : since, reset), rejected, ...(reset ? {reset:true as const} : {})};
+      return {rev:this.revision(), epoch:serverEpoch, changes:this.changes(reset ? -1 : since, reset), rejected, ...(reset ? {reset:true as const} : {})};
     }).immediate();
   }
   getVisitors():number{return (this.db.query('SELECT count FROM visitors WHERE id=1').get() as {count:number}).count;}

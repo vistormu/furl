@@ -13,7 +13,7 @@ export type SyncChange =
   | ({table:'records'; rev:number} & Omit<RecordValue, 'revision'>)
   | ({table:'workspaces'; rev:number} & Omit<WorkspaceRecord, 'revision'>);
 export type SyncRejection = {id:string|null; reason:string; dependents?:string[]};
-export type SyncResponse = {rev:number; changes:SyncChange[]; rejected:SyncRejection[]; reset?:true};
+export type SyncResponse = {rev:number; epoch:string; changes:SyncChange[]; rejected:SyncRejection[]; reset?:true};
 
 export function revision(value: unknown): asserts value is number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('invalid revision');
@@ -59,6 +59,7 @@ export function toRecordOperation(op: Extract<SyncOp, {table:'records'}>, puzzle
 export function decodeSyncResponse(raw: unknown, since: number, sent: ReadonlySet<string>) {
   const result = raw as SyncResponse;
   revision(result?.rev);
+  if (typeof result.epoch !== 'string' || !result.epoch || result.epoch.length > 128) throw new Error('invalid sync response');
   if ((result.reset !== undefined && result.reset !== true) || (!result.reset && result.rev < since)
       || !Array.isArray(result.changes) || !Array.isArray(result.rejected)) throw new Error('invalid sync response');
   const records = [], workspaces = [];
@@ -77,7 +78,7 @@ export function decodeSyncResponse(raw: unknown, since: number, sent: ReadonlySe
     rejected.set(id, rejection);
   }
   return {
-    rev:result.rev, reset:result.reset, rejected,
+    rev:result.rev, epoch:result.epoch, reset:result.reset, rejected,
     records:decodeSnapshot({version:1, revision:result.rev, records}, false).records,
     workspaces:decodeWorkspaceSnapshot({version:1, revision:result.rev, records:workspaces}).records,
   };

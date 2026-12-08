@@ -12,6 +12,14 @@ export function backupDatabase(sourcePath:string,destPath:string){
   try{db.query('VACUUM INTO ?').run(destPath);}finally{db.close();}
   return verifyDatabase(destPath);
 }
+/** Install a backup as the live database under a new epoch, so clients holding the old epoch reset on their next sync. */
+export function restoreDatabase(backupPath:string,destPath:string){
+  if(existsSync(destPath))throw new Error('restore destination already exists');
+  verifyDatabase(backupPath);
+  const db=new Database(backupPath,{readonly:true});
+  try{db.query('VACUUM INTO ?').run(destPath);}finally{db.close();}
+  const store=new Store(destPath);try{store.rotateEpoch();return store.snapshot();}finally{store.close();}
+}
 
 if(import.meta.main){
   const [source,dest]=process.argv.slice(2);

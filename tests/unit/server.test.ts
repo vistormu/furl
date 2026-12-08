@@ -1,6 +1,6 @@
 import {test,expect,beforeAll,afterAll} from 'bun:test';
 import {createServer} from '../../server/index';
-import {backupDatabase} from '../../server/backup';
+import {backupDatabase,restoreDatabase} from '../../server/backup';
 import {Store} from '../../server/store';
 import {Database} from 'bun:sqlite';
 import {mkdtempSync,mkdirSync,rmSync,writeFileSync,existsSync} from 'node:fs';
@@ -161,4 +161,14 @@ test('backup uses VACUUM INTO, verifies, and refuses to overwrite',()=>{
   expect(()=>backupDatabase(src,dest)).toThrow('already exists');
   const viaEnv=run(['server/index.ts','backup',join(tmp,'env.db')],{FURL_DB:src});expect(viaEnv.code).toBe(0);expect(existsSync(join(tmp,'env.db'))).toBe(true);
   expect(run(['server/index.ts','backup']).code).toBe(1);
+});
+
+test('restore installs a backup under a new epoch and refuses an existing destination',()=>{
+  const src=join(tmp,'rsrc.db'),backup=join(tmp,'rbk.db'),dest=join(tmp,'rdest','live.db');
+  const s=new Store(src);s.recordVisit();const epoch=s.epoch;s.close();backupDatabase(src,backup);
+  const r=run(['server/index.ts','restore',backup,dest]);expect(r.code).toBe(0);
+  const d=new Store(dest);try{expect(d.getVisitors()).toBe(1);expect(d.epoch).not.toBe(epoch);}finally{d.close();}
+  const again=run(['server/index.ts','restore',backup,dest]);expect(again.code).toBe(1);expect(again.err).toContain('already exists');
+  expect(()=>restoreDatabase(backup,dest)).toThrow('already exists');
+  expect(run(['server/index.ts','restore',backup]).code).toBe(1);
 });

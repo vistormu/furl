@@ -8,7 +8,7 @@ import {mkdtemp} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {Store} from '../../server/store';
-import {backupDatabase} from '../../server/backup';
+import {backupDatabase, restoreDatabase} from '../../server/backup';
 import {test} from 'bun:test';
 import {canonical,decodeEntry,decodeOperation,decodeSnapshot,type Entry,type Operation} from '../../src/storage/codec';
 export const entry=(expression='R',id=crypto.randomUUID()):Entry=>({version:1,id,puzzle:'3x3x3',notation:1,name:null,expression,bindings:[]});
@@ -88,12 +88,17 @@ const remove = (value: Entry): Operation => ({
   version:1, id:crypto.randomUUID(), deviceId:crypto.randomUUID(), kind:'delete', entryId:value.id, puzzle:value.puzzle,
 });
 
-async function post(base: string, since: number, ops: unknown[] = []): Promise<SyncResponse> {
+// Like a client, remember each server's epoch from its last response and present it with later checkpoints.
+const epochs = new Map<string, string>();
+async function post(base: string, since: number, ops: unknown[] = [], epoch = epochs.get(base)): Promise<SyncResponse> {
   const response = await fetch(new URL('/api/sync', base), {
-    method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({since, ops}),
+    method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({since, ops, ...(epoch === undefined ? {} : {epoch})}),
   });
   assert.equal(response.status, 200);
-  return response.json();
+  const result = await response.json() as SyncResponse;
+  assert.equal(typeof result.epoch, 'string');
+  epochs.set(base, result.epoch);
+  return result;
 }
 
 test('sync batches both tables, rejects individual ops and retains tombstones and receipts', async () => {
@@ -120,15 +125,15 @@ test('sync batches both tables, rejects individual ops and retains tombstones an
     const tombstones = result.changes.filter(row => row.table === 'records');
     assert.equal(tombstones.length, 2);
     assert(tombstones.every(row => row.deleted));
-    assert.deepEqual(await post(base, 5, writes), {rev:5, changes:[], rejected:result.rejected});
+    assert.deepEqual(await post(base, 5, writes), {rev:5, epoch:result.epoch, changes:[], rejected:result.rejected});
     const del: WorkspaceSyncOp = {id:crypto.randomUUID(), rowId:ws.rowId, kind:'del', table:'workspaces'};
     assert.deepEqual(await post(base, 5, [del, {...del, id:crypto.randomUUID()}, {...del, id:crypto.randomUUID(), rowId:crypto.randomUUID()}]), {
-      rev:6, changes:[{id:ws.rowId, table:'workspaces', rev:6, deleted:true, workspace:null}], rejected:[],
+      rev:6, epoch:result.epoch, changes:[{id:ws.rowId, table:'workspaces', rev:6, deleted:true, workspace:null}], rejected:[],
     });
     const replacement = workspacePut();
     // The operation raises the resulting revision to the requested checkpoint.
     const reset = await post(base, 7, [replacement]);
-    assert.deepEqual(reset, {rev:7, reset:true, changes:[
+    assert.deepEqual(reset, {rev:7, epoch:result.epoch, reset:true, changes:[
       {id:replacement.rowId, table:'workspaces', rev:7, deleted:false, workspace:replacement.fields},
     ], rejected:[]});
   } finally { await server.stop(true); }
@@ -140,9 +145,36 @@ test('unexpected write failure rolls back the full mixed-table batch', () => {
     const ops = [workspacePut(), asSyncOp(put(entry()))];
     store.failAfterWrite = true;
     assert.throws(() => store.sync({since:0, ops}), /injected transaction failure/);
-    assert.deepEqual(store.sync({since:0, ops:[]}), {rev:0,changes:[],rejected:[]});
+    assert.deepEqual(store.sync({since:0, ops:[]}), {rev:0,epoch:store.epoch,changes:[],rejected:[]});
     assert.equal(store.sync({since:0, ops}).rev, 2);
   } finally { store.close(); }
+});
+
+test('opening a database without an epoch keeps its data and assigns one', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'furl-epoch-migrate-')), path = join(dir, 'old.db');
+  const old = new Store(path), a = entry();
+  old.mutate(put(a));
+  const first = old.epoch;
+  assert.ok(first);
+  old.db.exec('ALTER TABLE meta DROP COLUMN epoch');
+  old.close();
+  const store = new Store(path);
+  try {
+    assert.ok(store.epoch);
+    assert.equal(store.snapshot().records.length, 1);
+    const kept = store.epoch;
+    store.close();
+    const again = new Store(path);
+    assert.equal(again.epoch, kept, 'reopening rotated the epoch');
+    assert.notEqual(again.rotateEpoch(), kept);
+    // a checkpoint without an epoch, or with another one, resets; a matching one does not
+    assert.equal(again.sync({since:1, ops:[]}).reset, true);
+    assert.equal(again.sync({since:1, epoch:'other', ops:[]}).reset, true);
+    assert.equal(again.sync({since:1, epoch:again.epoch, ops:[]}).reset, undefined);
+    assert.equal(again.sync({since:0, ops:[]}).reset, undefined);
+    assert.throws(() => again.sync({since:0, epoch:1, ops:[]}), /invalid epoch/);
+    again.close();
+  } finally { try { store.close(); } catch {} }
 });
 
 test('opening a v1 database unifies the counter and preserves all committed data', async () => {
@@ -168,7 +200,7 @@ test('opening a v1 database unifies the counter and preserves all committed data
     assert.equal(store.authenticate(connection.token, 200)?.id, connection.row.id);
     assert.deepEqual(store.list('workspaces').map(w => w.id), [workspace.rowId]);
     assert.equal(store.sync({since:0, ops:[]}).changes.find(w => w.id === tombstone.rowId)?.deleted, true);
-    assert.equal(store.sync({since:17, ops:[workspacePut()]}).rev, 18);
+    assert.equal(store.sync({since:17, epoch:store.epoch, ops:[workspacePut()]}).rev, 18);
     assert.deepEqual(store.db.query('SELECT version FROM meta').get(), {version:2});
   } finally { store.close(); }
   const reopened = new Store(path);
@@ -236,7 +268,9 @@ test('client replaces both stores after backup restore and retains late pending 
     client.close();
     await server.stop(true);
 
-    server = createServer('dist', {dbPath:backup});
+    const restoredPath = join(dir, 'restored.db');
+    restoreDatabase(backup, restoredPath);
+    server = createServer('dist', {dbPath:restoredPath});
     client = await new StorageClient('reset', server.url.origin, false).open();
     const pending = entry('U'), local = workspacePut();
     const rejected = {...entry('$lost'), bindings:[{kind:'saved' as const,name:'lost',targetId:lost.id}]};
@@ -264,7 +298,7 @@ test('client replaces both stores after backup restore and retains late pending 
     assert.equal(client.workspaceSnapshot.find(w => w.id === ws.rowId)?.name, ws.fields.name);
     assert.equal((await client.sync()).synced, true);
     assert.equal((await client.read()).revision, 5);
-    assert.equal((await post(server.url.origin, 4)).changes[0]?.id, lateWorkspace.rowId);
+    assert.equal((await post(server.url.origin, 4, [], (await client.read()).serverEpoch)).changes[0]?.id, lateWorkspace.rowId);
   } finally {
     client.close();
     await server.stop(true);

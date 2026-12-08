@@ -3,7 +3,7 @@ import {createMcpHttp} from './mcpHttp';
 import {createRelay} from './relay';
 import {mkdirSync} from 'node:fs';
 import {dirname, resolve, sep} from 'node:path';
-import {backupDatabase} from './backup';
+import {backupDatabase,restoreDatabase} from './backup';
 import pkg from '../package.json';
 // Keep Store static: require() defers shared zod initialization past the SDK's schemas in Bun bundles.
 import {InvalidSyncRequest, Store} from './store';
@@ -104,6 +104,15 @@ if(import.meta.main){
       if(!source||!dest||args.length<1||args.length>2)throw new Error('usage: furl backup [source] <dest>');
       mkdirSync(dirname(resolve(dest)),{recursive:true});
       backupDatabase(source,dest);
+    }catch(error){
+      console.error(error instanceof Error?error.message:String(error));
+      process.exit(1);
+    }
+  }else if(cmd==='restore'){
+    try{
+      if(args.length!==2)throw new Error('usage: furl restore <backup> <dest>');
+      mkdirSync(dirname(resolve(args[1]!)),{recursive:true});
+      restoreDatabase(args[0]!,args[1]!);
     }catch(error){
       console.error(error instanceof Error?error.message:String(error));
       process.exit(1);
