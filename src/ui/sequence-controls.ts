@@ -96,9 +96,12 @@ export function paintTurnStrip(
     button.type = "button";
     button.textContent = label;
     button.ariaLabel = `Turn ${turn}: ${label}`;
-    button.disabled = !scrub;
-    if (turn === cursor) button.className = "active";
-    else if (cursor > 0 && turn > cursor) button.className = "upcoming";
+    if (!scrub) {
+      if (dim) button.disabled = true;
+      else { button.classList.add("turn-static"); button.tabIndex = -1; }
+    }
+    if (turn === cursor) button.classList.add("active");
+    else if (cursor > 0 && turn > cursor) button.classList.add("upcoming");
     if (scrub) button.onclick = () => scrub(turn);
     return button;
   }));

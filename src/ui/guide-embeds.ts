@@ -179,8 +179,9 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
           <div class="speed-menu" role="listbox" aria-label="Playback speed options" hidden><div class="speed-menu-list">${
             D.PLAYBACK_SPEEDS.map((s, k) => `<button type="button" role="option" data-speed-index="${k}" aria-selected="false">${s}×</button>`).join('')}</div></div>
         </div>
-      </div>` : ''}
-      ${sequenceActionsHtml(puzzle!)}
+        <span class="spacer"></span>
+        ${sequenceActionsHtml(puzzle!)}
+      </div>` : sequenceActionsHtml(puzzle!)}
       <span class="embed-message" role="status" hidden></span>
     `;
     const well = viewer.querySelector<HTMLElement>('.guide-well')!;
@@ -268,7 +269,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
     if (player) {
       const menu = el('.speed-menu'), btn = el('.speed-btn');
       const closeMenu = () => { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
-      viewer.querySelectorAll<HTMLButtonElement>('.controls [data-action]').forEach(b => b.addEventListener('click', () => {
+      viewer.querySelectorAll<HTMLButtonElement>('.controls > [data-action]').forEach(b => b.addEventListener('click', () => {
         promote(e);
         const action = b.dataset.action;
         if (action === 'play') {
@@ -352,8 +353,8 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
       expand();
       mounted!.goTo(cursor);
     };
-    const paintMoves = (cursor = player ? 0 : sequence.moves.length) =>
-      paintTurnStrip(strip, sequence.labels, cursor, player ? scrub : null, {empty: '(empty)'});
+    const paintMoves = (cursor = 0) =>
+      paintTurnStrip(strip, sequence.labels, player ? cursor : 0, player ? scrub : null, {empty: '(empty)'});
     const paintToggle = (expanded: boolean) => {
       toggle.setAttribute('aria-expanded', String(expanded));
       toggle.title = expanded ? 'Hide viewer' : 'Show viewer';

@@ -824,6 +824,11 @@ textarea {
   color: var(--color-ink);
 }
 
+.turns button.turn-static {
+  pointer-events: none;
+  cursor: default;
+}
+
 .turns button.upcoming {
   color: var(--color-shade);
 }
