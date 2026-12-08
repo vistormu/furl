@@ -1,30 +1,26 @@
-// wire protocol 1 between the mcp live client (agent), the relay in server/ and the browser bridge.
+// wire protocol 1 between the hosted mcp endpoint, the relay in server/ and the browser bridge.
 // types, schemas, codecs and constants only. see docs/agent-wire.md for flow and ordering rules.
 import {z} from 'zod';
 import {settings, sections} from '../mcp/contract.ts';
 
 export const wireVersion = 1;
-export const codeTtlMs = 300_000;
 export const commandTimeoutMs = 10_000;
 export const maxFrameBytes = 262_144;
 export const defaultLimit = 100;
 export const maxLimit = 500;
-export const agentPath = '/agent/link';
 export const browserPath = '/agent/browser';
 /** the hosted streamable-http mcp endpoint (issue 0018). see docs/agent-http.md. */
 export const mcpPath = '/mcp';
 export const maxConnectionsPerDevice = 10;
 export const maxLabelLength = 60;
 /** websocket close codes the relay uses. */
-export const closeCodes = {revoked: 4001, badAuth: 4002, badOrigin: 4003, badFrame: 4004, replaced: 4005} as const;
+export const closeCodes = {badOrigin: 4003, badFrame: 4004} as const;
 
 const t = <K extends string>(k: K) => z.literal(k);
 const id = z.string().min(1).max(200);
 const rev = id; // opaque revision: compared for equality only
-export const pairingCode = z.string().regex(/^[A-HJ-NP-Z2-9]{8}$/); // no I, O, 0, 1
 /** bearer token of a hosted connection: furl_<8 char public id>.<43 char secret>. shown once, only in connection_created. */
 export const connectionToken = z.string().regex(/^furl_[A-Za-z0-9_-]{8}\.[A-Za-z0-9_-]{43}$/);
-export const grantSecret = z.string().regex(/^[A-Za-z0-9_-]{43,128}$/); // base64url of at least 32 bytes
 const nint = z.number().int().nonnegative();
 export const access = z.enum(['observe', 'edit']);
 export type Access = z.infer<typeof access>;
@@ -38,7 +34,7 @@ export const errorCodes = [
   'revision_conflict', 'request_id_reused', 'invalid_sequence', 'blocked_turn', 'incompatible_puzzle', 'dependency_conflict',
 ] as const;
 export const errorReasons = [
-  'bad_code', 'expired_code', 'used_code', 'bad_grant', 'revoked', 'origin', 'observe_grant', 'bad_token', 'rate_limited', // access_denied (the code and grant reasons belong to the retired /agent/link)
+  'revoked', 'origin', 'observe_grant', 'bad_token', 'rate_limited', // access_denied
   'device_offline', 'no_open_view', 'timeout', 'tab_closed', // target_unavailable
   'bad_frame', 'unknown_op', 'duplicate_id', 'stale_cursor', 'unsupported_in_v1', 'out_of_range', 'empty_patch', // invalid_input
   'storage_failed', // target_unavailable: the local save failed and nothing was committed
@@ -189,23 +185,6 @@ const frameError = z.object({type: t('error'), id: id.optional(), error: wireErr
 // one strict object per op: envelope fields and op fields together, so extra fields are rejected
 const cmds = [...Object.values(observeCommands), ...Object.values(writeCommands)] as z.ZodObject<any>[];
 const withEnvelope = (env: z.ZodRawShape) => z.union(cmds.map((c) => z.object({...env, ...c.shape}).strict()) as unknown as [z.ZodType, z.ZodType]);
-const agentHello = z.object({...ver, type: t('hello'), auth: z.discriminatedUnion('kind', [
-  z.object({kind: t('code'), code: pairingCode, client_name: z.string().max(100).optional()}).strict(),
-  z.object({kind: t('grant'), grant_id: id, secret: grantSecret}).strict(),
-])}).strict();
-
-export const agentToRelay = z.union([
-  agentHello,
-  withEnvelope({type: t('command'), id}) as z.ZodType<{type: 'command'; id: string} & Command>,
-]);
-export const relayToAgent = z.union([
-  // secret is present only in the welcome that answers a code exchange
-  z.object({...ver, type: t('welcome'), grant_id: id, access, device_id: id, device: z.enum(['online', 'offline']), secret: grantSecret.optional()}).strict(),
-  z.object({type: t('device'), state: z.enum(['online', 'offline'])}).strict(),
-  z.object({type: t('revoked'), grant_id: id}).strict(),
-  frameError,
-  replyEnvelope,
-]);
 export const browserToRelay = z.union([
   z.object({...ver, type: t('hello'), device_id: id, tab_id: id}).strict(),
   z.object({type: t('presence'), focused: z.boolean(), open_workspaces: z.array(id), active_workspace_id: id.nullable()}).strict(),
@@ -223,8 +202,6 @@ export const relayToBrowser = z.union([
   // forwarded command: id is the relay's own, request_id is the agent's, grant_id and access come from the grant
   withEnvelope({type: t('command'), id, request_id: id, grant_id: id, access}) as z.ZodType<{type: 'command'; id: string; request_id: string; grant_id: string; access: Access} & Command>,
 ]);
-export type AgentToRelay = z.infer<typeof agentToRelay>;
-export type RelayToAgent = z.infer<typeof relayToAgent>;
 export type BrowserToRelay = z.infer<typeof browserToRelay>;
 export type RelayToBrowser = z.infer<typeof relayToBrowser>;
 export type Reply = z.infer<typeof replyFrame>;
@@ -241,8 +218,6 @@ function decoder<T>(schema: z.ZodType<T>) {
     return r.success ? {ok: true, frame: r.data} : bad('frame does not match wire schema');
   };
 }
-export const decodeAgentFrame = decoder(agentToRelay);
-export const decodeRelayToAgent = decoder(relayToAgent);
 export const decodeBrowserFrame = decoder(browserToRelay);
 export const decodeRelayToBrowser = decoder(relayToBrowser);
 /** checks the result of a reply against its op. the agent runs this on every reply it receives. */
@@ -251,35 +226,14 @@ export function decodeReply(frame: unknown): Decoded<Reply> {
   return r.success ? {ok: true, frame: r.data} : bad('reply does not match its op schema');
 }
 
-// ---- staged decoding of agent frames (the relay's path) ----
-// order, each stage failing in its own way:
-//   1. decodeAgentEnvelope: json, size, `type`, and for a command only `id` and a string `op`. a failure closes the link (4004).
-//      an unknown `type`, a hello that does not match, a command without id or op, a non-object are all here.
-//   2. relay: grant live (access_denied/revoked).
-//   3. admitCommand: op known (invalid_input/unknown_op), grant access covers opAccess[op] (access_denied/observe_grant),
-//      op has a schema (invalid_input/unsupported_in_v1), body matches the op schema (invalid_input/bad_frame, a reply, not a close).
-//   4. relay: device online (target_unavailable/device_offline), then routing.
-// access is checked before the body, so an observe grant gets access_denied for a write op however malformed its body is.
-export type AgentEnvelope = z.infer<typeof agentHello> | {type: 'command'; id: string; op: string; /** the command without type and id; includes op */ args: Record<string, unknown>};
-export function decodeAgentEnvelope(text: string): Decoded<AgentEnvelope> {
-  if (text.length > maxFrameBytes) return bad('frame too large');
-  let json: unknown;
-  try { json = JSON.parse(text); } catch { return bad('not json'); }
-  if (typeof json !== 'object' || json === null || Array.isArray(json)) return bad('frame is not an object');
-  const o = json as Record<string, unknown>;
-  if (o.type === 'hello') {
-    const r = agentHello.safeParse(o);
-    return r.success ? {ok: true, frame: r.data} : bad('hello does not match wire schema');
-  }
-  if (o.type === 'command') {
-    const e = z.object({type: t('command'), id, op: z.string().min(1).max(64)}).passthrough().safeParse(o);
-    if (!e.success) return bad('command envelope does not match wire schema');
-    const {type: _type, id: cid, ...args} = o;
-    return {ok: true, frame: {type: 'command', id: cid as string, op: e.data.op, args}};
-  }
-  return bad('unknown frame type');
-}
-/** stage 3. `args` is the command without `type` and `id` (it contains `op`); `grant` is the grant's access from the relay's own record. the bridge calls this too, with the forwarded frame minus type, id, request_id, grant_id, access. */
+// ---- admission of agent commands ----
+// the hosted endpoint and the bridge admit a command in this order, each stage failing in its own way:
+//   1. relay: connection live (access_denied/revoked).
+//   2. admitCommand: op known (invalid_input/unknown_op), connection access covers opAccess[op] (access_denied/observe_grant),
+//      op has a schema (invalid_input/unsupported_in_v1), body matches the op schema (invalid_input/bad_frame, a reply).
+//   3. relay: device online (target_unavailable/device_offline), then routing.
+// access is checked before the body, so an observe connection gets access_denied for a write op however malformed its body is.
+/** stage 2. `args` is the command without `type` and `id` (it contains `op`); `grant` is the connection's access from the relay's own record. the bridge calls this too, with the forwarded frame minus type, id, request_id, grant_id, access. */
 export function admitCommand(args: Record<string, unknown>, grant: Access): {ok: true; command: Command} | {ok: false; error: WireError} {
   const op = String(args.op);
   const ws = typeof args.workspace_id === 'string' && args.workspace_id.length > 0 && args.workspace_id.length <= 200 ? {workspace_id: args.workspace_id} : {};
@@ -297,7 +251,7 @@ export function canonicalBody(args: unknown): string {
   const sort = (v: unknown): unknown => Array.isArray(v) ? v.map(sort) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v as object).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, x]) => [k, sort(x)])) : v;
   return JSON.stringify(sort(args));
 }
-export function encodeFrame(frame: AgentToRelay | RelayToAgent | BrowserToRelay | RelayToBrowser): string {
+export function encodeFrame(frame: BrowserToRelay | RelayToBrowser): string {
   const text = JSON.stringify(frame);
   if (text.length > maxFrameBytes) throw new Error('frame too large');
   return text;

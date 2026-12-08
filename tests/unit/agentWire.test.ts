@@ -2,6 +2,17 @@ import {test, expect} from 'bun:test';
 import * as W from '../../src/agent/wire.ts';
 
 const secret = 'A'.repeat(43);
+// the live agent path is the hosted endpoint: a command arrives as `{type: 'command', id, ...body}` and is admitted by `admitCommand`.
+const decodeCommand = (text: string): {ok: boolean; error?: W.WireError} => {
+  if (text.length > W.maxFrameBytes) return {ok: false};
+  let json: unknown;
+  try { json = JSON.parse(text); } catch { return {ok: false}; }
+  if (typeof json !== 'object' || json === null || Array.isArray(json)) return {ok: false};
+  const {type, id, ...args} = json as Record<string, unknown>;
+  if (type !== 'command' || typeof id !== 'string' || id.length === 0 || id.length > 200) return {ok: false};
+  const r = W.admitCommand(args, 'edit');
+  return r.ok ? {ok: true} : {ok: false, error: r.error};
+};
 const connToken = `furl_AbCd_-12.${'B'.repeat(43)}`;
 const rev = 'r1';
 const base = {workspace_id: 'w1', puzzle_id: '3x3x3', revision: rev};
@@ -49,18 +60,17 @@ const commands: Record<W.Op, object> = {
 
 test('every command round-trips agent to relay to browser', () => {
   for (const op of W.allOps) {
-    const a = W.decodeAgentFrame(W.encodeFrame({type: 'command', id: 'q1', ...commands[op]} as W.AgentToRelay));
+    const a = decodeCommand(JSON.stringify({type: 'command', id: 'q1', ...commands[op]}));
     expect(a.ok).toBe(true);
     const fwd = {type: 'command', id: 'relay-9', request_id: 'q1', grant_id: 'g1', access: 'edit', ...commands[op]};
     const b = W.decodeRelayToBrowser(W.encodeFrame(fwd as W.RelayToBrowser));
     expect(b.ok && (b.frame as {op: string}).op).toBe(op);
   }
 });
-test('every reply round-trips browser to relay to agent and checks its result', () => {
+test('every reply round-trips browser to relay and checks its result', () => {
   for (const op of W.allOps) {
     const f = {type: 'reply', id: 'relay-9', op, ok: true, result: replies[op]};
     expect(W.decodeBrowserFrame(JSON.stringify(f)).ok).toBe(true);
-    expect(W.decodeRelayToAgent(JSON.stringify({...f, id: 'q1'})).ok).toBe(true);
     expect(W.decodeReply({...f, id: 'q1'}).ok).toBe(true);
   }
   // the relay envelope accepts any result, the agent side does not
@@ -69,17 +79,6 @@ test('every reply round-trips browser to relay to agent and checks its result', 
   expect(W.decodeReply(odd).ok).toBe(false);
 });
 test('control frames round-trip', () => {
-  const agent = [
-    {v: 1, type: 'hello', auth: {kind: 'code', code: 'ABCD2345', client_name: 'claude'}},
-    {v: 1, type: 'hello', auth: {kind: 'grant', grant_id: 'g1', secret}},
-  ];
-  for (const f of agent) expect(W.decodeAgentFrame(JSON.stringify(f)).ok).toBe(true);
-  const toAgent = [
-    {v: 1, type: 'welcome', grant_id: 'g1', access: 'edit', device_id: 'd', device: 'offline', secret},
-    {type: 'device', state: 'online'}, {type: 'revoked', grant_id: 'g1'},
-    {type: 'error', error: {code: 'access_denied', reason: 'expired_code', message: 'code expired'}},
-  ];
-  for (const f of toAgent) expect(W.decodeRelayToAgent(JSON.stringify(f)).ok).toBe(true);
   const fromBrowser = [
     {v: 1, type: 'hello', device_id: 'd', tab_id: 't'},
     {type: 'presence', focused: true, open_workspaces: ['w1'], active_workspace_id: 'w1'},
@@ -104,21 +103,14 @@ test('malformed messages are rejected', () => {
     '{"type":"command","id":"q","op":"inspect_cube","workspace_id":"w","sections":["bogus"]}',
     '{"type":"command","id":"q","op":"list_sequences","workspace_id":"w","limit":0}',
     '{"type":"command","id":"q","op":"read_sequence","workspace_id":"w","entry":{"kind":"entry"}}',
-    '{"v":2,"type":"hello","auth":{"kind":"code","code":"ABCD2345"}}',
-    '{"v":1,"type":"hello","auth":{"kind":"code","code":"abcd2345"}}',
-    '{"v":1,"type":"hello","auth":{"kind":"code","code":"ABCD234I"}}',
-    '{"v":1,"type":"hello","auth":{"kind":"grant","grant_id":"g","secret":"short"}}',
   ];
   for (const text of bad) {
-    const r = W.decodeAgentFrame(text);
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error).toMatchObject({code: 'invalid_input', reason: 'bad_frame'});
+    expect(decodeCommand(text).ok, text).toBe(false);
   }
-  expect(W.decodeAgentFrame('x'.repeat(W.maxFrameBytes + 1)).ok).toBe(false);
+  expect(decodeCommand('x'.repeat(W.maxFrameBytes + 1)).ok).toBe(false);
   // directions do not cross
-  expect(W.decodeAgentFrame('{"type":"ack","id":"a"}').ok).toBe(false);
+  expect(decodeCommand('{"type":"ack","id":"a"}').ok).toBe(false);
   expect(W.decodeBrowserFrame('{"type":"command","id":"q","op":"list_targets"}').ok).toBe(false);
-  expect(W.decodeRelayToAgent('{"type":"pair_code","id":"a","code":"ABCD2345","pairing_id":"x","access":"edit","expires_at":1}').ok).toBe(false);
 });
 test('a reply is ok xor error, and unknown error codes are rejected', () => {
   expect(W.decodeReply({type: 'reply', id: 'q', ok: false, error: {code: 'nope', message: 'm'}}).ok).toBe(false);
@@ -151,7 +143,7 @@ test('observe commands carry no write fields', () => {
   }
   // a write field smuggled into an observe command is rejected, not ignored
   for (const f of writeFields) {
-    const r = W.decodeAgentFrame(JSON.stringify({type: 'command', id: 'q', op: 'inspect_cube', workspace_id: 'w', [f]: 'x'}));
+    const r = decodeCommand(JSON.stringify({type: 'command', id: 'q', op: 'inspect_cube', workspace_id: 'w', [f]: 'x'}));
     expect(r.ok, f).toBe(false);
   }
 });
@@ -163,10 +155,10 @@ test('write ops: edit-only, strict schemas, request ids and revisions required',
     expect(W.observeOps as string[]).not.toContain(op);
     expect(W.isWriteOp(op)).toBe(true);
     const {expected_revision: _drop, ...noRevision} = commands[op] as Record<string, unknown>;
-    expect(W.decodeAgentFrame(JSON.stringify({type: 'command', id: 'q', ...noRevision})).ok, op + ' revision requirement').toBe(_drop === undefined);
-    expect(W.decodeAgentFrame(JSON.stringify({type: 'command', id: 'q', ...commands[op], extra: 1})).ok, op + ' strict').toBe(false);
+    expect(decodeCommand(JSON.stringify({type: 'command', id: 'q', ...noRevision})).ok, op + ' revision requirement').toBe(_drop === undefined);
+    expect(decodeCommand(JSON.stringify({type: 'command', id: 'q', ...commands[op], extra: 1})).ok, op + ' strict').toBe(false);
     // the request id is the envelope id: a write without one is not a command at all
-    expect(W.decodeAgentFrame(JSON.stringify({...commands[op], type: 'command'})).ok).toBe(false);
+    expect(decodeCommand(JSON.stringify({...commands[op], type: 'command'})).ok).toBe(false);
   }
   expect(W.opAccess.nonsense).toBeUndefined();
   expect(W.isWriteOp('inspect_cube')).toBe(false);
@@ -183,9 +175,9 @@ test('write ops: edit-only, strict schemas, request ids and revisions required',
     {...commands.update_settings, patch: {view: {selection: {piece: null}}}},
     {...commands.update_settings, patch: {editor: {speed: '2'}}},
   ];
-  for (const c of bad) expect(W.decodeAgentFrame(JSON.stringify({type: 'command', id: 'q', ...c})).ok, JSON.stringify(c)).toBe(false);
+  for (const c of bad) expect(decodeCommand(JSON.stringify({type: 'command', id: 'q', ...c})).ok, JSON.stringify(c)).toBe(false);
   // an empty patch decodes; the bridge answers invalid_input/empty_patch
-  expect(W.decodeAgentFrame(JSON.stringify({type: 'command', id: 'q', ...commands.update_settings, patch: {}})).ok).toBe(true);
+  expect(decodeCommand(JSON.stringify({type: 'command', id: 'q', ...commands.update_settings, patch: {}})).ok).toBe(true);
 });
 test('physical_rotation is nullable: null is untracked, an array stays legal', () => {
   const f = (pr: unknown) => W.decodeReply({type: 'reply', id: 'q', op: 'inspect_cube', ok: true, result: {...base, active_entry_id: null, tab_id: null, view: {camera_pose: [0], notation_frame: 'default', physical_rotation: pr}}}).ok;
@@ -194,31 +186,14 @@ test('physical_rotation is nullable: null is untracked, an array stays legal', (
   expect(f([{family: 1, amount: 1, reversed: false}])).toBe(true);
   expect(f('x')).toBe(false);
 });
-test('staged decoding: envelope, then access, then op, then body', () => {
-  const env = (o: unknown) => W.decodeAgentEnvelope(JSON.stringify(o));
-  // stage 1: only these close the link
-  for (const text of ['x', '[]', '{}', '{"type":"ack","id":"a"}', '{"type":"command","op":"list_targets"}', '{"type":"command","id":"q"}', '{"type":"command","id":"q","op":5}', '{"type":"command","id":"","op":"list_targets"}', '{"v":2,"type":"hello","auth":{"kind":"code","code":"ABCD2345"}}', 'x'.repeat(W.maxFrameBytes + 1)]) {
-    const r = W.decodeAgentEnvelope(text);
-    expect(r.ok, text.slice(0, 40)).toBe(false);
-    if (!r.ok) expect(r.error).toMatchObject({code: 'invalid_input', reason: 'bad_frame'});
-  }
-  const hello = env({v: 1, type: 'hello', auth: {kind: 'code', code: 'ABCD2345'}});
-  expect(hello.ok && hello.frame.type).toBe('hello');
-  // unknown ops and malformed bodies pass the envelope
-  const unk = env({type: 'command', id: 'q', op: 'frobnicate', x: 1});
-  expect(unk).toMatchObject({ok: true, frame: {type: 'command', id: 'q', op: 'frobnicate', args: {op: 'frobnicate', x: 1}}});
-  const args = (o: object) => {
-    const r = env({type: 'command', id: 'q', ...o});
-    if (!r.ok || r.frame.type !== 'command') throw new Error('envelope');
-    return r.frame.args;
-  };
-  const admit = (o: object, grant: W.Access) => W.admitCommand(args(o), grant);
-  // stage 3 order: unknown op, then access, then body
+test('admission: access, then op, then body', () => {
+  const admit = (o: object, grant: W.Access) => W.admitCommand(o as Record<string, unknown>, grant);
+  // order: unknown op, then access, then body
   expect(admit({op: 'frobnicate'}, 'edit')).toMatchObject({ok: false, error: {code: 'invalid_input', reason: 'unknown_op'}});
   expect(admit({op: 'frobnicate'}, 'observe')).toMatchObject({ok: false, error: {code: 'invalid_input', reason: 'unknown_op'}});
   expect(admit({op: 'toString'}, 'edit')).toMatchObject({ok: false, error: {reason: 'unknown_op'}});
   for (const op of W.writeOps) {
-    // observe grant, valid or garbage body: access_denied, and the workspace id is echoed when present
+    // observe access, valid or garbage body: access_denied, and the workspace id is echoed when present
     expect(admit({...commands[op]}, 'observe')).toMatchObject({ok: false, error: {code: 'access_denied', reason: 'observe_grant'}});
     expect(admit({op, workspace_id: 'w1', junk: 1}, 'observe')).toMatchObject({ok: false, error: {code: 'access_denied', reason: 'observe_grant', workspace_id: 'w1'}});
     expect(admit({op, junk: 1}, 'edit')).toMatchObject({ok: false, error: {code: 'invalid_input', reason: 'bad_frame'}});
@@ -229,8 +204,11 @@ test('staged decoding: envelope, then access, then op, then body', () => {
   // an op with a name but no schema is unsupported_in_v1 (none ships; the path stays testable)
   W.opAccess.__future = 'edit';
   try { expect(admit({op: '__future'}, 'edit')).toMatchObject({ok: false, error: {reason: 'unsupported_in_v1'}}); } finally { delete W.opAccess.__future; }
-  // the strict decoder still accepts what the staged one admits, so fake peers can use either
-  expect(W.decodeAgentFrame(JSON.stringify({type: 'command', id: 'q', ...commands.write_sequence})).ok).toBe(true);
+});
+test('the pairing wire is gone', () => {
+  for (const name of ['agentPath', 'codeTtlMs', 'pairingCode', 'grantSecret', 'agentToRelay', 'relayToAgent', 'decodeAgentFrame', 'decodeRelayToAgent', 'decodeAgentEnvelope']) expect(name in W, name).toBe(false);
+  expect(W.closeCodes).toEqual({badOrigin: 4003, badFrame: 4004});
+  for (const reason of ['bad_code', 'expired_code', 'used_code', 'bad_grant']) expect(W.errorReasons as readonly string[]).not.toContain(reason);
 });
 test('canonicalBody ignores key order and detects any difference', () => {
   expect(W.canonicalBody({a: 1, b: {c: [1, {y: 1, x: 2}], d: null}})).toBe(W.canonicalBody({b: {d: null, c: [1, {x: 2, y: 1}]}, a: 1}));

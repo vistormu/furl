@@ -6,7 +6,7 @@ import {inputs,outputs} from '../../src/mcp/contract.ts';
 // Freeze wire schemas independently of the runtime and generated domain artifacts.
 test('version 1 field schemas',()=>{
  const schemas=Object.entries(inputs).map(([name,schema])=>({name,input:z.toJSONSchema(schema),output:z.toJSONSchema(outputs[name as keyof typeof inputs])}));
- expect(Bun.hash(JSON.stringify(schemas)).toString()).toMatchInlineSnapshot(`"1494301640566807715"`);
+ expect(Bun.hash(JSON.stringify(schemas)).toString()).toMatchInlineSnapshot(`"2229171810870224158"`);
 });
 test('real stdio discovery, lifecycle, errors, retries and isolation',async()=>{
  const clients:Client[]=[];
@@ -103,4 +103,57 @@ test('idle expiry, discovery lease, quota atomicity and receipt conflicts',async
  now+=3599999;store.call('inspect_cube',{target:fresh.target});now+=3599999;
  expect((store.call('inspect_cube',{target:fresh.target}) as any).result).toBeDefined();
  store.clear();expect(store.sessions.size).toBe(0);expect(store.receipts.size).toBe(0);
+});
+
+test('evaluate_sequences from a puzzle with setup, filters, caps and per-candidate errors',async()=>{
+ const {PrivateStore}=await import('../../src/mcp/store.ts');
+ const store=new PrivateStore();
+ const run=(args:object)=>store.call('evaluate_sequences',args) as any;
+ const ok=run({puzzle:'3x3x3',sequences:["R U R' U'","R R'",'?','R']}).result;
+ expect(ok.total).toBe(4);expect(ok.matched).toBe(4);
+ expect(ok.results.map((r:any)=>r.index)).toEqual([0,1,2,3]);
+ expect(ok.results[0]).toMatchObject({sequence:"R U R' U'",ok:true,turns:4,solved:false});
+ expect(ok.results[0].movedPieces).toBeGreaterThan(0);
+ expect(ok.results[0].cycles.every((c:any)=>typeof c.orbit==='string'&&c.lengths.every((n:number)=>n>=2))).toBe(true);
+ expect(ok.results[0].twists).toBeNumber();expect(ok.results[0].flips).toBeNumber();expect(ok.results[0].centerRotations).toBeNumber();
+ // a bad candidate does not fail the batch
+ expect(ok.results[2]).toMatchObject({index:2,sequence:'?',ok:false});expect(ok.results[2].error).toBeString();expect(ok.results[2].solved).toBeUndefined();
+ // identity sequence
+ expect(ok.results[1]).toMatchObject({ok:true,solved:true,movedPieces:0,cycles:[]});
+ // setup: the candidate is applied after it, so the inverse of the setup solves the cube
+ const setup=run({puzzle:'3x3x3',setup:'R U F',sequences:["F' U' R'",'R']}).result;
+ expect(setup.results.map((r:any)=>r.solved)).toEqual([true,false]);
+ // filters
+ const all=["R U R' U'","R R'",'?','R'];
+ expect(run({puzzle:'3x3x3',sequences:all,filter:{okOnly:true}}).result).toMatchObject({total:4,matched:3});
+ expect(run({puzzle:'3x3x3',sequences:all,filter:{solvedOnly:true}}).result.results.map((r:any)=>r.index)).toEqual([1]);
+ expect(run({puzzle:'3x3x3',sequences:all,filter:{maxMovedPieces:0}}).result.results.map((r:any)=>r.index)).toEqual([1]);
+ expect(run({puzzle:'3x3x3',sequences:all,filter:{maxMovedPieces:100,okOnly:true,solvedOnly:true}}).result).toMatchObject({total:4,matched:1});
+ expect(run({puzzle:'3x3x3',sequences:all,filter:{solvedOnly:true,maxMovedPieces:-1}}).error.code).toBe('invalid_input');
+ // blocked turns are per candidate; a blocked or invalid setup fails the call
+ const blocked=run({puzzle:'mixup-3x3x3',sequences:['m s','R']}).result;
+ expect(blocked.results[0]).toMatchObject({ok:false});expect(blocked.results[0].error).toContain('blocked');expect(blocked.results[1].ok).toBe(true);
+ expect(run({puzzle:'mixup-3x3x3',setup:'m s',sequences:['R']}).error).toMatchObject({code:'blocked_turn',index:1});
+ expect(run({puzzle:'3x3x3',setup:'?',sequences:['R']}).error.code).toBe('invalid_sequence');
+ expect(run({puzzle:'nope',sequences:['R']}).error.code).toBe('unknown_id');
+ // input rules: exactly one start, non-empty batch, cap of 256
+ for(const bad of [{sequences:['R']},{puzzle:'3x3x3',target:'t',sequences:['R']},{target:'t',setup:'R',sequences:['R']},{puzzle:'3x3x3',sequences:[]},{puzzle:'3x3x3',sequences:['R'],extra:1}])expect(run(bad).error.code).toBe('invalid_input');
+ expect(run({puzzle:'3x3x3',sequences:Array(256).fill('R')}).result.total).toBe(256);
+ expect(run({puzzle:'3x3x3',sequences:Array(257).fill('R')}).error.code).toBe('invalid_input');
+ expect(store.sessions.size).toBe(0);expect(store.receipts.size).toBe(0);
+});
+test('evaluate_sequences on a private session never mutates it',async()=>{
+ const {PrivateStore}=await import('../../src/mcp/store.ts');
+ let now=0;const store=new PrivateStore(()=>now);
+ const s=(store.call('create_session',{request_id:'c',source:{puzzle_id:'3x3x3'}}) as any).result;
+ const applied=(store.call('apply_sequence',{target:s.target,expected_revision:s.revision,request_id:'a',expression:'R U F'}) as any).result;
+ const before=JSON.stringify([...store.sessions]);
+ const r=(store.call('evaluate_sequences',{target:s.target,sequences:["F' U' R'",'R','?']}) as any).result;
+ expect(r.results.map((x:any)=>x.solved)).toEqual([true,false,undefined]);expect(r.results[2].ok).toBe(false);
+ expect(JSON.stringify([...store.sessions])).toBe(before);
+ const inspected=(store.call('inspect_cube',{target:s.target,sections:['position','playback','editor']}) as any).result;
+ expect(inspected.revision).toBe(applied.revision);expect(inspected.position.solved).toBe(false);expect(inspected.editor.expression).toBe('R U F');
+ expect((store.call('evaluate_sequences',{target:'missing',sequences:['R']}) as any).error).toEqual({code:'unknown_id',message:'unknown private target'});
+ // read-only: it does not refresh the idle clock either
+ now=3600000;expect((store.call('evaluate_sequences',{target:s.target,sequences:['R']}) as any).error.code).toBe('unknown_id');
 });

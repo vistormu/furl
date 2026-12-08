@@ -22,6 +22,7 @@ export class PrivateStore {
    const parsed=inputs[name].safeParse(raw);
    if(!parsed.success) return {contract_version:1,error:{code:'invalid_input',message:'input does not match tool schema'}};
    const a=parsed.data as any;
+   if(name==='evaluate_sequences')return {contract_version:1,result:this.evaluate(a)};
    this.sweep();
    const payload=canonical({name,args:a});
    const prior=a.request_id && this.receipts.get(a.request_id);
@@ -37,6 +38,42 @@ export class PrivateStore {
    this.receipts=receipts;
    return outcome;
   }catch(e){if(e instanceof Failure)return {contract_version:1,error:e.detail};throw e;}
+ }
+ // read-only: no copy, no touch, no receipt. every candidate starts from the same state.
+ evaluate(a:any){
+  let p:PuzzleDefinition,start:PuzzleState;
+  if(a.target!==undefined){
+   const s=this.sessions.get(a.target);
+   if(!s||this.now()-s.touched>=3600000)fail('unknown_id','unknown private target');
+   p=getPuzzle(s.puzzleId)!;start=s.state;
+  }else{
+   p=getPuzzle(a.puzzle)??fail('unknown_id','unknown puzzle');start=p.solvedState();
+   if(a.setup!==undefined){
+    const r=this.run(p,start,a.setup);
+    if(r.error)fail(r.diagnostics?'invalid_sequence':'blocked_turn','setup '+(r.diagnostics?'compilation failed':'is blocked by the puzzle'),r.diagnostics?{diagnostics:r.diagnostics}:{index:r.index,move:r.move,reason:r.reason});
+    start=r.state!;
+   }
+  }
+  const f=a.filter??{};
+  const results=(a.sequences as string[]).map((sequence,index)=>{
+   const r=this.run(p,start,sequence);
+   if(r.error)return {index,sequence,ok:false,error:r.error};
+   const an=p.analyzeEffect(r.state!);
+   const lengths=new Map<string,number[]>();for(const c of an.cycles)lengths.set(c.orbit,[...(lengths.get(c.orbit)??[]),c.cycle.length]);
+   const count=(prefix:string[])=>an.orientationChanges.filter(e=>prefix.some(x=>e.change.startsWith(x))).length;
+   return {index,sequence,ok:true,turns:r.turns,solved:an.identity,movedPieces:an.affected.length,
+    cycles:[...lengths].map(([orbit,l])=>({orbit,lengths:l.sort((x,y)=>y-x)})),
+    twists:count(['twist']),flips:count(['flip']),centerRotations:count(['quarter','half'])};
+  }).filter(r=>(!f.okOnly||r.ok)&&(!f.solvedOnly||r.solved===true)&&(f.maxMovedPieces===undefined||(r.ok&&r.movedPieces!<=f.maxMovedPieces)));
+  return {total:a.sequences.length,matched:results.length,results};
+ }
+ run(p:PuzzleDefinition,from:PuzzleState,expression:string):{error?:string;diagnostics?:unknown;index?:number;move?:Move;reason?:string;state?:PuzzleState;turns?:number}{
+  const compiled=compileSequence({id:'',expression,locals:[]},[],{catalog:defaultCatalog(p)});
+  if(!compiled.ok){const d=compiled.errors[0];return {error:'invalid sequence'+(d?`: ${d.message} at ${d.start}-${d.end}`:''),diagnostics:compiled.errors};}
+  const moves=resolveWorkspaceMoves(p,p.defaultPrimitives,p.defaultView,compiled.moves);
+  const valid=validateMoves(p,moves,from);
+  if(!valid.ok)return {error:`blocked turn ${valid.index}: ${valid.reason}`,index:valid.index,move:valid.move,reason:valid.reason};
+  return {state:p.applyMoves(from,moves),turns:moves.length};
  }
  meta(s:Session){return {target:s.id,workspace_id:s.id,puzzle_id:s.puzzleId,active_entry_id:null,revision:s.revision};}
  execute(name:Tool,a:any):unknown {
