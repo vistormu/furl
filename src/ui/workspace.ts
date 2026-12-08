@@ -1,3 +1,4 @@
+import {bindSequenceActions, paintTurnStrip, sequenceActionsHtml} from "./sequence-controls.ts";
 import {patchWorkspace, registerAgentView} from "../agent/bridge.ts";
 import * as D from "../domain/index.ts";
 import {blockedMoveMessage} from "../domain/puzzles.ts";
@@ -151,19 +152,7 @@ export async function mountWorkspace(
             <span id="sequence-diagnostic" class="diagnostic" role="status"></span>
             <div class="completion" role="listbox" aria-label="Sequence completion" hidden><div class="completion-list"></div></div>
           </div>
-          <div class="actions">
-            <button type="button" data-action="invert">invert</button>
-            <div class="mirror-control"${puzzle.mirrorPlanes.length ? "" : " hidden"}>
-              <button type="button" class="mirror-btn" data-action="mirror" aria-label="Mirror sequence" aria-haspopup="listbox" aria-expanded="false" aria-pressed="false"><span class="mirror-val">mirror</span><span aria-hidden="true">▾</span></button>
-              <div class="mirror-menu" role="listbox" aria-label="Mirror plane options" hidden>
-                <div class="mirror-menu-list">
-                  <button type="button" role="option" data-mirror-plane="" aria-selected="true">off</button>
-                  ${puzzle.mirrorPlanes.map((p) => `<button type="button" role="option" data-mirror-plane="${esc(p.id)}" aria-selected="false">${esc(p.label)}</button>`).join("")}
-                </div>
-              </div>
-            </div>
-            <button type="button" data-action="simplify" aria-pressed="false">simplify</button>
-          </div>
+          ${sequenceActionsHtml(puzzle)}
           <div class="turns" aria-label="Expanded turns" data-testid="expanded-turns"></div>
           <div class="simplified turns" aria-label="Transformed turns" data-testid="simplified-turns" hidden></div>
         </div>
@@ -210,8 +199,6 @@ export async function mountWorkspace(
   const editor = el<HTMLTextAreaElement>("textarea"),
     popup = el(".completion"),
     popupList = el(".completion-list"),
-    mirrorBtn = el<HTMLButtonElement>(".mirror-btn"),
-    mirrorMenu = el(".mirror-menu"),
     speedBtn = el<HTMLButtonElement>(".speed-btn"),
     speedMenu = el(".speed-menu");
   const current = (): Tab | undefined => tabs.find((t) => t.entry.id === active);
@@ -471,24 +458,9 @@ export async function mountWorkspace(
     else editor.removeAttribute("aria-describedby");
   }
 
-  function strip(selector: string, list: readonly string[], dim: boolean) {
-    const container = el(selector);
-    container.classList.toggle("muted", dim);
-    container.replaceChildren();
-    list.forEach((m, i) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.textContent = m;
-      b.ariaLabel = `Turn ${i + 1}: ${b.textContent}`;
-      b.disabled = !state.valid;
-      if (i + 1 === state.cursor) b.className = "active";
-      else if (state.cursor > 0 && i + 1 > state.cursor) b.className = "upcoming";
-      b.onclick = () => {
-        state = D.scrub(state, i + 1);
-        stopAndPaint();
-      };
-      container.append(b);
-    });
+  function scrub(cursor: number) {
+    state = D.scrub(state, cursor);
+    stopAndPaint();
   }
 
   function updateSpeedUI() {
@@ -498,16 +470,6 @@ export async function mountWorkspace(
         "aria-selected",
         String(Number(opt.dataset.speedIndex) === state.speedIndex),
       );
-    });
-  }
-
-  function updateMirrorUI() {
-    const activePlane = mirror ? D.getMirrorPlane(puzzle, mirror) : undefined;
-    el(".mirror-val").textContent = activePlane ? `mirror: ${activePlane.label}` : "mirror";
-    mirrorBtn.setAttribute("aria-pressed", String(mirror !== null));
-    mirrorBtn.disabled = !state.valid && !mirror;
-    mirrorMenu.querySelectorAll<HTMLButtonElement>("[data-mirror-plane]").forEach((opt) => {
-      opt.setAttribute("aria-selected", String((opt.dataset.mirrorPlane || null) === mirror));
     });
   }
 
@@ -529,19 +491,13 @@ export async function mountWorkspace(
           : null,
       );
     }
-    strip(".turns", rawLabels, hasTransform || !state.valid);
+    const scrubTurn = state.valid ? scrub : null;
+    paintTurnStrip(el(".turns"), rawLabels, state.cursor, scrubTurn, {dim: hasTransform || !state.valid});
     el(".simplified").hidden = !hasTransform;
-    if (hasTransform) strip(".simplified", moveLabels, !state.valid);
-    for (const a of ["invert", "simplify", "reset", "previous", "play", "next", "end", "analytics"])
+    if (hasTransform) paintTurnStrip(el(".simplified"), moveLabels, state.cursor, scrubTurn, {dim: !state.valid});
+    for (const a of ["reset", "previous", "play", "next", "end", "analytics"])
       el<HTMLButtonElement>(`[data-action="${a}"]`).disabled = !state.valid;
-    // a blocked inverse must stay undoable: the toggle is the only way back to the valid forward sequence
-    if (inverse) el<HTMLButtonElement>('[data-action="invert"]').disabled = false;
-    updateMirrorUI();
-    el('[data-action="simplify"]').setAttribute(
-      "aria-pressed",
-      String(state.simplified),
-    );
-    el('[data-action="invert"]').setAttribute("aria-pressed", String(inverse));
+    sequenceActions.paint({inverse, mirror, simplified: state.simplified, valid: state.valid});
     el('[data-action="play"]').innerHTML = state.playing ? TRANSPORT_ICONS.pause : TRANSPORT_ICONS.play;
     el('[data-action="analytics"]').setAttribute(
       "aria-pressed",
@@ -1089,7 +1045,7 @@ export async function mountWorkspace(
     highlight();
   };
 
-  root.querySelectorAll<HTMLButtonElement>('button[data-action]:not([data-action="mirror"])').forEach(
+  root.querySelectorAll<HTMLButtonElement>('button[data-action]').forEach(
     (b) =>
       (b.onclick = () => {
         switch (b.dataset.action) {
@@ -1100,14 +1056,6 @@ export async function mountWorkspace(
             load();
             persist();
             return;
-          case "invert":
-            inverse = !inverse;
-            compile();
-            return;
-          case "simplify":
-            chooseMoves(!state.simplified);
-            state = D.setSimplified(state, !state.simplified, moves.length);
-            break;
           case "reset":
             state = D.reset(state);
             break;
@@ -1132,27 +1080,22 @@ export async function mountWorkspace(
         stopAndPaint();
       }),
   );
-  function closeMirrorMenu() {
-    mirrorMenu.hidden = true;
-    mirrorBtn.setAttribute("aria-expanded", "false");
-  }
-
-  mirrorBtn.onclick = (e) => {
-    e.stopPropagation();
-    const opening = mirrorMenu.hidden;
-    mirrorMenu.hidden = !opening;
-    mirrorBtn.setAttribute("aria-expanded", String(opening));
-  };
-
-  mirrorMenu.querySelectorAll<HTMLButtonElement>("[data-mirror-plane]").forEach((opt) => {
-    opt.onclick = (e) => {
-      e.stopPropagation();
-      const val = opt.dataset.mirrorPlane || null;
-      mirror = val;
-      closeMirrorMenu();
+  const sequenceActions = bindSequenceActions(el(".actions"), puzzle, {
+    invert() {
+      inverse = !inverse;
       compile();
-    };
+    },
+    mirror(plane) {
+      mirror = plane;
+      compile();
+    },
+    simplify() {
+      chooseMoves(!state.simplified);
+      state = D.setSimplified(state, !state.simplified, moves.length);
+      stopAndPaint();
+    },
   });
+  disposers.push(sequenceActions.dispose);
 
   function closeSpeedMenu() {
     speedMenu.hidden = true;
@@ -1178,17 +1121,11 @@ export async function mountWorkspace(
   });
 
   listen("click", (e) => {
-    if (!mirrorMenu.hidden && !el(".mirror-control").contains(e.target as Node))
-      closeMirrorMenu();
     if (!speedMenu.hidden && !el(".speed-control").contains(e.target as Node))
       closeSpeedMenu();
   });
 
   listen("keydown", (e) => {
-    if (e.key === "Escape" && !mirrorMenu.hidden) {
-      closeMirrorMenu();
-      mirrorBtn.focus();
-    }
     if (e.key === "Escape" && !speedMenu.hidden) {
       closeSpeedMenu();
       speedBtn.focus();

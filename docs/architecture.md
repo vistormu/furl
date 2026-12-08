@@ -29,6 +29,8 @@ the [storage/sync contract](storage.md) defines the version-one persistence and 
 
 persistent UUID identities and versioned source/binding records follow [storage](storage.md); research natural-number IDs remain transient compiler mappings. agreed numerical budgets live in [acceptance](acceptance.md).
 
+workspace and guide sequences share transform controls and turn strips. player strips scrub to the selected turn, including from a collapsed embed, and result strips show the final step. both renderers apply the same overlay filter when a selected piece has a focused effect.
+
 ## integration and trust
 
 bend and lean are build/check tools, not phone runtime dependencies. browsers cache emitted javascript with the PWA. the v0.1 sync service uses Bun and SQLite ([storage](storage.md)); homelab deployment packaging remains separate work.

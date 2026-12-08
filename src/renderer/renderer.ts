@@ -1,7 +1,7 @@
 // Three.js 26-piece cube: rigid layer-turn animation, independent camera orbit, piece picking and the analytics overlay.
 import * as THREE from 'three';
 import {applyMove, PIECES_3X3, SOLVED_3X3, type CubeState3x3, type Move, type PieceId} from '../domain/index.ts';
-import {activeFocusId, computeOverlay, overlayVisible, fadeOpacity, focusSet, type AnalyticsOverlayState} from './analytics.ts';
+import {activeFocusId, filterOverlayForSelection, computeOverlay, overlayVisible, fadeOpacity, focusSet, type AnalyticsOverlayState} from './analytics.ts';
 import {CAMERA_DISTANCE, canonicalUp, nearestCanonicalPose, stepPose, type CameraPose, type CameraStep} from './camera.ts';
 import {itemsToSvg, projector} from './overlay.ts';
 import {centerUp, clampProgress, computePiecePoses, normalOf, slotPosition, type TurnPose} from './poses.ts';
@@ -500,8 +500,9 @@ export class CubeRenderer {
     const camera = this.camera.position;
     this.overlay.innerHTML =
       this.analytics && overlayVisible(this.analytics, !!this.turn, this.playing)
-        ? itemsToSvg(computeOverlay(this.analytics.analysis, focus, camera)
-          .filter(item => !this.selected || focus.size === 0 || item.focused), project)
+        ? itemsToSvg(filterOverlayForSelection(
+          computeOverlay(this.analytics.analysis, focus, camera), this.selected, focus,
+        ), project)
         : '';
   }
 

@@ -932,11 +932,7 @@ button.danger {
 .embed-header .embed-toggle:focus-visible { outline-color: var(--color-white); outline-offset: -2px; }
 .embed-toggle svg { width: 20px; height: 20px; }
 .embed-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
-.embed-viewer:not([hidden]) { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
-.embed-transforms { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.embed-transforms .embed-mirror { max-width: 100%; }
-.embed-transforms .embed-message { margin: 0; }
-.guide-doc .embed-source.is-empty { color: var(--color-shade); }
+.embed-viewer:not([hidden]) { display: flex; flex-direction: column; gap: 8px; }
 .guide-well { height: 372px; }
 .guide-well canvas { cursor: grab; }
 .guide-well img.well-still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; z-index: 1; }
@@ -969,7 +965,6 @@ button.danger {
 
 @media (max-width: 600px), (hover: none) and (pointer: coarse) {
   .guide-editor .highlight, .guide-editor textarea { font-size: 16px; }
-  .embed-transforms .embed-mirror { font-size: 16px; }
 }
 
 @media (max-width: 600px) {
