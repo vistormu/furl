@@ -127,7 +127,7 @@ class Model {
       if (op.kind === 'put') {
         const owner = this.rows.get(`workspaces:${op.fields.workspaceId}`);
         if (!owner || owner.deleted) return {id:op.id, reason:'missing workspace', dependents:[]};
-        if (current && !current.deleted && current.workspace !== op.fields.workspaceId) return {id:op.id, reason:'guide workspace is immutable', dependents:[]};
+        if (current && current.workspace !== op.fields.workspaceId) return {id:op.id, reason:'guide workspace is immutable', dependents:[]};
         this.write({table:'guides', id:op.rowId, rev:++this.rev, deleted:false, workspace:op.fields.workspaceId, data:op.fields});
       } else if (current && !current.deleted) this.write({table:'guides', id:op.rowId, rev:++this.rev, deleted:true, workspace:current.workspace, data:null});
       return;
@@ -238,6 +238,7 @@ const mdel = (next: () => string, row: number): SyncOp => ({table:'records', id:
  */
 function scenario(next: () => string) {
   const target = mput(next, 0, 'R'), user = mput(next, 1, '$b0', [M(0)]);
+  const revived = mguide(next, MG, MW2, '# revived');
   const orphan = mguide(next, MG2, wsId(WORKSPACES + 9), '# orphan'), moved = mguide(next, MG, MW2, '# moved');
   const protectedDelete = mdel(next, 0), missing = mput(next, 2, '$b0', [rowId(ROWS + 9)]);
   const reuse = {...target, fields:{...(target as {fields:Entry}).fields, expression:'D'}} as SyncOp;
@@ -249,6 +250,7 @@ function scenario(next: () => string) {
     {table:'workspaces', id:next(), rowId:MW2, kind:'put', fields:{...workspaceFor(0, 'two', false), id:MW2, libraryKey:`3x3x2:${MW2}`}},
     mguide(next, MG, MW, '# first'), moved, orphan,
     {table:'workspaces', id:next(), rowId:MW, kind:'del'},
+    revived,
     reuse,
   ];
   const expected = [
@@ -256,6 +258,7 @@ function scenario(next: () => string) {
     {id:missing.id, reason:'MissingReference', dependents:[]},
     {id:moved.id, reason:'guide workspace is immutable', dependents:[]},
     {id:orphan.id, reason:'missing workspace', dependents:[]},
+    {id:revived.id, reason:'guide workspace is immutable', dependents:[]},
     {id:reuse.id, reason:REUSED, dependents:[]},
   ];
   // target, user, two conflicting edits, the record delete, two workspace puts, the guide put and the workspace delete with its

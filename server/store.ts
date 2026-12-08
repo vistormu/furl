@@ -208,13 +208,14 @@ export class Store{
   }
 
   private writeGuide(op: GuideSyncOp): number {
-    const current = this.db.query('SELECT workspace_id FROM guides WHERE id=? AND deleted=0').get(op.rowId) as {workspace_id:string}|null;
+    // The row may be a tombstone: a deleted guide id keeps its workspace.
+    const current = this.db.query('SELECT workspace_id, deleted FROM guides WHERE id=?').get(op.rowId) as {workspace_id:string|null; deleted:number}|null;
     if (op.kind === 'del') {
-      if (!current) return this.revision();
+      if (!current || current.deleted) return this.revision();
     } else {
       if (!this.db.query('SELECT 1 FROM workspaces WHERE id=? AND deleted=0').get(op.fields.workspaceId))
         throw new InvalidOperation('missing workspace');
-      if (current && current.workspace_id !== op.fields.workspaceId) throw new InvalidOperation('guide workspace is immutable');
+      if (current?.workspace_id && current.workspace_id !== op.fields.workspaceId) throw new InvalidOperation('guide workspace is immutable');
     }
     const revision = this.advanceRevision();
     this.db.query(`

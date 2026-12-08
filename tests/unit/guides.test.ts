@@ -8,7 +8,7 @@ import {createServer} from '../../server/index';
 import {runOp} from '../../server/op';
 import {Store} from '../../server/store';
 import {StorageClient} from '../../src/storage/client';
-import {bindWorkspaces, createWorkspace, decodeGuide, deleteWorkspace, getGuide, guideTitleFromBody, loadGuides, restoreWorkspace, createGuide, loadWorkspaces} from '../../src/storage/index';
+import {onGuidesChanged, bindWorkspaces, createWorkspace, decodeGuide, deleteWorkspace, getGuide, guideTitleFromBody, loadGuides, restoreWorkspace, createGuide, loadWorkspaces} from '../../src/storage/index';
 import type {SyncOp, SyncResponse} from '../../src/storage/sync-codec';
 import {storageFixture} from './storage-fixture';
 
@@ -81,6 +81,11 @@ test('guides validate on the server and delete with their workspace', () => {
     assert.deepEqual(store.list('guides'), []);
     assert.ok(deleted.changes.some(c => c.table === 'guides' && c.id === g.id && c.deleted));
     assert.equal(ok([op({table:'guides', kind:'put', rowId:g.id, fields:g} as never)]).rejected[0]!.reason, 'missing workspace');
+    // a deleted guide id keeps its workspace
+    assert.equal(ok([op({table:'guides', kind:'put', rowId:g.id, fields:{...g, workspaceId:w2.id}} as never)]).rejected[0]!.reason, 'guide workspace is immutable');
+    // a body has no arbitrary length limit
+    const big = guide(w2.id, '# Big\n' + 'x'.repeat(1_000_000));
+    assert.deepEqual(ok([op({table:'guides', kind:'put', rowId:big.id, fields:big} as never)]).rejected, []);
     // a guide delete of a live row writes one tombstone, of an absent row nothing
     const h = guide(w2.id);
     ok([op({table:'guides', kind:'put', rowId:h.id, fields:h} as never)]);
@@ -109,7 +114,7 @@ test('the client cascade-deletes guides with a workspace and undo restores both'
     assert.equal((await a.readGuides()).drafts.length, 1);
 
     const removed = deleteWorkspace(w.id)!;
-    assert.equal(removed.guides.length, 2);
+    assert.equal((await removed.guides).length, 2);
     await removed.committed;
     assert.deepEqual(loadGuides(), [], 'the cascade hid the guides locally');
     assert.equal(getGuide(first.id), undefined);
@@ -170,4 +175,37 @@ test('furl op lists, reads, writes and deletes guides', async () => {
   await runOp(['--db', db, 'del', 'guides', g.id]);
   assert.deepEqual(await runOp(['--db', db, 'list', 'guides']), []);
   await assert.rejects(runOp(['--db', db, 'get', 'guides', g.id]), /row not found/);
+});
+
+test('local guide writes notify subscribers and the settings undo restores linked guides', async () => {
+  const fixture = storageFixture();
+  try {
+    const client = await new StorageClient('guides-notify', '', false).open();
+    bindWorkspaces(client);
+    let calls = 0;
+    const off = onGuidesChanged(() => { calls++; });
+    const w = createWorkspace({puzzleId:'3x3x2', name:'w', background:'#f4efe2', defaultView:'iso-ufr', primitives:[{symbol:'U', move:'U'}]});
+    const step = async (action: () => Promise<unknown>, label: string) => { const before = calls; await action(); assert.ok(calls > before, label + ' did not notify'); };
+    const w2 = createWorkspace({puzzleId:'3x3x2', name:'w2', background:'#f4efe2', defaultView:'iso-ufr', primitives:[{symbol:'U', move:'U'}]});
+    await new Promise(r => setTimeout(r, 10));
+    let g!: Awaited<ReturnType<typeof createGuide>>;
+    await step(async () => { g = await createGuide(w2.id, '# A'); }, 'create');
+    await step(() => client.saveGuide({...g, body:'# B', updatedAt:2}), 'save');
+    await step(() => client.saveGuideDraft({id:g.id, workspaceId:w2.id, body:'draft', updatedAt:3}), 'draft');
+    await step(() => client.clearGuideDraft(g.id), 'clear draft');
+    // the settings screen undoes a workspace delete with restoreWorkspace, which puts the guides back too
+    const removed = deleteWorkspace(w2.id)!;
+    await removed.committed;
+    assert.deepEqual(loadGuides(), []);
+    assert.deepEqual((await removed.guides).map(x => x.id), [g.id]);
+    await step(() => restoreWorkspace(removed), 'restore');
+    assert.deepEqual(loadGuides(w2.id).map(x => x.id), [g.id]);
+    await step(() => client.deleteGuide(g.id), 'delete');
+    off();
+    const source = await Bun.file('src/ui/settings.ts').text();
+    assert.ok(source.includes('restoreWorkspace(removed)') && !source.includes('putWorkspace(removed.workspace'), 'settings undo must restore guides');
+    // tombstone ownership is also checked locally while the delete is pending
+    await assert.rejects(client.saveGuide({...g, workspaceId:w.id}), /immutable/);
+    client.close();
+  } finally { fixture.restore(); }
 });

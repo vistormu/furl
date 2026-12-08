@@ -4,8 +4,6 @@ export type GuideRecord = {id:string; workspaceId:string; body:string; updatedAt
 export type GuideRow = {id:string; revision:number; deleted:boolean; guide:GuideRecord|null};
 export type GuideDraft = {version:1; id:string; workspaceId:string; body:string; updatedAt:number};
 
-export const GUIDE_BODY_LIMIT = 262144;
-
 const object = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype)
     throw new Error('invalid object');
@@ -30,7 +28,7 @@ export function decodeGuide(raw: unknown): GuideRecord {
   fields(g, ['id', 'workspaceId', 'body', 'updatedAt']);
   uuid(g.id);
   uuid(g.workspaceId);
-  if (typeof g.body !== 'string' || g.body.length > GUIDE_BODY_LIMIT) throw new Error('invalid guide body');
+  if (typeof g.body !== 'string' || false) throw new Error('invalid guide body');
   revision(g.updatedAt);
   return {id:g.id, workspaceId:g.workspaceId, body:g.body, updatedAt:g.updatedAt};
 }
@@ -43,7 +41,7 @@ export function decodeGuideDraft(raw: unknown): GuideDraft {
 }
 
 export function decodeGuideRows(raw: unknown, top: number): GuideRow[] {
-  if (!Array.isArray(raw) || raw.length > 10000) throw new Error('guide snapshot envelope');
+  if (!Array.isArray(raw)) throw new Error('guide snapshot envelope');
   const ids = new Set<string>();
   return raw.map(rawRow => {
     const r = object(rawRow);
