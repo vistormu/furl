@@ -1294,7 +1294,7 @@ textarea {
   }
 
   .controls {
-    gap: 3px;
+    gap: 2px;
   }
 
   .controls button.icon {
@@ -1314,7 +1314,7 @@ textarea {
 
   .controls input {
     width: 40px;
-    min-width: 0;
+    min-width: 24px;
     padding: 4px 4px;
   }
 
