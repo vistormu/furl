@@ -2,12 +2,13 @@ import {mountAgentsPanel} from '../agent/panel.ts';
 import {startAgentBridge} from '../agent/bridge.ts';
 import furlCubeSvg from '../assets/furl-cube.svg?raw';
 import furlWordmarkSvg from '../assets/furl-wordmark.svg?raw';
-import {StorageClient, bindWorkspaces, bindGuides, ensureLegacyWorkspaces, getWorkspace, getGuide, guideTitleFromBody, onGuidesChanged, onWorkspacesChanged} from '../storage/index.ts';
+import {StorageClient, bindWorkspaces, bindGuides, ensureLegacyWorkspaces, getWorkspace, getGuide, onGuidesChanged, onWorkspacesChanged} from '../storage/index.ts';
 import * as D from '../domain/index.ts';
 import {NAV_ICONS} from './icons.ts';
 import {version} from '../../package.json';
 import {GITHUB_URL} from './links.ts';
 import {mountHome, mountPuzzles, mountCollection, mountGuides, mountNotFound} from './pages.ts';
+import {mountGuide} from './guides.ts';
 import {mountSettings} from './settings.ts';
 import {createBanner, type NoticeBanner} from './undo.ts';
 import {mountWorkspace} from './workspace.ts';
@@ -162,13 +163,8 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
         page = mountGuides(ctx);
         break;
       case 'guide': {
-        const guide = getGuide(route.id);
-        if (!guide) { setCrumbs([furl, {text: 'guides', href: '/guides'}, {text: 'not found'}]); page = mountNotFound(ctx); break; }
-        const title = guideTitleFromBody(guide.body) ?? 'untitled';
-        setCrumbs([furl, {text: 'guides', href: '/guides'}, {text: title}]);
-        const heading = document.createElement('h1'); heading.textContent = title;
-        const back = document.createElement('a'); back.href = '/guides'; back.dataset.link = ''; back.textContent = '« guides';
-        main.append(heading, back);
+        if (!getGuide(route.id)) { setCrumbs([furl, {text: 'guides', href: '/guides'}, {text: 'not found'}]); page = mountNotFound(ctx); break; }
+        page = await mountGuide(ctx, route.id);
         break;
       }
       case 'agents':
@@ -217,7 +213,7 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     const stop = typeof page === 'function' ? page : page ? () => page.dispose() : undefined;
     if (id !== renderId) { stop?.(); return; } // a newer navigation superseded this one while it mounted
     dispose = stop;
-    document.title = route.name === 'home' ? 'furl' : `furl: ${route.name}`;
+    if (route.name !== 'guide' || !main.querySelector('.guide-page')) document.title = route.name === 'home' ? 'furl' : `furl: ${route.name}`;
     root.dataset.ready = 'true';
   }
 
@@ -236,7 +232,12 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
   window.addEventListener('popstate', () => void render());
   bindWorkspaces(storage);
   bindGuides(storage);
-  onGuidesChanged(() => { if (parseRoute(location.pathname).name === 'guides') void render(); });
+  onGuidesChanged(() => {
+    const route = parseRoute(location.pathname);
+    if (route.name === 'guides') void render();
+    // a direct load before sync shows not found until the guide arrives; a guide deleted elsewhere leaves the view
+    else if (route.name === 'guide' && !!getGuide(route.id) !== !!main.querySelector('.guide-page')) void render();
+  });
   storage.onWorkspaceWriteFailed = () => banner.error('local workspace save failed');
   window.addEventListener('focus', () => void storage.sync());
   onWorkspacesChanged(() => {
