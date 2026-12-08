@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import type {Move, PuzzleAnalysis, PuzzleState} from '../domain/index.ts';
 import type {GenericPieceInfo} from '../domain/cuboid.ts';
-import {activeFocusId, fadeOpacity, FADE_OPACITY, overlayVisible, type OverlayItem} from './analytics.ts';
+import {activeFocusId, filterOverlayForSelection, fadeOpacity, FADE_OPACITY, overlayVisible, type OverlayItem} from './analytics.ts';
 import {CAMERA_DISTANCE, canonicalUp, nearestCanonicalPose, stepPose, type CameraPose, type CameraStep} from './camera.ts';
 import {itemsToSvg, projector} from './overlay.ts';
 import {centerUp, clampProgress, normalOf, type Pose} from './poses.ts';
@@ -494,9 +494,9 @@ export class PuzzleSceneRenderer {
     const camera = this.camera.position;
     this.overlay.innerHTML =
       this.analytics && overlayVisible(this.analytics, !!this.turn, this.playing)
-        ? itemsToSvg(this.spec.computeOverlay(this.analytics.analysis, focus, camera)
-          // a clicked (locked) piece shows only its own cycle and marks; hovering keeps the other paths dimmed
-          .filter(item => !this.selected || focus.size === 0 || item.focused), project)
+        ? itemsToSvg(filterOverlayForSelection(
+          this.spec.computeOverlay(this.analytics.analysis, focus, camera), this.selected, focus,
+        ), project)
         : '';
   }
 

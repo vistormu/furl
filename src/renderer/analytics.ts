@@ -145,6 +145,15 @@ export type OverlayItem =
   | {readonly kind: 'cycle'; readonly orbit: Orbit; readonly cycle: readonly number[]; readonly ids: readonly PieceId[]; readonly focused: boolean; readonly arcs: readonly THREE.Vector3[][]; /** a 2-cycle: one arc between the two stickers with a head at each end and no origin dot */ readonly doubleHeaded: boolean}
   | {readonly kind: 'rotation' | 'twist' | 'flip'; readonly id: PieceId; readonly focused: boolean; readonly arcs: readonly THREE.Vector3[][]; readonly doubleHeaded: boolean};
 
+/** A locked piece isolates its effect. Hover keeps the other paths dimmed. */
+export function filterOverlayForSelection(
+  items: readonly OverlayItem[],
+  selected: string | null,
+  focus: ReadonlySet<string>,
+): readonly OverlayItem[] {
+  return selected && focus.size ? items.filter(item => item.focused) : items;
+}
+
 const sweep = (center: THREE.Vector3, u: THREE.Vector3, t: THREE.Vector3, radius: number, from: number, to: number, samples = 20) =>
   Array.from({length: samples + 1}, (_, i) => {
     const angle = (from + (to - from) * i / samples) * Math.PI / 180;
