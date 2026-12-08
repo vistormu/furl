@@ -1,0 +1,139 @@
+import {describe, expect, test} from 'bun:test';
+import {compileGuideEmbed, compileGuideEmbeds, extractGuideEmbeds, getPuzzle, MIXUP_3X3X3, type GuideEmbedLibraryEntry} from '../../src/domain/index.ts';
+import {createLivePool} from '../../src/renderer/pool.ts';
+import {guideTitleFromBody} from '../../src/storage/guide-codec.ts';
+import {guideDefaultTab, guideTitleProblem, highlightGuideMarkdown} from '../../src/ui/guide-editor.ts';
+
+const P = getPuzzle('3x3x3')!;
+const workspace = {puzzleId: P.id, primitives: P.defaultPrimitives, defaultView: P.defaultView};
+const entry = (name: string | null, expression: string, id: string = crypto.randomUUID()): GuideEmbedLibraryEntry => ({id, name, expression, bindings: []});
+
+describe('embed extraction', () => {
+  test('finds player and result fences in document order and ignores other code', () => {
+    const body = [
+      '# T', '', '```player', '$sune\'', '---', '$sune', '```', '', '```js', 'x', '```', '',
+      '- item', '', '  ```result', '  R U', '  ```', '', '~~~result extra', 'F', '~~~', '', '    ```player', '    indented',
+    ].join('\n');
+    expect(extractGuideEmbeds(body)).toEqual([
+      {index: 0, kind: 'player', source: "$sune'\n---\n$sune"},
+      {index: 1, kind: 'result', source: 'R U'},
+      {index: 2, kind: 'result', source: 'F'},
+    ]);
+  });
+
+  test('a fence inside a longer fence is text, not an embed', () => {
+    expect(extractGuideEmbeds('````md\n```player\nR\n```\n````\n')).toEqual([]);
+  });
+});
+
+describe('embed compilation', () => {
+  const sune = entry('Sune', "R U R' U R U2 R'");
+  const tperm = entry('T Perm', "R U R' U' R' F R2 U' R' U' R U R' F'");
+
+  test('setup separator and slug references', () => {
+    const [player] = compileGuideEmbeds("# x\n```player\n$sune'\n---\n$t-perm\n```", workspace, [sune, tperm]);
+    if (!player?.ok) throw new Error(JSON.stringify(player));
+    expect(player.setup).toHaveLength(7);
+    expect(player.moves).toHaveLength(14);
+    expect(player.labels.slice(0, 3)).toEqual(['R', 'U', "R'"]);
+  });
+
+  test('exact name wins and locals shadow the library', () => {
+    const exact = compileGuideEmbed({index: 0, kind: 'result', source: '$Sune'}, workspace, [sune, entry('sune', 'U')]);
+    expect(exact.ok && exact.moves.length).toBe(7);
+    const local = compileGuideEmbed({index: 0, kind: 'result', source: '$sune = R\n$sune'}, workspace, [sune]);
+    expect(local.ok && local.moves.length).toBe(1);
+  });
+
+  test('ambiguous and unresolved references are diagnostics with ranges', () => {
+    const ambiguous = compileGuideEmbed({index: 0, kind: 'player', source: 'R $t-perm'}, workspace, [tperm, entry('t perm!', 'U')]);
+    expect(ambiguous.ok ? null : ambiguous.diagnostics[0]).toMatchObject({code: 'ambiguous-reference', start: 2, end: 9});
+    const missing = compileGuideEmbed({index: 0, kind: 'player', source: '$nope'}, workspace, []);
+    expect(missing.ok ? null : missing.diagnostics[0]?.code).toBe('unresolved-name');
+  });
+
+  test('syntax errors, cycles, extra separators and library faults', () => {
+    const code = (source: string, library: GuideEmbedLibraryEntry[] = []) => {
+      const r = compileGuideEmbed({index: 0, kind: 'result', source}, workspace, library);
+      return r.ok ? 'ok' : r.diagnostics[0]!.code;
+    };
+    expect(code('R (U')).toBe('missing-close');
+    expect(code('Q')).toBe('unknown-primitive');
+    expect(code('$a = $b\n$b = $a\n$a')).toBe('reference-cycle');
+    expect(code('R\n---\nU\n---\nF')).toBe('duplicate-separator');
+    expect(code('$broken', [entry('broken', 'R (')])).toBe('missing-close');
+  });
+
+  test('blocked turns are checked over setup and main', () => {
+    const mixup = {puzzleId: MIXUP_3X3X3.id, primitives: MIXUP_3X3X3.defaultPrimitives, defaultView: MIXUP_3X3X3.defaultView};
+    expect(compileGuideEmbed({index: 0, kind: 'player', source: "m'\n---\nm s"}, mixup, []).ok).toBe(true);
+    const blocked = compileGuideEmbed({index: 0, kind: 'player', source: 'm s'}, mixup, []);
+    expect(blocked.ok ? null : blocked.diagnostics[0]).toMatchObject({code: 'blocked-move'});
+  });
+
+  test('saved links resolve transitively and report cycles', () => {
+    const c = entry('C', 'F');
+    const b = {...entry('B', 'U $c'), bindings: [{kind: 'saved' as const, name: 'c', targetId: c.id}]};
+    const a = {...entry('A', 'R $b'), bindings: [{kind: 'saved' as const, name: 'b', targetId: b.id}]};
+    const chain = compileGuideEmbed({index: 0, kind: 'result', source: '$a $a'}, workspace, [a, b, c]);
+    expect(chain.ok && chain.labels).toEqual(['R', 'U', 'F', 'R', 'U', 'F']);
+    const x = entry('X', 'R $y', 'x-id'), y = entry('Y', 'U $x', 'y-id');
+    const loopX = {...x, bindings: [{kind: 'saved' as const, name: 'y', targetId: 'y-id'}]};
+    const loopY = {...y, bindings: [{kind: 'saved' as const, name: 'x', targetId: 'x-id'}]};
+    const cycle = compileGuideEmbed({index: 0, kind: 'player', source: '$x'}, workspace, [loopX, loopY]);
+    expect(cycle.ok ? null : cycle.diagnostics[0]).toMatchObject({code: 'reference-cycle'});
+  });
+
+  test('unknown puzzle', () => {
+    const r = compileGuideEmbed({index: 0, kind: 'result', source: 'R'}, {...workspace, puzzleId: 'nope'}, []);
+    expect(r.ok ? null : r.diagnostics[0]?.code).toBe('unknown-puzzle');
+  });
+});
+
+describe('guide title and editor', () => {
+  test('H1 title parsing', () => {
+    expect(guideTitleFromBody('# Sune and Antisune\n\ntext')).toBe('Sune and Antisune');
+    expect(guideTitleFromBody('#   \ntext')).toBeNull();
+    expect(guideTitleFromBody('## Sub\n')).toBeNull();
+    expect(guideTitleFromBody('# #')).toBeNull();
+    expect(guideTitleFromBody('# ###\ntext')).toBeNull();
+    expect(guideTitleFromBody('    # code')).toBeNull();
+    expect(guideTitleFromBody('   # Indented ok #')).toBe('Indented ok');
+    expect(guideTitleFromBody('# C# notes')).toBe('C# notes');
+    expect(guideTitleProblem('# ok\n')).toBeNull();
+    expect(guideTitleProblem('text only')).toBe('■ guide needs a # Title heading');
+  });
+
+  test('default tab', () => {
+    expect(guideDefaultTab('# untitled\n\n', '')).toBe('edit');
+    expect(guideDefaultTab('# untitled\n\nmore', '')).toBe('read');
+    expect(guideDefaultTab('# Sune\n', '?edit=1')).toBe('edit');
+    expect(guideDefaultTab('# Sune\n', '')).toBe('read');
+  });
+
+  test('highlighting marks headings, fences, separators, refs and modifiers', () => {
+    const html = highlightGuideMarkdown("# T\n\nuse `$sune` here\n```player\n$sune'\n---\nR2 U\n```\n");
+    expect(html).toContain('<span class="md-heading"># T</span>');
+    expect(html).toContain('<span class="md-code">`$sune`</span>');
+    expect(html).toContain('<span class="md-fence">```player</span>');
+    expect(html).toContain('<span class="token-linked">$sune</span><span class="token-inverse">\'</span>');
+    expect(html).toContain('<span class="md-separator">---</span>');
+    expect(html).toContain('R<span class="token-count">2</span>');
+  });
+});
+
+describe('live WebGL pool', () => {
+  test('evicts least recently used past capacity', () => {
+    const pool = createLivePool<number>(4);
+    for (const k of [1, 2, 3, 4]) expect(pool.acquire(k)).toEqual([]);
+    expect(pool.acquire(1)).toEqual([]);
+    expect(pool.acquire(5)).toEqual([2]);
+    expect(pool.keys()).toEqual([3, 4, 1, 5]);
+    pool.release(3);
+    expect(pool.acquire(6)).toEqual([]);
+    expect(pool.has(3)).toBe(false);
+    for (let k = 10; k < 30; k++) pool.acquire(k);
+    expect(pool.keys()).toEqual([26, 27, 28, 29]);
+    expect(() => createLivePool(0)).toThrow();
+  });
+});

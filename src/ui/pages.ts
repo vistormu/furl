@@ -1,5 +1,5 @@
 import * as D from '../domain/index.ts';
-import {loadWorkspaces, loadGuides, createGuide, guideTitleFromBody} from '../storage/index.ts';
+import {loadWorkspaces, loadGuides, loadGuideDrafts, createGuide, guideTitleFromBody} from '../storage/index.ts';
 import type {Page, PageContext} from './app.ts';
 import {GITHUB_URL} from './links.ts';
 import {version} from '../../package.json';
@@ -191,6 +191,7 @@ export function mountGuides(ctx: PageContext): Page {
   const empty = ctx.root.querySelector<HTMLElement>('.guides-empty')!;
   const actions = ctx.root.querySelector<HTMLElement>('.guides-actions')!;
   if (!workspaces.length) { empty.innerHTML = '<p>create a workspace first. <a href="/puzzles" data-link>browse puzzles »</a></p>'; return; }
+  const drafts = loadGuideDrafts();
   for (const guide of loadGuides()) {
     const workspace = workspaces.find(w => w.id === guide.workspaceId);
     if (!workspace) continue;
@@ -198,7 +199,7 @@ export function mountGuides(ctx: PageContext): Page {
     const link = document.createElement('a'); link.className = 'tile'; link.href = `/guides/${guide.id}`; link.dataset.link = '';
     link.append(thumbnailWell(puzzle, workspace.defaultView, workspace.background));
     const row = document.createElement('span'); row.className = 'tile-row';
-    const title = document.createElement('span'); title.className = 'tile-name'; title.textContent = guideTitleFromBody(guide.body) ?? 'untitled';
+    const title = document.createElement('span'); title.className = 'tile-name'; title.textContent = guideTitleFromBody(drafts.find(d => d.id === guide.id)?.body ?? guide.body) ?? 'untitled';
     const tag = document.createElement('span'); tag.className = 'tile-tag'; tag.textContent = workspace.name;
     row.append(title, tag); link.append(row); grid.append(link);
   }

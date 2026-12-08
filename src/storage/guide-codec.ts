@@ -18,8 +18,12 @@ function revision(value: unknown): asserts value is number {
 
 /** The display title: the text of the mandatory leading `# Title` heading, or null when the body has none. */
 export function guideTitleFromBody(body: string): string | null {
-  const match = /^\s*#[ \t]+(.+?)[ \t]*(?:\r?\n|$)/.exec(body);
-  const title = match?.[1]?.replace(/[ \t]+#+$/, '').trim();
+  // the first non-blank line must be an ATX H1: 0-3 spaces, `#`, a space or tab, then text (an optional closing `#` run is
+  // not text, so `# #` is empty; 4+ spaces of indentation make a code block, not a heading)
+  const match = /^(?:[ \t]*\r?\n)*( {0,3})#(?:[ \t]+([^\r\n]*))?(?:\r?\n|$)/.exec(body);
+  if (!match) return null;
+  const text = (match[2] ?? '').trim();
+  const title = /^#+$/.test(text) ? '' : text.replace(/[ \t]+#+$/, '').trim();
   return title || null;
 }
 

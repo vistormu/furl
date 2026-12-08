@@ -1,0 +1,263 @@
+// `player` and `result` embeds of the guide `read` tab. Each embed is a furl `Box` with a cube well. Wells start as
+// stills from one shared offscreen renderer and are promoted to live WebGL when seen or touched; at most
+// `LIVE_EMBEDS` stay live (least recently used goes back to a still), so long guides never run out of contexts.
+import * as D from '../domain/index.ts';
+import {createLivePool} from '../renderer/pool.ts';
+import type {CameraStep} from '../renderer/index.ts';
+import {diagnosticTitle, escapeHtml as esc} from './helpers.ts';
+import {createSnapshotter, overlayImage, type Snapshot} from './thumbs.ts';
+
+/** total WebGL contexts a guide may hold: the shared offscreen snapshot renderer plus the live wells */
+export const WEBGL_BUDGET = 4;
+export const LIVE_EMBEDS = WEBGL_BUDGET - 1;
+
+const icon = (shapes: string) =>
+  `<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true" focusable="false">${shapes}</svg>`;
+const ICONS = {
+  reset: icon('<rect x="2" y="3" width="2.5" height="10"/><path d="M14 3v10L5.5 8z"/>'),
+  previous: icon('<path d="M11 3v10L2 8z"/><rect x="11.5" y="3" width="2.5" height="10"/>'),
+  play: icon('<path d="M4 2.5v11L13.5 8z"/>'),
+  pause: icon('<rect x="3" y="3" width="3.5" height="10"/><rect x="9.5" y="3" width="3.5" height="10"/>'),
+  next: icon('<rect x="2" y="3" width="2.5" height="10"/><path d="M5 3v10l9-5z"/>'),
+  end: icon('<path d="M2 3v10L10.5 8z"/><rect x="11.5" y="3" width="2.5" height="10"/>'),
+};
+
+const DPAD = `<div class="dpad" role="group" aria-label="Rotate view">
+  <button type="button" class="dpad-up" data-step="up" aria-label="Rotate view up">▲</button>
+  <button type="button" class="dpad-left" data-step="left" aria-label="Rotate view left">◄</button>
+  <button type="button" class="dpad-right" data-step="right" aria-label="Rotate view right">►</button>
+  <button type="button" class="dpad-down" data-step="down" aria-label="Rotate view down">▼</button>
+</div>`;
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+export type EmbedContext = {
+  readonly puzzle: D.PuzzleDefinition | undefined;
+  readonly workspace: D.GuideEmbedWorkspace & {readonly background: string};
+};
+
+/** The source with the faulty range marked and a Helix-style `■` diagnostic right-aligned on its line. */
+function diagnosticHtml(source: string, d: D.GuideEmbedDiagnostic): string {
+  const marked = d.end > d.start
+    ? `${esc(source.slice(0, d.start))}<span class="token-invalid">${esc(source.slice(d.start, d.end))}</span>${esc(source.slice(d.end))}`
+    : esc(source);
+  const line = d.end > d.start ? source.slice(0, d.start).split('\n').length - 1 : 0;
+  return `<div class="embed-error">
+    <pre class="embed-source">${marked || ' '}</pre>
+    <span class="diagnostic" role="status" style="top:${6 + line * 21}px" title="${esc(d.message)}">■ ${esc(diagnosticTitle(d.code))}</span>
+    <p class="embed-message">${esc(d.message)}</p>
+  </div>`;
+}
+
+type Embed = {
+  readonly box: HTMLElement;
+  readonly well: HTMLElement;
+  readonly compiled: D.CompiledGuideEmbed & {ok: true};
+  readonly start: D.PuzzleState;
+  cursor: number;
+  playing: boolean;
+  speed: number;
+  token: number;
+  renderer: D.PuzzleRenderer | null;
+  still: Snapshot | null;
+  paint(): void;
+};
+
+/**
+ * Mounts one embed box into each placeholder (`placeholders[i]` shows `embeds[i]`). Returns the disposer, which releases
+ * every live context and the shared offscreen renderer.
+ */
+export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: readonly D.CompiledGuideEmbed[], ctx: EmbedContext): () => void {
+  const pool = createLivePool<Embed>(LIVE_EMBEDS);
+  const snapshotter = createSnapshotter();
+  const live: Embed[] = [];
+  const cleanup: (() => void)[] = [];
+  const {puzzle, workspace} = ctx;
+
+  const shown = (e: Embed) => puzzle!.applyMoves(e.start, e.compiled.moves.slice(0, e.cursor));
+  const analysis = (e: Embed) => e.compiled.kind === 'result' ? D.analyzeMovesEffect(puzzle!, e.compiled.moves) : null;
+
+  const showStill = (e: Embed) => {
+    e.well.querySelectorAll('img.well-still').forEach(img => img.remove());
+    if (!e.still) return;
+    // the cube first, then the analytics arrows above it; both stay under the d-pad
+    const dpad = e.well.querySelector('.dpad');
+    for (const [url, layer] of [[e.still.image, 'still-cube'], [e.still.overlay, 'still-overlay']] as const) {
+      if (!url) continue;
+      const img = document.createElement('img');
+      img.className = `well-still ${layer}`;
+      img.alt = '';
+      img.src = url;
+      e.well.insertBefore(img, dpad);
+    }
+  };
+  const snapshot = (e: Embed) => {
+    if (e.renderer || e.still) return;
+    e.still = snapshotter.render({
+      puzzle: puzzle!, state: shown(e), viewId: workspace.defaultView,
+      width: Math.max(1, e.well.clientWidth), height: Math.max(1, e.well.clientHeight), analysis: analysis(e),
+    });
+    showStill(e);
+  };
+  const demote = (e: Embed) => {
+    const r = e.renderer;
+    if (!r) return;
+    e.token++;
+    e.playing = false;
+    try {
+      r.renderNow();
+      e.still = {image: r.canvas.toDataURL('image/png'), overlay: overlayImage(r.overlay, e.well.clientWidth, e.well.clientHeight)};
+    } catch { e.still = null; }
+    r.dispose();
+    e.renderer = null;
+    e.well.classList.remove('is-live');
+    showStill(e);
+    e.paint();
+  };
+  const promote = (e: Embed) => {
+    for (const old of pool.acquire(e)) demote(old);
+    if (e.renderer) return;
+    try {
+      e.renderer = puzzle!.createRenderer({container: e.well, state: shown(e)});
+    } catch { pool.release(e); return; }
+    e.renderer.setCameraView(D.getView(puzzle!, workspace.defaultView).direction);
+    e.renderer.setAnalytics(e.compiled.kind === 'result' ? {analysis: analysis(e)!} : null);
+    e.well.querySelectorAll('img.well-still').forEach(img => img.remove());
+    e.well.classList.add('is-live');
+    e.renderer.renderNow();
+  };
+
+  placeholders.forEach((host, i) => {
+    const compiled = embeds[i];
+    if (!compiled) return;
+    const box = document.createElement('section');
+    box.className = `box guide-embed embed-${compiled.kind}`;
+    box.setAttribute('aria-label', compiled.kind);
+    box.dataset.embed = String(compiled.index);
+    host.replaceWith(box);
+    const fault = !puzzle
+      ? {code: 'unknown-puzzle' as const, message: 'the linked workspace is not available', start: 0, end: 0}
+      : compiled.ok ? null : compiled.diagnostics[0]!;
+    if (fault) {
+      box.classList.add('is-invalid');
+      box.innerHTML = `<h2>${compiled.kind}</h2><div class="box-body">${diagnosticHtml(compiled.source, fault)}</div>`;
+      return;
+    }
+    if (!compiled.ok) return;
+    const player = compiled.kind === 'player';
+    box.innerHTML = `<h2>${compiled.kind}</h2><div class="box-body">
+      <div class="cube-well guide-well" aria-label="${player ? 'Cube player' : 'Cube result with analytics'}">${DPAD}</div>
+      ${player ? `<div class="controls">
+        <button type="button" class="icon" data-action="reset" aria-label="Reset to start">${ICONS.reset}</button>
+        <button type="button" class="icon" data-action="previous" aria-label="Previous turn">${ICONS.previous}</button>
+        <button type="button" class="icon" data-action="play" aria-label="Play">${ICONS.play}</button>
+        <button type="button" class="icon" data-action="next" aria-label="Next turn">${ICONS.next}</button>
+        <button type="button" class="icon" data-action="end" aria-label="Go to end">${ICONS.end}</button>
+        <output aria-label="Playback step">00/00</output>
+        <div class="speed-control">
+          <button type="button" class="speed-btn" aria-label="Playback speed" aria-haspopup="listbox" aria-expanded="false"><span class="speed-val">1×</span><span aria-hidden="true">▾</span></button>
+          <div class="speed-menu" role="listbox" aria-label="Playback speed options" hidden><div class="speed-menu-list">${
+            D.PLAYBACK_SPEEDS.map((s, k) => `<button type="button" role="option" data-speed-index="${k}" aria-selected="false">${s}×</button>`).join('')}</div></div>
+        </div>
+      </div>` : ''}
+    </div>`;
+    const well = box.querySelector<HTMLElement>('.guide-well')!;
+    well.style.background = workspace.background;
+    const el = <T extends HTMLElement>(s: string) => box.querySelector<T>(s)!;
+    const e: Embed = {
+      box, well, compiled, start: puzzle!.applyMoves(puzzle!.solvedState(), compiled.setup),
+      cursor: player ? 0 : compiled.moves.length, playing: false, speed: D.PLAYBACK_SPEEDS.indexOf(1), token: 0, renderer: null, still: null,
+      paint() {
+        if (!player) return;
+        el('output').textContent = `${pad(e.cursor)}/${pad(compiled.moves.length)}`;
+        const play = el('[data-action="play"]');
+        play.innerHTML = e.playing ? ICONS.pause : ICONS.play;
+        play.ariaLabel = e.playing ? 'Pause' : 'Play';
+        el('.speed-val').textContent = `${D.PLAYBACK_SPEEDS[e.speed]}×`;
+        box.querySelectorAll<HTMLElement>('[data-speed-index]').forEach(o => o.setAttribute('aria-selected', String(Number(o.dataset.speedIndex) === e.speed)));
+      },
+    };
+    if (e.speed < 0) e.speed = 0;
+    live.push(e);
+    const goTo = (cursor: number) => {
+      e.token++;
+      e.playing = false;
+      e.cursor = Math.max(0, Math.min(compiled.moves.length, cursor));
+      if (e.renderer) e.renderer.setState(shown(e));
+      else { e.still = null; snapshot(e); }
+      e.paint();
+    };
+    const run = async () => {
+      promote(e);
+      const token = ++e.token;
+      if (e.cursor >= compiled.moves.length) { e.cursor = 0; e.renderer?.setState(shown(e)); }
+      while (e.playing && token === e.token && e.renderer && e.cursor < compiled.moves.length) {
+        const done = await e.renderer.animateTurn(shown(e), compiled.moves[e.cursor]!, 300 / D.PLAYBACK_SPEEDS[e.speed]!);
+        if (!done || token !== e.token) return;
+        e.cursor++;
+        e.paint();
+      }
+      e.playing = false;
+      e.paint();
+    };
+    box.addEventListener('pointerdown', () => promote(e));
+    box.addEventListener('focusin', () => promote(e));
+    box.querySelectorAll<HTMLElement>('[data-step]').forEach(b => b.addEventListener('click', () => {
+      promote(e);
+      e.renderer?.stepCamera(b.dataset.step as CameraStep);
+    }));
+    if (player) {
+      const menu = el('.speed-menu'), btn = el('.speed-btn');
+      const closeMenu = () => { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
+      box.querySelectorAll<HTMLButtonElement>('[data-action]').forEach(b => b.addEventListener('click', () => {
+        const action = b.dataset.action;
+        if (action === 'play') {
+          e.playing = !e.playing;
+          e.token++;
+          if (e.renderer) e.renderer.setState(shown(e));
+          e.paint();
+          if (e.playing) void run();
+          return;
+        }
+        goTo(action === 'reset' ? 0 : action === 'previous' ? e.cursor - 1 : action === 'next' ? e.cursor + 1 : compiled.moves.length);
+      }));
+      btn.addEventListener('click', ev => {
+        ev.stopPropagation();
+        menu.hidden = !menu.hidden;
+        btn.setAttribute('aria-expanded', String(!menu.hidden));
+      });
+      box.querySelectorAll<HTMLButtonElement>('[data-speed-index]').forEach(o => o.addEventListener('click', ev => {
+        ev.stopPropagation();
+        e.speed = Number(o.dataset.speedIndex);
+        closeMenu();
+        e.paint();
+      }));
+      const outside = (ev: Event) => { if (!menu.hidden && !el('.speed-control').contains(ev.target as Node)) closeMenu(); };
+      const escape = (ev: KeyboardEvent) => { if (ev.key === 'Escape' && !menu.hidden) { closeMenu(); btn.focus(); } };
+      document.addEventListener('click', outside);
+      document.addEventListener('keydown', escape);
+      cleanup.push(() => { document.removeEventListener('click', outside); document.removeEventListener('keydown', escape); });
+    }
+    e.paint();
+  });
+
+  // stills are drawn a screen ahead; wells promote to live once a quarter of them is on screen
+  const byWell = new Map(live.map(e => [e.well, e]));
+  const near = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
+    for (const entry of entries) if (entry.isIntersecting) { const e = byWell.get(entry.target as HTMLElement); if (e) snapshot(e); }
+  }, {rootMargin: '600px 0px'});
+  const seen = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
+    for (const entry of entries) if (entry.isIntersecting) { const e = byWell.get(entry.target as HTMLElement); if (e) promote(e); }
+  }, {threshold: 0.25});
+  for (const e of live) { near?.observe(e.well); seen?.observe(e.well); }
+  if (!near) live.slice(0, LIVE_EMBEDS).forEach(promote);
+
+  return () => {
+    near?.disconnect();
+    seen?.disconnect();
+    for (const e of live) { e.token++; e.renderer?.dispose(); e.renderer = null; }
+    pool.clear();
+    snapshotter.dispose();
+    cleanup.forEach(fn => fn());
+  };
+}

@@ -47,3 +47,67 @@ export function thumbnailWell(puzzle: D.PuzzleDefinition, viewId: string, backgr
   }
   return well;
 }
+
+export type Snapshot = {readonly image: string; readonly overlay: string};
+export type SnapshotRequest = {
+  readonly puzzle: D.PuzzleDefinition;
+  readonly state: D.PuzzleState;
+  readonly viewId: string;
+  readonly width: number;
+  readonly height: number;
+  readonly analysis?: D.PuzzleAnalysis | null;
+};
+export type Snapshotter = {render(request: SnapshotRequest): Snapshot; dispose(): void};
+
+/** The analytics overlay as a standalone SVG image, so a still keeps its arrows. */
+export function overlayImage(svg: SVGSVGElement, width: number, height: number): string {
+  if (!svg.innerHTML.trim()) return '';
+  const clone = svg.cloneNode(true) as SVGSVGElement;
+  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  clone.setAttribute('width', String(width));
+  clone.setAttribute('height', String(height));
+  clone.removeAttribute('style');
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(clone))}`;
+}
+
+/**
+ * Stills for many 3D wells from one offscreen WebGL context per puzzle (the thumbnail pattern, kept alive and resized per
+ * request instead of created per image), so a page of embeds costs one context however long it is.
+ */
+export function createSnapshotter(): Snapshotter {
+  const shared = new Map<string, {host: HTMLElement; renderer: D.PuzzleRenderer}>();
+  return {
+    render({puzzle, state, viewId, width, height, analysis}) {
+      let slot = shared.get(puzzle.id);
+      try {
+        if (!slot) {
+          const host = document.createElement('div');
+          host.style.cssText = 'position:fixed;left:-10000px;top:0;pointer-events:none';
+          document.body.append(host);
+          try {
+            slot = {host, renderer: puzzle.createRenderer({container: host, state})};
+          } catch (error) {
+            host.remove();
+            throw error;
+          }
+          shared.set(puzzle.id, slot);
+        }
+        const {host, renderer} = slot;
+        host.style.width = `${width}px`;
+        host.style.height = `${height}px`;
+        (renderer as {resize?: () => void}).resize?.();
+        renderer.setState(state);
+        renderer.setCameraView(D.getView(puzzle, viewId).direction);
+        renderer.setAnalytics(analysis ? {analysis} : null);
+        renderer.renderNow();
+        return {image: renderer.canvas.toDataURL('image/png'), overlay: overlayImage(renderer.overlay, width, height)};
+      } catch {
+        return {image: '', overlay: ''}; // no WebGL: the well stays empty
+      }
+    },
+    dispose() {
+      for (const {host, renderer} of shared.values()) { renderer.dispose(); host.remove(); }
+      shared.clear();
+    },
+  };
+}
