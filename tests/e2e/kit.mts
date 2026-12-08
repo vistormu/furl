@@ -166,7 +166,7 @@ export class App {
     await this.typeAtEnd(`$${name}`);
     const option = this.page.getByRole('option', {name, exact: true});
     await option.waitFor();
-    await this.editor.press('Enter');
+    await option.click();
     await until('completion closed', () => this.page.locator('.completion').isHidden());
   }
   async overlayKinds() {

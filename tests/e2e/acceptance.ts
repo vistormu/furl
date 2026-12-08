@@ -42,6 +42,43 @@ export default async function acceptance(page: Page, url: string, errors: string
     assert.equal(await app.expanded.getByRole('button').count(), 0);
   });
 
+  await section('editor diagnostics and completion dismissal', async () => {
+    const popup = page.locator('.completion');
+    await app.type('$missing');
+    await popup.waitFor({state: 'visible'});
+    await app.editor.press('Enter');
+    assert.equal(await app.editor.inputValue(), '$missing\n', 'Enter inserts a newline');
+    await app.type('');
+    await app.editor.pressSequentially('$missing');
+    await popup.waitFor({state: 'visible'});
+    await app.editor.press('Escape');
+    await app.editor.pressSequentially('x');
+    assert.equal(await popup.isHidden(), true, 'Escape dismisses the same token');
+    await app.type('');
+    await app.editor.pressSequentially('$other');
+    await popup.waitFor({state: 'visible'});
+    await app.editor.press('ArrowLeft');
+    assert.equal(await popup.isHidden(), true, 'moving the cursor closes completion');
+    await app.type('');
+    await app.editor.pressSequentially('$other');
+    await popup.waitFor({state: 'visible'});
+    await app.nameField.focus();
+    assert.equal(await popup.isHidden(), true, 'blur closes completion');
+    await app.editor.focus();
+    await app.type('');
+    await app.editor.pressSequentially('$other');
+    await popup.waitFor({state: 'visible'});
+    await app.nameField.click();
+    assert.equal(await popup.isHidden(), true, 'outside click closes completion');
+    await app.editor.focus();
+    await app.type('');
+    await app.editor.pressSequentially('$other');
+    await popup.waitFor({state: 'visible'});
+    await app.editor.click({position: {x: 10, y: 10}});
+    assert.equal(await popup.isHidden(), true, 'clicking in the editor closes completion');
+    await app.type('');
+  });
+
   const baseline = await app.rowCount();
 
   await section('2 type, inspect, play, pause, speed, step, scrub, reset', async () => {
@@ -195,6 +232,7 @@ export default async function acceptance(page: Page, url: string, errors: string
     const action = page.getByRole('option', {name: `local $${token} = `, exact: true});
     await action.waitFor();
     await until('no library entry matches, only the local-definition action', () => page.locator('.completion').getByRole('option').count(), n => n === 1);
+    await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
     await until('definition line inserted', () => app.editor.inputValue(), t => t === `$${token} = \n$${token}`);
     await page.keyboard.type('R U');
@@ -238,8 +276,7 @@ export default async function acceptance(page: Page, url: string, errors: string
     // typing a prefix and pressing Enter autocompletes the saved name and binds by identity
     await app.type('$Y = R U\n$Y ');
     await app.typeAtEnd(`$${lookalike.slice(0, 6)}`);
-    await page.getByRole('option', {name: lookalike, exact: true}).waitFor();
-    await app.editor.press('Enter');
+    await page.getByRole('option', {name: lookalike, exact: true}).click();
     await until('completion closed', () => page.locator('.completion').isHidden());
     await app.typeAtEnd(" $Y'");
     assert.equal(await app.editor.inputValue(), `$Y = R U\n$Y $${lookalike} $Y'`);
@@ -767,11 +804,11 @@ export default async function acceptance(page: Page, url: string, errors: string
 
   await section('19 budgets: typed inline error, stale cube, disabled controls, draft preserved', async () => {
     const cases: [string, string, RegExp][] = [
-      ['units', 'R '.repeat(16_385), /32768|UTF-16/],
-      ['repetition', '(R)10001', /10000/],
-      ['turns', '(R)10000 R', /10000/],
-      ['nesting', '('.repeat(129) + 'R' + ')'.repeat(129), /128/],
-      ['locals', Array.from({length: 101}, (_, i) => `$v${i} = R`).join('\n') + '\n$v0', /100/],
+      ['units', 'R '.repeat(16_385), /^■ text too long$/],
+      ['repetition', '(R)10001', /^■ count too large$/],
+      ['turns', '(R)10000 R', /^■ turn limit$/],
+      ['nesting', '('.repeat(129) + 'R' + ')'.repeat(129), /^■ nesting limit$/],
+      ['locals', Array.from({length: 101}, (_, i) => `$v${i} = R`).join('\n') + '\n$v0', /^■ too many locals$/],
     ];
     for (const [label, text, message] of cases) {
       await reset(app);
@@ -803,7 +840,7 @@ export default async function acceptance(page: Page, url: string, errors: string
     const caller = entryOf(`${fan}c`, `R ${targets.map((_, i) => `$t${i}`).join(' ')}`, [...locals, ...targets.map((t, i) => ({kind: 'saved', name: `t${i}`, targetId: t.id}))]);
     await seed(server, [...links, ...targets, caller]);
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    for (const [label, name, message] of [['resolution depth', `${chain}139`, /128/], ['bindings', `${fan}c`, /200|bindings/]] as const) {
+    for (const [label, name, message] of [['resolution depth', `${chain}139`, /^■ nesting limit$/], ['bindings', `${fan}c`, /^■ too many links$/]] as const) {
       await app.openLibrary();
       await until(`${label} entry pulled`, () => app.row(name).count(), n => n === 1, 15000);
       await app.row(name).click();

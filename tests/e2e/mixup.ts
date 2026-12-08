@@ -41,7 +41,7 @@ export default async function mixupCube(page: Page, url: string, errors: string[
 
   // `m U m` is blocked: the U turn swings the ridge standing in the U centre across the m axis
   await app.type('m U m');
-  await until('blocked move reported', () => app.diagnostic.textContent(), t => /m is blocked at step 3: an edge blocks the slice/.test(t ?? ''));
+  await until('blocked move reported', () => app.diagnostic.textContent(), t => t === '■ blocked move');
   assert.equal(await app.editor.getAttribute('aria-invalid'), 'true');
   assert.equal(await app.cube.getAttribute('data-stale'), 'true');
   for (const name of ['Play', 'simplify', 'analytics']) assert.equal(await app.button(name).isDisabled(), true, `${name} is disabled while a turn is blocked`);

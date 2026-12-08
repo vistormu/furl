@@ -59,3 +59,22 @@ export const escapeHtml = (text: string) =>
         c
       ]!,
   );
+
+/** A dismissal follows edits to the same token, but not a replacement token. */
+export function sameDismissedToken(start: number, token: string, dismissedStart: number, dismissedToken: string): boolean {
+  return start === dismissedStart && (token.startsWith(dismissedToken) || dismissedToken.startsWith(token));
+}
+
+/** Compact editor titles; the full domain message remains available to the agent API. */
+export function diagnosticTitle(code: string): string {
+  const titles: Record<string, string> = {
+    'bad-character': 'invalid character', 'expected-name': 'name required', 'count-too-large': 'count too large',
+    'missing-operand': 'missing operand', 'wrong-close': 'wrong delimiter', 'missing-separator': 'missing separator',
+    'missing-close': 'missing close', 'unknown-primitive': 'unknown move', 'unexpected-count': 'unexpected count',
+    'text-too-long': 'text too long', 'nesting-limit': 'nesting limit', 'turn-limit': 'turn limit',
+    'work-limit': 'complexity limit', 'too-many-definitions': 'too many locals', 'too-many-bindings': 'too many links',
+    'unresolved-name': 'unknown name', 'duplicate-name': 'duplicate name', 'invalid-name': 'invalid name',
+    'reference-cycle': 'reference cycle', 'missing-library-entry': 'missing entry', 'blocked-move': 'blocked move',
+  };
+  return titles[code] ?? 'invalid sequence';
+}

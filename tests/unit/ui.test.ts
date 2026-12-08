@@ -1,6 +1,8 @@
 import { describe, test, expect } from "bun:test";
 import {
   greekLabel,
+  diagnosticTitle,
+  sameDismissedToken,
   completionEntries,
   findLibraryEntryByAlias,
   entryText,
@@ -23,6 +25,17 @@ const entry: Entry = {
   ],
 };
 describe("workspace helpers", () => {
+  test("keeps dismissal on edits to a token but not a replacement", () => {
+    expect(sameDismissedToken(3, "$names", 3, "$name")).toBe(true);
+    expect(sameDismissedToken(3, "$nam", 3, "$name")).toBe(true);
+    expect(sameDismissedToken(3, "$other", 3, "$name")).toBe(false);
+    expect(sameDismissedToken(4, "$name", 3, "$name")).toBe(false);
+  });
+  test("uses concise diagnostic titles", () => {
+    expect(diagnosticTitle("unresolved-name")).toBe("unknown name");
+    expect(diagnosticTitle("missing-library-entry")).toBe("missing entry");
+    expect(diagnosticTitle("unknown-code")).toBe("invalid sequence");
+  });
   test("converts all Greek names and capitals", () => {
     const names =
       "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega".split(

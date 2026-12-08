@@ -1380,3 +1380,7 @@ textarea {
     line-height: 22px;
   }
 }
+
+.editor-wrap.has-diagnostic .highlight,
+.editor-wrap.has-diagnostic textarea { padding-right: 145px; }
+.diagnostic { max-width: 130px; }
