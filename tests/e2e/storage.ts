@@ -162,5 +162,21 @@ export default async function(page:Page,url:string,errors:string[],server:Server
     for(const device of [page,second])assert.equal(await device.evaluate(async(id)=>(await (window as any).client.view()).library.find((e:any)=>e.id===id).expression,id),'F');
   }finally{await second.close();}
   assert.equal((await furlOp(server,['get','records',id])).entry.expression,'F');
+
+  // Guides: browser writes reach the server, a workspace delete cascades, and the terminal's guide reaches the browser.
+  const wid=crypto.randomUUID(),gid=crypto.randomUUID(),tid=crypto.randomUUID();
+  const workspace={id:wid,puzzleId:'3x3x2',name:'guides',background:'#f4efe2',defaultView:'iso-ufr',primitives:[{symbol:'U',move:'U'}],libraryKey:`3x3x2:${wid}`};
+  await page.evaluate(async({workspace,gid})=>{
+    const c=(window as any).client;await c.writeWorkspace(workspace.id,workspace);
+    await c.saveGuide({id:gid,workspaceId:workspace.id,body:'# Browser guide\nR U',updatedAt:1});
+    if(!(await c.sync()).synced)throw Error('guide sync failed');
+  },{workspace,gid});
+  assert.equal((await furlOp(server,['get','guides',gid])).guide.body,'# Browser guide\nR U');
+  await furlOp(server,['put','guides',tid,JSON.stringify({id:tid,workspaceId:wid,body:'# Terminal guide',updatedAt:2})]);
+  const seen=await page.evaluate(async()=>{const c=(window as any).client;await c.sync();return (await c.readGuides()).guides.map((g:any)=>g.id);});
+  assert.deepEqual([...seen].sort(),[gid,tid].sort());
+  await page.evaluate(async(id)=>{const c=(window as any).client;await c.writeWorkspace(id);if(!(await c.sync()).synced)throw Error('cascade sync failed');},wid);
+  assert.deepEqual(await furlOp(server,['list','guides']),[],'workspace delete left guides on the server');
+  assert.equal(await page.evaluate(async()=>(await (window as any).client.readGuides()).guides.length),0);
   assert.deepEqual(errors,[]);
 }

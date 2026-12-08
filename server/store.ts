@@ -13,8 +13,9 @@ const digest=(secret:string)=>createHash('sha256').update(secret).digest();
 const columns='id,device_id,access,label,created_at,last_used_at';
 import {Database} from 'bun:sqlite';
 import {decodeOperation,canonical,type Operation,type Receipt,type Snapshot,type RecordValue} from '../src/storage/codec';
+import type {GuideRow} from '../src/storage/guide-codec';
 import type {WorkspaceRecord} from '../src/storage/workspace-codec';
-import {decodeSyncOp, revision, toRecordOperation, type SyncChange, type SyncResponse, type SyncTable, type WorkspaceSyncOp} from '../src/storage/sync-codec';
+import {decodeSyncOp, revision, toRecordOperation, type GuideSyncOp, type SyncChange, type SyncResponse, type SyncTable, type WorkspaceSyncOp} from '../src/storage/sync-codec';
 import {decide,replayReceipt} from '../src/storage/domain';
 class InvalidOperation extends Error {
   constructor(reason: string, readonly dependents: string[] = []) { super(reason); }
@@ -37,6 +38,8 @@ export class Store{
           CREATE TABLE IF NOT EXISTS agent_connections(id TEXT PRIMARY KEY,device_id TEXT NOT NULL,access TEXT NOT NULL CHECK(access IN ("observe","edit")),label TEXT,token_hash TEXT NOT NULL,created_at INTEGER NOT NULL,last_used_at INTEGER);
           CREATE INDEX IF NOT EXISTS agent_connections_device ON agent_connections(device_id);
           CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,deleted INTEGER NOT NULL,data TEXT);
+          CREATE TABLE IF NOT EXISTS guides(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,deleted INTEGER NOT NULL,workspace_id TEXT,data TEXT);
+          CREATE INDEX IF NOT EXISTS guides_workspace ON guides(workspace_id);
         `);
         // Databases created before the epoch column keep their rows and get a fresh epoch.
         if (!(this.db.query('PRAGMA table_info(meta)').all() as {name:string}[]).some(c => c.name === 'epoch'))
@@ -47,7 +50,8 @@ export class Store{
           this.db.exec(`
             UPDATE meta SET version=2, revision=MAX(revision,
               COALESCE((SELECT MAX(revision) FROM records), 0),
-              COALESCE((SELECT MAX(revision) FROM workspaces), 0))
+              COALESCE((SELECT MAX(revision) FROM workspaces), 0),
+              COALESCE((SELECT MAX(revision) FROM guides), 0))
             WHERE id=1
           `);
         } else if (version !== 2) throw new Error('unsupported database version');
@@ -107,10 +111,17 @@ export class Store{
     return rows.map(r => ({id:r.id, revision:r.revision, deleted:!!r.deleted, workspace:r.data ? JSON.parse(r.data) : null}));
   }
 
+  private guides(since: number, liveOnly = false): GuideRow[] {
+    const rows = this.db.query('SELECT * FROM guides WHERE revision>? AND (?=0 OR deleted=0) ORDER BY rowid')
+      .all(since, Number(liveOnly)) as {id:string;revision:number;deleted:number;data:string|null}[];
+    return rows.map(r => ({id:r.id, revision:r.revision, deleted:!!r.deleted, guide:r.data ? JSON.parse(r.data) : null}));
+  }
+
   private changes(since: number, liveOnly = false): SyncChange[] {
     return [
       ...this.records(since, liveOnly).map(({revision, ...row}) => ({table:'records' as const, rev:revision, ...row})),
       ...this.workspaces(since, liveOnly).map(({revision, ...row}) => ({table:'workspaces' as const, rev:revision, ...row})),
+      ...this.guides(since, liveOnly).map(({revision, ...row}) => ({table:'guides' as const, rev:revision, ...row})),
     ];
   }
 
@@ -127,7 +138,7 @@ export class Store{
     return this.db.query('SELECT request,receipt FROM operations WHERE id=?').get(id) as {request:string;receipt:string}|null;
   }
 
-  private applyOperation(operation: Operation | WorkspaceSyncOp): Receipt {
+  private applyOperation(operation: Operation | WorkspaceSyncOp | GuideSyncOp): Receipt {
     const request = canonical(operation);
     const previous = this.previousOperation(operation.id);
     if (previous) {
@@ -139,7 +150,8 @@ export class Store{
     try {
       // Bun uses a savepoint for a transaction nested inside the immediate batch.
       receipt = this.db.transaction(() => {
-        const revision = 'table' in operation ? this.writeWorkspace(operation) : this.writeRecord(operation);
+        const revision = !('table' in operation) ? this.writeRecord(operation)
+          : operation.table === 'guides' ? this.writeGuide(operation) : this.writeWorkspace(operation);
         return {version:1 as const, operationId:operation.id, status:'accepted' as const, revision};
       })();
     } catch (error) {
@@ -186,6 +198,30 @@ export class Store{
       INSERT INTO workspaces VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET
         revision=excluded.revision, deleted=excluded.deleted, data=excluded.data
     `).run(op.rowId, revision, Number(op.kind === 'del'), op.kind === 'put' ? canonical(op.fields) : null);
+    // Deleting a workspace deletes its guides in the same transaction.
+    if (op.kind === 'del') {
+      const guides = this.db.query('SELECT id FROM guides WHERE workspace_id=? AND deleted=0 ORDER BY rowid').all(op.rowId) as {id:string}[];
+      for (const {id} of guides)
+        this.db.query('UPDATE guides SET revision=?, deleted=1, data=NULL WHERE id=?').run(this.advanceRevision(), id);
+    }
+    return revision;
+  }
+
+  private writeGuide(op: GuideSyncOp): number {
+    const current = this.db.query('SELECT workspace_id FROM guides WHERE id=? AND deleted=0').get(op.rowId) as {workspace_id:string}|null;
+    if (op.kind === 'del') {
+      if (!current) return this.revision();
+    } else {
+      if (!this.db.query('SELECT 1 FROM workspaces WHERE id=? AND deleted=0').get(op.fields.workspaceId))
+        throw new InvalidOperation('missing workspace');
+      if (current && current.workspace_id !== op.fields.workspaceId) throw new InvalidOperation('guide workspace is immutable');
+    }
+    const revision = this.advanceRevision();
+    this.db.query(`
+      INSERT INTO guides VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+        revision=excluded.revision, deleted=excluded.deleted, workspace_id=excluded.workspace_id, data=excluded.data
+    `).run(op.rowId, revision, Number(op.kind === 'del'), op.kind === 'put' ? op.fields.workspaceId : current?.workspace_id ?? null,
+      op.kind === 'put' ? canonical(op.fields) : null);
     return revision;
   }
 
@@ -198,7 +234,7 @@ export class Store{
     let op;
     try { op = decodeSyncOp(raw); }
     catch (error) { throw new InvalidOperation((error as Error).message); }
-    if (op.table === 'workspaces') return op;
+    if (op.table !== 'records') return op;
     let puzzle = '3x3x3';
     if (op.kind === 'del' && op.puzzle === undefined) {
       const previous = this.previousOperation(op.id);

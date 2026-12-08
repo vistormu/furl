@@ -1,17 +1,22 @@
 import {decodeOperation, decodeSnapshot, uuid, type Entry, type Operation, type RecordValue} from './codec';
+import {decodeGuide, decodeGuideRows, type GuideRecord, type GuideRow} from './guide-codec';
 import {decodeSyncedWorkspace, decodeWorkspaceSnapshot, type SyncedWorkspace, type WorkspaceRecord} from './workspace-codec';
 
 export type SyncOp =
   | {table:'records'; id:string; rowId:string; deviceId:string; kind:'put'; fields:Entry}
   | {table:'records'; id:string; rowId:string; deviceId:string; kind:'del'; puzzle?:string}
   | {table:'workspaces'; id:string; rowId:string; kind:'put'; fields:SyncedWorkspace}
-  | {table:'workspaces'; id:string; rowId:string; kind:'del'};
+  | {table:'workspaces'; id:string; rowId:string; kind:'del'}
+  | {table:'guides'; id:string; rowId:string; kind:'put'; fields:GuideRecord}
+  | {table:'guides'; id:string; rowId:string; kind:'del'};
 export type WorkspaceSyncOp = Extract<SyncOp, {table:'workspaces'}>;
+export type GuideSyncOp = Extract<SyncOp, {table:'guides'}>;
 export type SyncTable = SyncOp['table'];
 
 export type SyncChange =
   | ({table:'records'; rev:number} & Omit<RecordValue, 'revision'>)
-  | ({table:'workspaces'; rev:number} & Omit<WorkspaceRecord, 'revision'>);
+  | ({table:'workspaces'; rev:number} & Omit<WorkspaceRecord, 'revision'>)
+  | ({table:'guides'; rev:number} & Omit<GuideRow, 'revision'>);
 export type SyncRejection = {id:string|null; reason:string; dependents?:string[]};
 export type SyncResponse = {rev:number; epoch:string; changes:SyncChange[]; rejected:SyncRejection[]; reset?:true};
 
@@ -30,7 +35,7 @@ export function decodeSyncOp(raw: unknown, known = true): SyncOp {
   const op = raw as SyncOp;
   uuid(op?.id);
   uuid(op.rowId);
-  if (op.table !== 'records' && op.table !== 'workspaces') throw new Error('invalid table');
+  if (op.table !== 'records' && op.table !== 'workspaces' && op.table !== 'guides') throw new Error('invalid table');
   if (op.kind !== 'put' && op.kind !== 'del') throw new Error('invalid operation');
   const keys = ['table','id','rowId','kind'];
   if (op.table === 'records') keys.push('deviceId');
@@ -40,6 +45,8 @@ export function decodeSyncOp(raw: unknown, known = true): SyncOp {
   if (op.table === 'records') {
     uuid(op.deviceId);
     toRecordOperation(op, '3x3x3', known);
+  } else if (op.table === 'guides') {
+    if (op.kind === 'put' && decodeGuide(op.fields).id !== op.rowId) throw new Error('mismatched guide id');
   } else if (op.kind === 'put' && decodeSyncedWorkspace(op.fields, known).id !== op.rowId) {
     throw new Error('mismatched workspace id');
   }
@@ -62,11 +69,12 @@ export function decodeSyncResponse(raw: unknown, since: number, sent: ReadonlySe
   if (typeof result.epoch !== 'string' || !result.epoch || result.epoch.length > 128) throw new Error('invalid sync response');
   if ((result.reset !== undefined && result.reset !== true) || (!result.reset && result.rev < since)
       || !Array.isArray(result.changes) || !Array.isArray(result.rejected)) throw new Error('invalid sync response');
-  const records = [], workspaces = [];
+  const records = [], workspaces = [], guides = [];
   for (const {table, rev, ...row} of result.changes) {
     if (result.reset ? row.deleted : rev <= since) throw new Error('invalid sync change');
     if (table === 'records') records.push({...row, revision:rev});
     else if (table === 'workspaces') workspaces.push({...row, revision:rev});
+    else if (table === 'guides') guides.push({...row, revision:rev});
     else throw new Error('invalid sync table');
   }
   const rejected = new Map<string, SyncRejection>();
@@ -81,5 +89,6 @@ export function decodeSyncResponse(raw: unknown, since: number, sent: ReadonlySe
     rev:result.rev, epoch:result.epoch, reset:result.reset, rejected,
     records:decodeSnapshot({version:1, revision:result.rev, records}, false).records,
     workspaces:decodeWorkspaceSnapshot({version:1, revision:result.rev, records:workspaces}).records,
+    guides:decodeGuideRows(guides, result.rev),
   };
 }

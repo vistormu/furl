@@ -2,7 +2,7 @@ import {uuid} from '../src/storage/codec';
 import type {SyncTable} from '../src/storage/sync-codec';
 import {Store} from './store';
 
-const usage = 'usage: furl op [--db <path>] list [records|workspaces] | get <table> <id> | put <table> <id> <json|-> | del <table> <id>';
+const usage = 'usage: furl op [--db <path>] list [records|workspaces|guides] | get <table> <id> | put <table> <id> <json|-> | del <table> <id>';
 
 export async function runOp(args: string[]) {
   let db = process.env.FURL_DB ?? '/data/furl.db';
@@ -14,7 +14,7 @@ export async function runOp(args: string[]) {
     args.splice(flag, 2);
   }
   const [command, table, rowId, json] = args;
-  if (table !== undefined && table !== 'records' && table !== 'workspaces') throw new Error(usage);
+  if (table !== undefined && table !== 'records' && table !== 'workspaces' && table !== 'guides') throw new Error(usage);
   if (command === 'list') {
     if (args.length > 2) throw new Error(usage);
   } else {

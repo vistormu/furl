@@ -1,4 +1,5 @@
 import type {Receipt, RecordValue} from './codec';
+import type {GuideRow} from './guide-codec';
 import type {WorkspaceSyncOp} from './sync-codec';
 import {decodeWorkspaceOperation, type SyncedWorkspace, type WorkspaceRecord} from './workspace-codec';
 import {migrateTabs, toSynced, WORKSPACES_KEY, type Workspace} from './workspaces';
@@ -88,7 +89,7 @@ export function workspaceSeeds(legacy: readonly SyncedWorkspace[], rows: readonl
     .map(workspacePut);
 }
 
-export function mergeRows<T extends WorkspaceRecord | RecordValue>(confirmed: readonly T[], incoming: readonly T[]) {
+export function mergeRows<T extends WorkspaceRecord | RecordValue | GuideRow>(confirmed: readonly T[], incoming: readonly T[]) {
   const merged = new Map(confirmed.map(row => [row.id, row]));
   for (const row of incoming) merged.set(row.id, row);
   return [...merged.values()];

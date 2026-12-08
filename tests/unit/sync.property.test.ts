@@ -15,9 +15,11 @@ import type {SyncChange, SyncOp, SyncResponse} from '../../src/storage/sync-code
 import {storageFixture} from './storage-fixture';
 
 const id = (prefix: string, n: number) => `${prefix}-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
-const ROWS = 5, WORKSPACES = 3;
+const ROWS = 5, WORKSPACES = 3, GUIDES = 4;
 const rowId = (n: number) => id('00000001', n);
 const wsId = (n: number) => id('00000002', n);
+const guideId = (n: number) => id('00000004', n);
+const BODIES = ['# one', '# two', 'no title'];
 const KEYS = ['3x3x3', `3x3x2:${wsId(0)}`];
 const DEVICE = id('00000003', 0);
 
@@ -28,6 +30,8 @@ type Intent =
   | {t:'rdel'; row:number; key:number|null}
   | {t:'wput'; ws:number; name:string; bad:boolean}
   | {t:'wdel'; ws:number}
+  | {t:'gput'; g:number; ws:number; body:number}
+  | {t:'gdel'; g:number}
   | {t:'replay'; back:number}
   | {t:'reuse'; back:number};
 
@@ -39,6 +43,8 @@ const intent: fc.Arbitrary<Intent> = fc.oneof(
   {weight:3, arbitrary:fc.record({t:fc.constant('rdel' as const), row:fc.nat(ROWS - 1), key:fc.option(fc.nat(KEYS.length - 1), {nil:null})})},
   {weight:2, arbitrary:fc.record({t:fc.constant('wput' as const), ws:fc.nat(WORKSPACES - 1), name:fc.constantFrom('one', 'two'), bad:fc.boolean()})},
   {weight:2, arbitrary:fc.record({t:fc.constant('wdel' as const), ws:fc.nat(WORKSPACES - 1)})},
+  {weight:3, arbitrary:fc.record({t:fc.constant('gput' as const), g:fc.nat(GUIDES - 1), ws:fc.nat(WORKSPACES - 1), body:fc.nat(BODIES.length - 1)})},
+  {weight:2, arbitrary:fc.record({t:fc.constant('gdel' as const), g:fc.nat(GUIDES - 1)})},
   {weight:2, arbitrary:fc.record({t:fc.constant('replay' as const), back:fc.nat(20)})},
   {weight:1, arbitrary:fc.record({t:fc.constant('reuse' as const), back:fc.nat(20)})},
 );
@@ -61,12 +67,14 @@ function materialize(intents: Intent[], history: SyncOp[], next: () => string): 
     else if (i.t === 'rdel') op = {table:'records', id:next(), rowId:rowId(i.row), deviceId:DEVICE, kind:'del', ...(i.key === null ? {} : {puzzle:KEYS[i.key]!})};
     else if (i.t === 'wput') op = {table:'workspaces', id:next(), rowId:wsId(i.ws), kind:'put', fields:workspaceFor(i.ws, i.name, i.bad)};
     else if (i.t === 'wdel') op = {table:'workspaces', id:next(), rowId:wsId(i.ws), kind:'del'};
+    else if (i.t === 'gput') op = {table:'guides', id:next(), rowId:guideId(i.g), kind:'put', fields:{id:guideId(i.g), workspaceId:wsId(i.ws), body:BODIES[i.body]!, updatedAt:i.body}};
+    else if (i.t === 'gdel') op = {table:'guides', id:next(), rowId:guideId(i.g), kind:'del'};
     else if (history.length) {
       const old = history[history.length - 1 - (i.back % history.length)]!;
       if (i.t === 'replay') op = structuredClone(old);
       else op = old.kind === 'put'
-        ? {...old, fields:{...old.fields, name:`reused ${old.fields.name}`}} as SyncOp
-        : {...old, rowId:old.table === 'records' ? rowId(ROWS) : wsId(WORKSPACES)};
+        ? {...old, fields:{...old.fields, ...(old.table === 'guides' ? {body:'# reused'} : {name:`reused ${(old.fields as {name:string}).name}`})}} as SyncOp
+        : {...old, rowId:old.table === 'records' ? rowId(ROWS) : old.table === 'guides' ? guideId(GUIDES) : wsId(WORKSPACES)};
     }
     if (op) { ops.push(op); history.push(op); }
   }
@@ -75,7 +83,7 @@ function materialize(intents: Intent[], history: SyncOp[], next: () => string): 
 
 // ---- reference model of docs/storage.md, written without the bend domain ----
 
-type Row = {table:'records'|'workspaces'; id:string; rev:number; deleted:boolean; puzzle?:string; data:unknown};
+type Row = {table:'records'|'workspaces'|'guides'; id:string; workspace?:string; rev:number; deleted:boolean; puzzle?:string; data:unknown};
 type Rejection = {id:string|null; reason:string; dependents:string[]};
 
 class Model {
@@ -107,7 +115,21 @@ class Model {
       if (op.kind === 'put') {
         if (op.fields.background !== '#f4efe2') return {id:op.id, reason:'invalid workspace background', dependents:[]};
         this.write({table:'workspaces', id:op.rowId, rev:++this.rev, deleted:false, data:op.fields});
-      } else if (current && !current.deleted) this.write({table:'workspaces', id:op.rowId, rev:++this.rev, deleted:true, data:null});
+      } else if (current && !current.deleted) {
+        this.write({table:'workspaces', id:op.rowId, rev:++this.rev, deleted:true, data:null});
+        // deleting a workspace deletes its live guides, in table order
+        for (const g of [...this.rows.values()].filter(r => r.table === 'guides' && !r.deleted && r.workspace === op.rowId))
+          this.write({table:'guides', id:g.id, rev:++this.rev, deleted:true, workspace:g.workspace, data:null});
+      }
+      return;
+    }
+    if (op.table === 'guides') {
+      if (op.kind === 'put') {
+        const owner = this.rows.get(`workspaces:${op.fields.workspaceId}`);
+        if (!owner || owner.deleted) return {id:op.id, reason:'missing workspace', dependents:[]};
+        if (current && !current.deleted && current.workspace !== op.fields.workspaceId) return {id:op.id, reason:'guide workspace is immutable', dependents:[]};
+        this.write({table:'guides', id:op.rowId, rev:++this.rev, deleted:false, workspace:op.fields.workspaceId, data:op.fields});
+      } else if (current && !current.deleted) this.write({table:'guides', id:op.rowId, rev:++this.rev, deleted:true, workspace:current.workspace, data:null});
       return;
     }
     const library = this.live('records').map(r => r.data as Entry);
@@ -153,8 +175,9 @@ class Model {
 
 const view = (rows: {table:string; id:string; rev:number; deleted:boolean; data:unknown}[]) =>
   rows.map(r => canonical({table:r.table, id:r.id, rev:r.rev, deleted:r.deleted, data:r.data})).sort();
+const dataOf = (c: SyncChange) => c.table === 'records' ? c.entry : c.table === 'workspaces' ? c.workspace : c.guide;
 const changeView = (changes: SyncChange[]) =>
-  view(changes.map(c => ({...c, data:c.table === 'records' ? c.entry : c.workspace})));
+  view(changes.map(c => ({...c, data:dataOf(c)})));
 const rejectionView = (rejected: SyncResponse['rejected'] | Rejection[]) =>
   rejected.map(r => canonical({id:r.id, reason:r.reason, dependents:[...r.dependents ?? []].sort()}));
 
@@ -169,7 +192,7 @@ class Mirror {
       assert.ok(response.reset || c.rev > this.since, 'change at or below the checkpoint');
       assert.ok(c.rev <= response.rev, 'change above the response revision');
       if (response.reset) assert.equal(c.deleted, false, 'reset carried a tombstone');
-      this.rows.set(`${c.table}:${c.id}`, {table:c.table, id:c.id, rev:c.rev, deleted:c.deleted, data:c.table === 'records' ? c.entry : c.workspace});
+      this.rows.set(`${c.table}:${c.id}`, {table:c.table, id:c.id, rev:c.rev, deleted:c.deleted, data:dataOf(c)});
     }
     this.since = response.rev;
     this.epoch = response.epoch;
@@ -204,14 +227,18 @@ const mput = (next: () => string, row: number, expression: string, deps: string[
   table:'records', id:next(), rowId:M(row), deviceId:device, kind:'put',
   fields:{version:1, id:M(row), puzzle:'3x3x3', notation:1, name:null, expression, bindings:deps.map((t, n) => ({kind:'saved' as const, name:`b${n}`, targetId:t}))},
 });
+const MW2 = wsId(WORKSPACES + 2), MG = guideId(GUIDES + 1), MG2 = guideId(GUIDES + 2);
+const mguide = (next: () => string, row: string, workspace: string, body: string): SyncOp =>
+  ({table:'guides', id:next(), rowId:row, kind:'put', fields:{id:row, workspaceId:workspace, body, updatedAt:1}});
 const mdel = (next: () => string, row: number): SyncOp => ({table:'records', id:next(), rowId:M(row), deviceId:DEVICE, kind:'del', puzzle:'3x3x3'});
 
 /**
  * Dependency protection, a missing target, an exact replay, conflicting edits of one row from two devices (the later
- * delivery wins), a live record delete, a workspace put and live delete, and an identity reused with another payload.
+ * delivery wins), a live record delete, a workspace put and live delete with its guide cascaded, guide validation, and an identity reused with another payload.
  */
 function scenario(next: () => string) {
   const target = mput(next, 0, 'R'), user = mput(next, 1, '$b0', [M(0)]);
+  const orphan = mguide(next, MG2, wsId(WORKSPACES + 9), '# orphan'), moved = mguide(next, MG, MW2, '# moved');
   const protectedDelete = mdel(next, 0), missing = mput(next, 2, '$b0', [rowId(ROWS + 9)]);
   const reuse = {...target, fields:{...(target as {fields:Entry}).fields, expression:'D'}} as SyncOp;
   const ops: SyncOp[] = [
@@ -219,16 +246,21 @@ function scenario(next: () => string) {
     mput(next, 0, 'U'), mput(next, 0, 'F', [], DEVICE_B),
     mdel(next, 1),
     {table:'workspaces', id:next(), rowId:MW, kind:'put', fields:{...workspaceFor(0, 'one', false), id:MW, libraryKey:`3x3x2:${MW}`}},
+    {table:'workspaces', id:next(), rowId:MW2, kind:'put', fields:{...workspaceFor(0, 'two', false), id:MW2, libraryKey:`3x3x2:${MW2}`}},
+    mguide(next, MG, MW, '# first'), moved, orphan,
     {table:'workspaces', id:next(), rowId:MW, kind:'del'},
     reuse,
   ];
   const expected = [
     {id:protectedDelete.id, reason:'InUse', dependents:[M(1)]},
     {id:missing.id, reason:'MissingReference', dependents:[]},
+    {id:moved.id, reason:'guide workspace is immutable', dependents:[]},
+    {id:orphan.id, reason:'missing workspace', dependents:[]},
     {id:reuse.id, reason:REUSED, dependents:[]},
   ];
-  // target, user, two conflicting edits, the record delete and the workspace put and delete; the replay writes nothing
-  return {ops, expected, writes:7};
+  // target, user, two conflicting edits, the record delete, two workspace puts, the guide put and the workspace delete with its
+  // cascaded guide; the replay and the rejected guide puts write nothing
+  return {ops, expected, writes:10};
 }
 
 /** Checks the scenario's outcome explicitly, independent of the reference model. */
@@ -238,7 +270,11 @@ function checkScenario(store: Store, response: SyncResponse, sc: ReturnType<type
   const kept = store.list('records', M(0))[0] as {entry:Entry; deviceId:string} | undefined;
   assert.equal(kept?.entry.expression, 'F', 'the later of two conflicting edits wins');
   assert.equal(kept?.deviceId, DEVICE_B);
-  assert.deepEqual([store.list('records', M(1)), store.list('records', M(2)), store.list('workspaces', MW)], [[], [], []], 'live deletes and the missing target left rows');
+  assert.deepEqual([store.list('records', M(1)), store.list('records', M(2)), store.list('workspaces', MW), store.list('guides', MG), store.list('guides', MG2)], [[], [], [], [], []], 'live deletes and the missing target left rows');
+  assert.equal(store.list('workspaces', MW2).length, 1, 'the unrelated workspace was deleted');
+  const pulled = store.sync({since:0, ops:[]}), reset = store.sync({since:pulled.rev + 100, ops:[]});
+  assert.ok(pulled.changes.some(c => c.table === 'guides' && c.id === MG && c.deleted), 'the cascaded guide left no tombstone');
+  assert.equal(reset.changes.some(c => c.table === 'guides' && c.id === MG), false, 'a reset carried a guide tombstone');
 }
 
 test('server sync matches the reference model; mirrors converge on the live rows', () => {
@@ -267,6 +303,9 @@ test('server sync matches the reference model; mirrors converge on the live rows
       }
       // The stored library is always valid: protected deletes and missing targets never commit.
       assert.ok(Model.valid(store.list('records').map(r => (r as {entry:Entry}).entry)));
+      // A live guide always belongs to a live workspace.
+      const owners = new Set(store.list('workspaces').map(w => w.id));
+      for (const g of store.list('guides')) assert.ok(owners.has((g as {guide:{workspaceId:string}}).guide.workspaceId), 'orphaned guide');
     } finally { store.close(); }
   }), {numRuns:300});
 });
@@ -357,9 +396,10 @@ test('tombstones: deletes of absent rows are free, live deletes advance once and
       assert.deepEqual([freed.rev, freed.rejected, freed.changes.map(c => [c.id, c.deleted]).sort()], [base + 2, [], [[M(0), true], [M(1), true]]], 'live deletes');
       const absent = store.sync({since:freed.rev, epoch:store.epoch, ops:[mdel(next, 1), mdel(next, 3)]});
       assert.deepEqual([absent.rev, absent.changes, absent.rejected], [freed.rev, [], []], 'deleting a tombstone or a never-written row is free');
-      for (const table of ['records', 'workspaces'] as const) {
-        const target = table === 'records' ? rowId(row) : wsId(ws);
+      for (const table of ['records', 'workspaces', 'guides'] as const) {
+        const target = table === 'records' ? rowId(row) : table === 'guides' ? guideId(ws) : wsId(ws);
         const live = store.list(table, target)[0] as {entry?:Entry} | undefined;
+        const cascade = table === 'workspaces' ? store.list('guides').filter(g => (g as {guide:{workspaceId:string}}).guide.workspaceId === target).map(g => g.id) : [];
         const del = (): SyncOp => table === 'records'
           ? {table, id:next(), rowId:target, deviceId:DEVICE, kind:'del'}
           : {table, id:next(), rowId:target, kind:'del'};
@@ -379,8 +419,8 @@ test('tombstones: deletes of absent rows are free, live deletes advance once and
           continue;
         }
         assert.deepEqual(first.rejected, []);
-        assert.equal(first.rev, before + 1);
-        assert.deepEqual(first.changes.map(c => [c.id, c.deleted]), [[target, true]]);
+        assert.equal(first.rev, before + 1 + cascade.length);
+        assert.deepEqual(first.changes.map(c => [c.id, c.deleted]).sort(), [[target, true], ...cascade.map(c => [c, true])].sort(), 'tombstones');
         const second = store.sync({since:first.rev, epoch:store.epoch, ops:[del()]});
         assert.deepEqual([second.rev, second.changes, second.rejected], [first.rev, [], []], 'tombstone delete was not a no-op');
         assert.ok(store.sync({since:before, epoch:store.epoch, ops:[]}).changes.some(c => c.id === target && c.deleted), 'tombstone missing from changes');
@@ -441,17 +481,18 @@ test('bend decide() protects dependencies and checks targets within one library 
   fc.assert(fc.property(library, mutation, (puts, m) => { check(puts, m); }), {numRuns:500});
 });
 
-test('workspace writes never change records and record writes never change workspaces', () => {
+test('record writes never change workspaces or guides and the other tables never change records', () => {
   fc.assert(fc.property(fc.array(intent, {maxLength:10}), fc.array(intent, {maxLength:6}), (setup, writes) => {
     const store = new Store(':memory:'), history: SyncOp[] = [], next = counter();
     try {
       store.sync({since:0, ops:materialize(setup, history, next)});
       const ops = materialize(writes, history, next);
-      for (const table of ['records', 'workspaces'] as const) {
-        const other = table === 'records' ? 'workspaces' : 'records';
-        const before = canonical(store.list(other));
+      // record ops leave workspaces and guides alone; workspace and guide ops leave records alone
+      for (const table of ['records', 'workspaces', 'guides'] as const) {
+        const others = table === 'records' ? ['workspaces', 'guides'] as const : ['records'] as const;
+        const before = others.map(other => canonical(store.list(other)));
         store.sync({since:0, ops:ops.filter(op => op.table === table)});
-        assert.equal(canonical(store.list(other)), before);
+        assert.deepEqual(others.map(other => canonical(store.list(other))), before);
       }
     } finally { store.close(); }
   }), {numRuns:150});

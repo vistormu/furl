@@ -4,12 +4,17 @@ import {asSyncOp, decodeSyncOp, decodeSyncResponse} from './sync-codec';
 import {decodeWorkspaceSnapshot, type SyncedWorkspace, type WorkspaceRecord} from './workspace-codec';
 import {legacyWorkspaceEnvelope, mergeRows, readLegacyWorkspaces, removeLegacyWorkspaceEnvelope, workspaceDelete, workspaceProjection, workspacePut, workspaceSeeds, type WorkspaceOutgoing} from './workspace-state';
 import {publishWorkspaces} from './workspaces';
+import {decodeGuide, decodeGuideDraft, decodeGuideRows, type GuideDraft, type GuideRecord, type GuideRow} from './guide-codec';
+import {guideDelete, guideProjection, guidePut, type GuideOutgoing} from './guide-state';
+import {publishGuides} from './guides';
 
 export type Outgoing = {table?:'records'; operation:Operation; status:'pending'|'acknowledged'|'rejected'; receipt?:Receipt; error?:string};
 export type LocalState = {version:1; deviceId:string; revision:number; records:RecordValue[]; outbox:Outgoing[]; draft:Draft|null; activeId:string|null; resetEpoch?:number; serverEpoch?:string};
 type StoredState = Omit<LocalState,'outbox'> & {
-  outbox:(Outgoing | WorkspaceOutgoing)[];
+  outbox:(Outgoing | WorkspaceOutgoing | GuideOutgoing)[];
   workspaces:WorkspaceRecord[];
+  guides:GuideRow[];
+  guideDrafts:GuideDraft[];
   workspaceOrder:string[];
   legacyWorkspaces:SyncedWorkspace[];
   legacyWorkspaceMigrated?:true;
@@ -18,8 +23,9 @@ type StoredState = Omit<LocalState,'outbox'> & {
   needsBaseline?:true;
 };
 
-const sequenceOps = (outbox: StoredState['outbox']) => outbox.filter(row => row.table !== 'workspaces');
-const workspaceOps = (outbox: StoredState['outbox']) => outbox.filter(row => row.table === 'workspaces');
+const sequenceOps = (outbox: StoredState['outbox']) => outbox.filter((row): row is Outgoing => row.table === undefined || row.table === 'records');
+const workspaceOps = (outbox: StoredState['outbox']) => outbox.filter((row): row is WorkspaceOutgoing => row.table === 'workspaces');
+const guideOps = (outbox: StoredState['outbox']) => outbox.filter((row): row is GuideOutgoing => row.table === 'guides');
 
 export function projection(state: LocalState) {
   let library = state.records.filter(r => !r.deleted).map(r => r.entry!);
@@ -41,11 +47,17 @@ const sequenceView = (state: StoredState): LocalState => {
 function validateState(state: StoredState) {
   if (state.version !== 1) throw new Error('unsupported local version');
   uuid(state.deviceId);
+  // Envelopes written before guides existed gain the empty collections on their next write.
+  state.guides ??= [];
+  state.guideDrafts ??= [];
   decodeSnapshot({version:1, revision:state.revision, records:state.records}, false);
   if (state.workspaces !== undefined)
     decodeWorkspaceSnapshot({version:1, revision:state.revision, records:state.workspaces});
+  decodeGuideRows(state.guides, state.revision);
+  if (!Array.isArray(state.guideDrafts)) throw new Error('invalid guide drafts');
+  state.guideDrafts.forEach(decodeGuideDraft);
   for (const row of state.outbox) {
-    if (row.table === 'workspaces') decodeSyncOp(row.operation, false);
+    if (row.table === 'workspaces' || row.table === 'guides') decodeSyncOp(row.operation, false);
     else decodeOperation(row.operation, false);
     if (!['pending','acknowledged','rejected'].includes(row.status)) throw new Error('invalid outbox state');
     if (row.receipt) decodeReceipt(row.receipt, row.operation.id);
@@ -62,6 +74,8 @@ function reconcile(state: StoredState, response: ReturnType<typeof decodeSyncRes
   const records = replace ? response.records : mergeRows(state.records, response.records);
   if (!validate(records.filter(r => !r.deleted).map(r => r.entry!)).valid) throw new Error('invalid remote library');
 
+  const sentGuides = new Set(guideOps(state.outbox).filter(row => sent.has(row.operation.id)).map(row => row.operation.rowId));
+  const oldGuides = new Map(state.guides.map(g => [g.id, g]));
   const old = new Map(state.records.map(r => [r.id, r]));
   for (const row of response.records) {
     if (old.get(row.id)?.operationId === row.operationId) continue;
@@ -74,6 +88,12 @@ function reconcile(state: StoredState, response: ReturnType<typeof decodeSyncRes
     if (state.activeId && old.has(state.activeId) && !present.has(state.activeId) && state.draft?.entry.id !== state.activeId)
       state.activeId = null;
   }
+  // A remote winning edit replaces the matching guide draft; a confirmation of this device's own save keeps it.
+  for (const row of response.guides) {
+    if (oldGuides.get(row.id)?.revision === row.revision || sentGuides.has(row.id)) continue;
+    state.guideDrafts = state.guideDrafts.filter(d => d.id !== row.id);
+  }
+  state.guides = replace ? response.guides : mergeRows(state.guides, response.guides);
   state.records = records;
   state.workspaces = replace ? response.workspaces : mergeRows(state.workspaces, response.workspaces);
   state.revision = response.rev;
@@ -115,6 +135,8 @@ export class StorageClient {
   onSynced?: () => void;
   onWorkspaceWriteFailed?: (error: unknown) => void;
   workspaceSnapshot: readonly SyncedWorkspace[] = [];
+  guideSnapshot: readonly GuideRecord[] = [];
+  guideDraftSnapshot: readonly GuideDraft[] = [];
   private again = false;
   private flight: Promise<SyncStatus> | null = null;
   private timer?: ReturnType<typeof setInterval>;
@@ -194,7 +216,12 @@ export class StorageClient {
     const changed = canonical(this.workspaceSnapshot) !== canonical(next);
     this.workspaceSnapshot = next;
     if (changed && notify) publishWorkspaces(this);
-    return changed;
+    const guides = guideProjection(state.guides, guideOps(state.outbox));
+    const guidesChanged = canonical(this.guideSnapshot) !== canonical(guides) || canonical(this.guideDraftSnapshot) !== canonical(state.guideDrafts);
+    this.guideSnapshot = guides;
+    this.guideDraftSnapshot = state.guideDrafts;
+    if (guidesChanged && notify) publishGuides(this);
+    return changed || guidesChanged;
   }
 
   private change<T>(update: (state: StoredState) => T, notify = false): Promise<T> {
@@ -207,7 +234,7 @@ export class StorageClient {
         try {
           state = request.result ? validateState(request.result) : {
             version:1, deviceId:crypto.randomUUID(), revision:0, records:[], outbox:[], draft:null, activeId:null,
-            workspaces:[], workspaceOrder:[], legacyWorkspaces:[],
+            workspaces:[], workspaceOrder:[], legacyWorkspaces:[], guides:[], guideDrafts:[],
           };
           result = update(state);
           store.put(state, 'state');
@@ -291,7 +318,7 @@ export class StorageClient {
     return this.queued(state => {
       const at = state.outbox.findIndex(row => row.operation.id === operationId);
       const old = state.outbox[at];
-      if (!old || old.table === 'workspaces') throw new Error('missing recovery');
+      if (!old || (old.table !== undefined && old.table !== 'records')) throw new Error('missing recovery');
       if (old.status !== 'rejected') return old.operation.id;
       const operation = {...old.operation, id:crypto.randomUUID()};
       const decision = decide(projection(sequenceView(state)).library, operation);
@@ -302,9 +329,11 @@ export class StorageClient {
     });
   }
 
-  async writeWorkspace(id: string, workspace?: SyncedWorkspace, index?: number, migrateBareKey = false) {
+  async writeWorkspace(id: string, workspace?: SyncedWorkspace, index?: number, migrateBareKey = false, restoreGuides: readonly GuideRecord[] = []) {
     const outgoing = workspace ? workspacePut(workspace) : workspaceDelete(id);
     decodeSyncOp(outgoing.operation);
+    const restored = restoreGuides.map(g => decodeGuide(g));
+    if (restored.some(g => g.workspaceId !== id)) throw new Error('guide belongs to another workspace');
     return this.queued(state => {
       const visible = workspaceProjection(state, workspaceOps(state.outbox));
       if (migrateBareKey && workspace && (state.migratedPuzzleKeys?.includes(workspace.puzzleId)
@@ -315,10 +344,61 @@ export class StorageClient {
       if (workspace) order.splice(at >= 0 ? at : index ?? order.length, 0, id);
       state.workspaceOrder = order;
       state.legacyWorkspaces = state.legacyWorkspaces.filter(w => w.id !== id);
+      // Deleting a workspace deletes its guides in the same local transaction; restoring puts them back with it.
+      if (!workspace) {
+        for (const guide of guideProjection(state.guides, guideOps(state.outbox)))
+          if (guide.workspaceId === id) state.outbox.push(guideDelete(guide.id));
+      }
       state.outbox.push(outgoing);
-      if (workspace) rememberBareKeys(state, [workspace]);
+      if (workspace) {
+        rememberBareKeys(state, [workspace]);
+        for (const guide of restored) state.outbox.push(guidePut(guide));
+      }
       return true;
     });
+  }
+
+  /** Confirmed live guides with pending operations applied, plus device-local drafts. */
+  async readGuides() {
+    const state = await this.readState();
+    return {guides:guideProjection(state.guides, guideOps(state.outbox)), drafts:state.guideDrafts};
+  }
+
+  async saveGuide(guide: GuideRecord) {
+    const decoded = decodeGuide(guide);
+    return this.queued(state => {
+      const visible = workspaceProjection(state, workspaceOps(state.outbox));
+      if (!visible.some(w => w.id === decoded.workspaceId)) throw new Error('missing workspace');
+      const current = guideProjection(state.guides, guideOps(state.outbox)).find(g => g.id === decoded.id);
+      if (current && current.workspaceId !== decoded.workspaceId) throw new Error('guide workspace is immutable');
+      const outgoing = guidePut(decoded);
+      state.outbox.push(outgoing);
+      const draft = state.guideDrafts.find(d => d.id === decoded.id);
+      if (draft && draft.body === decoded.body) state.guideDrafts = state.guideDrafts.filter(d => d !== draft);
+      return outgoing.operation.id;
+    });
+  }
+
+  /** Queues a delete; resolves false when no such guide is visible. */
+  async deleteGuide(id: string) {
+    uuid(id);
+    return this.queued(state => {
+      if (!guideProjection(state.guides, guideOps(state.outbox)).some(g => g.id === id)) return false;
+      state.outbox.push(guideDelete(id));
+      state.guideDrafts = state.guideDrafts.filter(d => d.id !== id);
+      return true;
+    });
+  }
+
+  async saveGuideDraft(draft: Omit<GuideDraft, 'version'>) {
+    const decoded = decodeGuideDraft({version:1, ...draft});
+    await this.change(state => {
+      state.guideDrafts = [...state.guideDrafts.filter(d => d.id !== decoded.id), decoded];
+    });
+  }
+
+  async clearGuideDraft(id: string) {
+    await this.change(state => { state.guideDrafts = state.guideDrafts.filter(d => d.id !== id); });
   }
 
   sync(): Promise<SyncStatus> {
@@ -343,7 +423,7 @@ export class StorageClient {
       const before = await this.readState();
       const since = before.needsBaseline ? 0 : before.revision;
       const ops = before.outbox.filter(row => row.status === 'pending')
-        .map(row => row.table === 'workspaces' ? row.operation : asSyncOp(row.operation));
+        .map(row => row.table === 'workspaces' || row.table === 'guides' ? row.operation : asSyncOp(row.operation));
       ids = new Set(ops.map(op => op.id));
       const response = await fetch(`${this.base}/api/sync`, {
         method:'POST', headers:{'content-type':'application/json'}, cache:'no-store',
