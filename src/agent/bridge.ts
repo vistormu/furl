@@ -1,11 +1,29 @@
 // without a relay, browsers may log native handshake failures; retries back off to 60 s without application console output.
 import {entrySource} from "../ui/helpers.ts";
 import * as D from '../domain/index.ts';
-import {loadWorkspaces, deleteWorkspace, putWorkspace, workspaceLibraryKey, projection, canonical, type Workspace, type StorageClient, type LocalState, type Entry} from '../storage/index.ts';
+import {compileGuideEmbeds} from '../domain/guide-embeds.ts';
+import {guideTitleFromBody, type GuideRecord, loadWorkspaces, deleteWorkspace, putWorkspace, workspaceLibraryKey, projection, canonical, type Workspace, type StorageClient, type LocalState, type Entry} from '../storage/index.ts';
 import {sections} from '../mcp/contract.ts';
 import {admitCommand, canonicalBody, isWriteOp, observeCommand, opAccess, decodeRelayToBrowser, encodeFrame, browserPath, wireVersion, type ConnectionInfo, type Access, type RelayToBrowser, type BrowserToRelay, type Command, type WriteOp, type WireError} from './wire.ts';
 
 export type WriteCommand = Extract<Command, {expected_revision:string}>;
+
+async function guideRevision(guide:GuideRecord) {
+  // A revision is stable across tabs and sync acknowledgements, including same-millisecond edits.
+  const bytes=new TextEncoder().encode(JSON.stringify([guide.id,guide.updatedAt,guide.body]));
+  const hash=await crypto.subtle.digest('SHA-256',bytes);
+  return Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
+}
+const guideMetadata = async (guide:GuideRecord) => ({
+  guide_id:guide.id,workspace_id:guide.workspaceId,title:guideTitleFromBody(guide.body)??'untitled',
+  revision:await guideRevision(guide),
+});
+function guideEmbeds(body:string, workspace:Workspace, local:LocalState) {
+  const library=projection(local).library.filter(entry=>entry.name!==null&&entry.puzzle===workspaceLibraryKey(workspace));
+  return compileGuideEmbeds(body,workspace,library).map(embed=>({
+    index:embed.index,kind:embed.kind,ok:embed.ok,diagnostics:embed.ok?[]:embed.diagnostics,
+  }));
+}
 export type AgentActions = { execute(command:WriteCommand, entry?:Entry): Promise<void>|void };
 export type LiveView = {
   actions?: AgentActions;
@@ -36,6 +54,21 @@ function navigate(path:string){
   history.pushState(null,'',path);
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
+function openGuide(path:string, mode:'read'|'edit') {
+  navigate(path+(mode==='edit'?'?edit=1':''));
+  if(mode==='edit')return;
+  // The guide page selects edit for its untitled seed, even without the edit query.
+  const watcher=new MutationObserver(()=>{
+    if(location.pathname!==path){watcher.disconnect();return;}
+    const read=document.querySelector<HTMLButtonElement>('#guide-tab-read[aria-selected]');
+    if(!read)return;
+    watcher.disconnect();
+    clearTimeout(timeout);
+    if(read.getAttribute('aria-selected')==='false')read.click();
+  });
+  const timeout=setTimeout(()=>watcher.disconnect(),5000);
+  watcher.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['aria-selected']});
+}
 export class BrowserObserver {
   private receipts = new Map<string,{body:string; reply:BrowserToRelay}>();
   private writes = Promise.resolve();
@@ -59,6 +92,22 @@ export class BrowserObserver {
     const parsed = observeCommand.safeParse(args);
     if (!parsed.success) return fail('invalid_input','invalid command');
     const a = parsed.data;
+    if(a.op==='list_guides'||a.op==='read_guide'){
+      const {guides}=await (this.storage as StorageClient).readGuides();
+      if(a.op==='list_guides'){
+        if(a.workspace_id!==undefined&&!this.workspaces().some(w=>w.id===a.workspace_id))
+          return fail('unknown_id','workspace does not exist');
+        const listed=guides.filter(g=>a.workspace_id===undefined||g.workspaceId===a.workspace_id);
+        return {type:'reply',id,op:a.op,ok:true,result:{guides:await Promise.all(listed.map(async g=>({...await guideMetadata(g),updated_at:g.updatedAt}))),next_cursor:null}};
+      }
+      const guide=guides.find(g=>g.id===a.guide_id);
+      if(!guide)return fail('unknown_id','guide does not exist');
+      const local=await this.storage.read();
+      const workspace=this.workspaces().find(w=>w.id===guide.workspaceId);
+      if(!workspace)return fail('unknown_id','guide workspace does not exist');
+      return {type:'reply',id,op:a.op,ok:true,result:{...await guideMetadata(guide),body:guide.body,
+        updated_at:guide.updatedAt,embeds:guideEmbeds(guide.body,workspace,local)}};
+    }
     // Await storage first; sample the live view only after the await, in one synchronous step.
     const stored = await this.storage.read();
     const workspaces = pendingWorkspace ? [pendingWorkspace] : this.workspaces();
@@ -137,6 +186,54 @@ export class BrowserObserver {
       if(keys.length>1000)this.receipts.delete(keys[0]!);
       return reply;
     };
+    if(a.op==='write_guide'||a.op==='delete_guide'||a.op==='open_guide'){
+      const storage=this.storage as StorageClient;
+      const run=async():Promise<BrowserToRelay>=>{
+        const {guides}=await storage.readGuides();
+        const guide=guides.find(g=>g.id===a.guide_id);
+        if(a.guide_id!==undefined&&!guide)return fail({code:'unknown_id',message:'guide does not exist'});
+        const path=guide&&'/guides/'+guide.id;
+        if(a.op==='open_guide'){
+          const mode=a.mode??'read';
+          openGuide(path!,mode);
+          // Opening has no caller-supplied receipt.
+          return {type:'reply',id,op:a.op,ok:true,result:{guide_id:a.guide_id,mode,opened:true}};
+        }
+        if(a.expected_revision!==undefined){
+          if(!guide)return fail({code:'invalid_input',message:'a new guide has no revision'});
+          const revision=await guideRevision(guide);
+          if(a.expected_revision!==revision)return fail({code:'revision_conflict',message:'guide changed',revision});
+        }
+        const receipt={request_id,replayed:false};
+        if(a.op==='delete_guide'){
+          try {
+            if(!await storage.deleteGuide(a.guide_id))return fail({code:'unknown_id',message:'guide does not exist'});
+          } catch {return fail({code:'target_unavailable',reason:'storage_failed',message:'local save failed'});}
+          const reply=finish({guide_id:a.guide_id,deleted:true,receipt});
+          if(globalThis.location?.pathname===path)navigate('/guides');
+          return reply;
+        }
+        const title=guideTitleFromBody(a.body);
+        if(title===null)return fail({code:'invalid_input',field:'body',message:'guide needs a leading # Title heading'});
+        if(guide&&a.workspace_id!==undefined&&guide.workspaceId!==a.workspace_id)
+          return fail({code:'invalid_input',message:'guide workspace is immutable'});
+        const workspaceId=guide?.workspaceId??a.workspace_id;
+        if(workspaceId===undefined)return fail({code:'invalid_input',message:'target is required when creating a guide'});
+        const workspace=this.workspaces().find(w=>w.id===workspaceId);
+        if(!workspace)return fail({code:'unknown_id',message:'workspace does not exist'});
+        const embeds=guideEmbeds(a.body,workspace,await storage.read());
+        const updated:GuideRecord={id:guide?.id??crypto.randomUUID(),workspaceId,body:a.body,
+          updatedAt:Math.max(Date.now(),Math.min((guide?.updatedAt??0)+1,Number.MAX_SAFE_INTEGER))};
+        const metadata=await guideMetadata(updated);
+        try {await storage.saveGuide(updated);}
+        catch {return fail({code:'target_unavailable',reason:'storage_failed',message:'local save failed'});}
+        const reply=finish({...metadata,receipt,embeds});
+        if(a.open)openGuide('/guides/'+updated.id,'read');
+        return reply;
+      };
+      // Check and save under one lock for agent mutations, including writes routed to different tabs.
+      return a.op==='open_guide'?run():navigator.locks.request('furl.agent_guides',run);
+    }
     if(a.op==='create_workspace'){
       const puzzle=D.getPuzzle(a.puzzle_id);
       if(!puzzle)return fail({code:'invalid_input',message:'unknown puzzle'});

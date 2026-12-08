@@ -157,3 +157,21 @@ test('evaluate_sequences on a private session never mutates it',async()=>{
  // read-only: it does not refresh the idle clock either
  now=3600000;expect((store.call('evaluate_sequences',{target:s.target,sequences:['R']}) as any).error.code).toBe('unknown_id');
 });
+
+test('hosted guide schemas and access', async () => {
+ const {ToolRouter,hostedTools,liveInputs,liveOutputs}=await import('../../src/mcp/live.ts');
+ const names=['list_guides','read_guide','write_guide','open_guide','delete_guide'] as const;
+ const schemas=names.map(name=>({name,input:z.toJSONSchema(liveInputs[name]),output:z.toJSONSchema(liveOutputs[name]!)}));
+ expect(Bun.hash(JSON.stringify(schemas)).toString()).toMatchInlineSnapshot(`"17634819977399267159"`);
+ for(const name of names)expect(hostedTools).toContain(name);
+ const calls:unknown[]=[];
+ const router=new ToolRouter(undefined,{access:'observe',connection:'connected',async call(command){
+  calls.push(command);
+  return {ok:true,op:command.op,result:{guides:[],next_cursor:null}};
+ }});
+ for(const name of ['write_guide','open_guide','delete_guide'])
+  expect((await router.call(name,{})).error.code).toBe('access_denied');
+ expect((await router.call('list_guides',{target:'workspace'})).result.guides).toEqual([]);
+ expect(calls).toEqual([{op:'list_guides',workspace_id:'workspace'}]);
+ expect((await router.call('list_guides',{target:'private:session'})).error.code).toBe('unknown_id');
+});
