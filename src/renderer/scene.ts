@@ -548,6 +548,15 @@ export class PuzzleSceneRenderer {
     this.options.onSelectPiece?.(this.selected);
   }
 
+  resetInteraction(): void {
+    const pointer = this.pointer;
+    this.pointer = null;
+    if (pointer && this.canvas.hasPointerCapture(pointer.id)) this.canvas.releasePointerCapture(pointer.id);
+    this.canvas.style.cursor = 'grab';
+    this.setHover(null);
+    this.setSelectedSticker(null);
+  }
+
   private onPointerCancel(e: PointerEvent) {
     if (this.pointer?.id !== e.pointerId) return;
     const dragged = this.pointer.dragged;

@@ -60,6 +60,7 @@ export type PuzzleRenderer = {
   setStickerLabels(labels: ReadonlyMap<string, string> | Readonly<Record<string, string>>): void;
   refreshPatches(): void;
   setSelectedSticker(id: string | null): void;
+  resetInteraction(): void;
   setStale(stale: boolean): void;
   setZoom(zoom: number): void;
   setCameraView(direction: readonly [number, number, number], animate?: boolean): void;
