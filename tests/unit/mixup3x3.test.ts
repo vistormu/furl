@@ -755,7 +755,7 @@ describe('mixup 3×3×3', () => {
       const camera = new THREE.Vector3(1, 1, 1).normalize().multiplyScalar(9.3);
       const items = spec.computeOverlay(P.analyzeEffect(play('m')), new Set(), camera);
       expect(items.some(item => item.kind === 'cycle')).toBe(false);
-      expect(items.map(item => (item.kind === 'cycle' ? '' : item.id)).sort()).toEqual(['MIDDLES:0', 'MIDDLES:6', 'MIDDLES:8']);
+      expect(items.map((item): string => (item.kind === 'cycle' ? '' : item.id)).sort()).toEqual(['MIDDLES:0', 'MIDDLES:6', 'MIDDLES:8']);
     });
 
     test('overlay samples stay out of every rendered piece body on a shape-shifted puzzle', () => {
