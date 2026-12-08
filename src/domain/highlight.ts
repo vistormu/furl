@@ -3,7 +3,7 @@ import {parseComposerText} from './composer.ts';
 import type {PrimitiveCatalog} from './sequence-types.ts';
 
 export type HighlightKind =
-  | 'move' | 'unknown-move' | 'reference' | 'definition' | 'assign' | 'count' | 'inverse' | 'group' | 'separator' | 'comment' | 'invalid';
+  | 'move' | 'unknown-move' | 'reference' | 'definition' | 'assign' | 'count' | 'inverse' | 'group' | 'separator' | 'setup-separator' | 'comment' | 'invalid';
 export type HighlightToken = {readonly kind: HighlightKind; readonly start: number; readonly end: number};
 
 const isLetter = (c: string) => /^[\p{L}_]$/u.test(c);
@@ -23,7 +23,14 @@ export function tokenizeForHighlight(text: string, catalog: PrimitiveCatalog = C
     out.push({kind: 'assign', start: def.offset - 1, end: def.offset});
     scan(def.expression, 0, def.offset, catalog, out);
   }
-  scan(parsed.expression, 0, 0, catalog, out);
+  // every `---` line yields a setup-separator token for its dashes (an extra one too: the compiler reports it)
+  let sequence = parsed.expression;
+  for (const range of [parsed.separator, ...parsed.extraSeparators]) {
+    if (!range) continue;
+    out.push({kind: 'setup-separator', start: range.start, end: range.end});
+    sequence = sequence.slice(0, range.start) + '   ' + sequence.slice(range.end);
+  }
+  scan(sequence, 0, 0, catalog, out);
   return out.sort((x, y) => x.start - y.start);
 }
 

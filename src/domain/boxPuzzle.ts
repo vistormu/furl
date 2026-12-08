@@ -412,6 +412,7 @@ export function createBoxPuzzle(mechanism: BoxMechanismSpec, options: BoxPuzzleO
     heroSequence: options.heroSequence ?? sequence,
     solvedState: () => solved,
     applyMoves,
+    applyMovesUnchecked: (state: PuzzleState, moves: readonly Move[]) => moves.reduce(applyOne, state),
     checkMove: (state: PuzzleState, move: Move): MoveCheck => {
       const c = checkMove(state, move);
       return c.ok ? c : {ok: false, reason: c.reason};

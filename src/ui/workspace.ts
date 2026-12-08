@@ -128,6 +128,8 @@ export async function mountWorkspace(
   const positions = new Map<string, { cursor: number; inverse: boolean; mirror: string | null }>();
   let displayedRevision = crypto.randomUUID();
   let displayedPosition = JSON.stringify(puzzle.solvedState());
+  // post-setup state: step 0 of playback (the solved state when the sequence has no `---` setup)
+  let start = puzzle.solvedState();
   let lastCursor = 0, direction: 1 | -1 = 1;
   let shownId = "";
   let selected: string | null = null,
@@ -359,6 +361,7 @@ export async function mountWorkspace(
     const tab = current();
     if (!tab) {
       error = undefined;
+      start = puzzle.solvedState();
       rawLabels = [];
       expanded = [];
       expandedLabels = [];
@@ -386,11 +389,16 @@ export async function mountWorkspace(
     );
     error = result.ok ? undefined : result.errors[0];
     if (result.ok) {
+      // invert, mirror and simplify transform only the main section; the setup is always played as written
       const own = inverse ? D.invertMoves(result.moves) : result.moves;
+      const setup = D.resolveWorkspaceMoves(puzzle, workspace.primitives, workspace.defaultView, result.setup, null);
       const resolved = D.resolveWorkspaceMoves(puzzle, workspace.primitives, workspace.defaultView, own, mirror);
-      // a puzzle with bandaging blocks some turns depending on the state: check the whole sequence from solved
-      const blocked = D.validateMoves(puzzle, resolved);
+      // a puzzle with bandaging blocks some turns depending on the state: check setup and main together from solved
+      const checked = D.validateMoves(puzzle, [...setup, ...resolved]);
+      const inSetup = !checked.ok && checked.index < setup.length;
+      const blocked = checked.ok || inSetup ? checked : {...checked, index: checked.index - setup.length};
       if (blocked.ok) {
+        start = puzzle.applyMoves(puzzle.solvedState(), setup);
         rawLabels = result.moves.map(label);
         expandedLabels = mirror
           ? resolved.map((m) => D.formatPhysicalMove(puzzle, workspace.primitives, workspace.defaultView, m))
@@ -399,7 +407,9 @@ export async function mountWorkspace(
         chooseMoves(state.simplified);
         state = D.editValid(state, moves.length);
       } else {
-        const faultLabel = mirror
+        const faultLabel = inSetup
+          ? label(result.setup[blocked.index]!)
+          : mirror
           ? D.formatPhysicalMove(puzzle, workspace.primitives, workspace.defaultView, resolved[blocked.index]!)
           : label(own[blocked.index]!);
         error = {
@@ -439,7 +449,9 @@ export async function mountWorkspace(
         kind = "invalid";
         markedInvalid = true;
       }
-      out += `<span class="token-${kind}">${esc(text.slice(t.start, t.end))}</span>`;
+      // the `---` setup separator reuses the comment colour
+      const classes = kind === "setup-separator" ? "token-comment token-setup-separator" : `token-${kind}`;
+      out += `<span class="${classes}">${esc(text.slice(t.start, t.end))}</span>`;
       at = t.end;
     }
     const rendered = out + esc(text.slice(at));
@@ -509,14 +521,16 @@ export async function mountWorkspace(
     lastCursor = state.cursor;
     renderer.setStale(!state.valid);
     if (state.valid) {
-      // analytics shows the cumulative effect of the prefix up to the current step
-      const shown = puzzle.applyMoves(puzzle.solvedState(), moves.slice(0, state.cursor));
+      // analytics shows the cumulative effect of the main prefix up to the current step, drawn on the post-setup cube
+      const shown = puzzle.applyMoves(start, moves.slice(0, state.cursor));
       const position = JSON.stringify(shown);
       if (position !== displayedPosition) { displayedPosition = position; displayedRevision = crypto.randomUUID(); }
       renderer.setState(shown);
       renderer.setPlaying(state.playing);
       renderer.setAnalytics(
-        state.tab === "analytics" ? { analysis: puzzle.analyzeEffect(shown) } : null,
+        state.tab === "analytics"
+          ? { analysis: D.analyzeMovesEffect(puzzle, moves.slice(0, state.cursor)) }
+          : null,
       );
     }
     strip(".turns", rawLabels, hasTransform || !state.valid);
@@ -564,7 +578,7 @@ export async function mountWorkspace(
       direction = 1;
       pendingTurn = {index:state.cursor, move:moves[state.cursor]!};
       const done = await renderer.animateTurn(
-        puzzle.applyMoves(puzzle.solvedState(), moves.slice(0, state.cursor)),
+        puzzle.applyMoves(start, moves.slice(0, state.cursor)),
         moves[state.cursor]!,
         300 / D.PLAYBACK_SPEEDS[state.speedIndex]!,
       );

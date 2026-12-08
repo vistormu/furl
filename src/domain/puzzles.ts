@@ -115,6 +115,11 @@ export type PuzzleDefinition = {
   readonly applyMoves: (state: PuzzleState, moves: readonly Move[]) => PuzzleState;
   readonly analyzeEffect: (state: PuzzleState) => PuzzleAnalysis;
   readonly simplifyMoves: (moves: readonly Move[]) => Move[];
+  /**
+   * `applyMoves` without legality checks; present exactly when `checkMove` is. Every turn moves fixed slots, so replaying
+   * from solved gives the slot effect of `moves` from any state in which they are legal (used for analytics after a setup).
+   */
+  readonly applyMovesUnchecked?: (state: PuzzleState, moves: readonly Move[]) => PuzzleState;
   /** optional state-dependent legality of one turn; absent means every turn is always legal. `applyMoves` throws on a blocked turn. */
   readonly checkMove?: (state: PuzzleState, move: Move) => MoveCheck;
   /** move order of a physical family (e.g. 4 for 90° turns, 2 for 180° turns, 5 for pentagonal turns) */
@@ -212,6 +217,15 @@ export function validateMoves(puzzle: PuzzleDefinition, moves: readonly Move[], 
     state = puzzle.applyMoves(state, [move]);
   }
   return {ok: true};
+}
+
+/**
+ * Analytics of `moves` alone: the slot cycles and orientation changes they make from whatever state they start in (for a
+ * sequence with a setup, from the post-setup state). Legality is the caller's concern: a blocked-from-solved turn that is
+ * legal after the setup still has its slot effect measured.
+ */
+export function analyzeMovesEffect(puzzle: PuzzleDefinition, moves: readonly Move[]): PuzzleAnalysis {
+  return puzzle.analyzeEffect((puzzle.applyMovesUnchecked ?? puzzle.applyMoves)(puzzle.solvedState(), moves));
 }
 
 export const getPuzzle = (id: string): PuzzleDefinition | undefined => PUZZLES.find(p => p.id === id);

@@ -374,6 +374,7 @@ export const SUPER_3X3X3: PuzzleDefinition = Object.freeze({
   heroSequence: "U R2 U' R2",
   solvedState: () => SOLVED_SUPER,
   applyMoves: applyMovesSuper,
+  applyMovesUnchecked: (state, moves) => moves.reduce(applyOne, state),
   checkMove: checkMoveSuper,
   analyzeEffect: analyzeEffectSuper,
   simplifyMoves: simplifySuper,

@@ -1,6 +1,9 @@
 export {BUDGETS, formatMove, formatMoves, invertMoves, type Move, type PrimitiveCatalog} from './sequence-types.ts';
 export {CUBE_3X3_CATALOG, CUBE_3X3_FAMILIES} from './catalog.ts';
-export {parseComposerText, type ComposerDefinition, type ParsedComposer} from './composer.ts';
+export {
+  parseComposerText, splitSequenceSections, type ComposerDefinition, type ParsedComposer, type SeparatorRange, type SequenceSections,
+} from './composer.ts';
+export {resolveLibrarySlug, slugifyName, type LibrarySlugResult} from './library-slug.ts';
 export {tokenizeForHighlight, type HighlightKind, type HighlightToken} from './highlight.ts';
 export {
   compileComposerText, compileLibrary, compileSequence, composerSource,
@@ -19,7 +22,7 @@ export {
   switchTab, togglePlay, type PlaybackState, type PlaybackTab,
 } from './playback.ts';
 export {
-  validateMoves, type MoveCheck, type MovesValidation, buildCatalog, CUBE_3X3X3, formatPhysicalMove, formatWorkspaceMove, getMirrorPlane, mirrorMoves, resolveWorkspaceMoves, registerPuzzle, registerPuzzleRenderer, type MirrorPlane, type PuzzleAnalysis, type PuzzleCycle, type PuzzlePieceEffect, type PuzzleRenderer, type PuzzleRendererOptions, type PuzzleState, type StickerMeta, defaultCatalog, expandVirtualMoves, getPuzzle, getView, isPrimitiveSymbol, legalMove, PUZZLES, PUZZLE_CATEGORIES, type PuzzleCategory,
+  analyzeMovesEffect, validateMoves, type MoveCheck, type MovesValidation, buildCatalog, CUBE_3X3X3, formatPhysicalMove, formatWorkspaceMove, getMirrorPlane, mirrorMoves, resolveWorkspaceMoves, registerPuzzle, registerPuzzleRenderer, type MirrorPlane, type PuzzleAnalysis, type PuzzleCycle, type PuzzlePieceEffect, type PuzzleRenderer, type PuzzleRendererOptions, type PuzzleState, type StickerMeta, defaultCatalog, expandVirtualMoves, getPuzzle, getView, isPrimitiveSymbol, legalMove, PUZZLES, PUZZLE_CATEGORIES, type PuzzleCategory,
   type LegalMove, type Primitive, type PuzzleDefinition, type PuzzleView,
 } from './puzzles.ts';
 export {
