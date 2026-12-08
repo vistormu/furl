@@ -68,7 +68,7 @@ describe('embed compilation', () => {
     const mixup = {puzzleId: MIXUP_3X3X3.id, primitives: MIXUP_3X3X3.defaultPrimitives, defaultView: MIXUP_3X3X3.defaultView};
     expect(compileGuideEmbed({index: 0, kind: 'player', source: "m'\n---\nm s"}, mixup, []).ok).toBe(true);
     const blocked = compileGuideEmbed({index: 0, kind: 'player', source: 'm s'}, mixup, []);
-    expect(blocked.ok ? null : blocked.diagnostics[0]).toMatchObject({code: 'blocked-move'});
+    expect(blocked.ok ? null : blocked.diagnostics[0]).toMatchObject({code: 'blocked-move', message: 's is blocked at step 2: an edge blocks the slice'});
   });
 
   test('saved links resolve transitively and report cycles', () => {

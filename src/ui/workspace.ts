@@ -1,5 +1,6 @@
 import {patchWorkspace, registerAgentView} from "../agent/bridge.ts";
 import * as D from "../domain/index.ts";
+import {blockedMoveMessage} from "../domain/puzzles.ts";
 
 /** Cassette transport icons: one 16x16 box, solid fills, so every glyph shares the same weight and optical size. */
 const icon = (shapes: string) =>
@@ -42,12 +43,7 @@ const fresh = (puzzleKey: string): Tab => ({
   text: "",
 });
 
-export function blockedMoveMessage(puzzleId: string, move: string, index: number, reason: string): string {
-  const shortReason = puzzleId === "super-3x3x3"
-    ? reason.replace(/ circle is not aligned:.*$/, " circle not aligned")
-    : puzzleId === "mixup-3x3x3" ? "an edge blocks the slice" : "cut would split a piece";
-  return `${move} is blocked at step ${index + 1}: ${shortReason}`;
-}
+export {blockedMoveMessage};
 
 export type WorkspaceHooks = { setCrumb(text: string): void };
 

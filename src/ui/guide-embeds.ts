@@ -5,6 +5,7 @@ import * as D from '../domain/index.ts';
 import {createLivePool} from '../renderer/pool.ts';
 import type {CameraStep} from '../renderer/index.ts';
 import {diagnosticTitle, escapeHtml as esc} from './helpers.ts';
+import {highlightFurl} from './guide-editor.ts';
 import {createSnapshotter, overlayImage, type Snapshot} from './thumbs.ts';
 
 /** total WebGL contexts a guide may hold: the shared offscreen snapshot renderer plus the live wells */
@@ -52,7 +53,6 @@ function diagnosticHtml(source: string, d: D.GuideEmbedDiagnostic): string {
 type LiveView = {readonly host: HTMLElement; readonly renderer: D.PuzzleRenderer};
 
 type Embed = {
-  readonly box: HTMLElement;
   readonly well: HTMLElement;
   readonly compiled: D.CompiledGuideEmbed & {ok: true};
   readonly start: D.PuzzleState;
@@ -72,8 +72,8 @@ type Embed = {
 export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: readonly D.CompiledGuideEmbed[], ctx: EmbedContext): () => void {
   const pool = createLivePool<Embed>(LIVE_EMBEDS);
   const snapshotter = createSnapshotter();
-  const live: Embed[] = [];
-  const cleanup: (() => void)[] = [];
+  const byWell = new Map<HTMLElement, Embed>();
+  const collapseViewers: (() => void)[] = [];
   const {puzzle, workspace} = ctx;
 
   const shown = (e: Embed) => puzzle!.applyMoves(e.start, e.compiled.moves.slice(0, e.cursor));
@@ -149,25 +149,18 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
     renderer.renderNow();
   };
 
-  placeholders.forEach((host, i) => {
-    const compiled = embeds[i];
-    if (!compiled) return;
-    const box = document.createElement('section');
-    box.className = `box guide-embed embed-${compiled.kind}`;
-    box.setAttribute('aria-label', compiled.kind);
-    box.dataset.embed = String(compiled.index);
-    host.replaceWith(box);
-    const fault = !puzzle
-      ? {code: 'unknown-puzzle' as const, message: 'the linked workspace is not available', start: 0, end: 0}
-      : compiled.ok ? null : compiled.diagnostics[0]!;
-    if (fault) {
-      box.classList.add('is-invalid');
-      box.innerHTML = `<h2>${compiled.kind}</h2><div class="box-body">${diagnosticHtml(compiled.source, fault)}</div>`;
-      return;
-    }
-    if (!compiled.ok) return;
+  // stills are drawn a screen ahead; wells promote to live once a quarter of them is on screen
+  const near = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
+    for (const entry of entries) if (entry.isIntersecting) { const e = byWell.get(entry.target as HTMLElement); if (e) snapshot(e); }
+  }, {rootMargin: '600px 0px'});
+  const seen = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
+    for (const entry of entries) if (entry.isIntersecting) { const e = byWell.get(entry.target as HTMLElement); if (e) promote(e); }
+  }, {threshold: 0.25});
+
+  const mountViewer = (viewer: HTMLElement, compiled: Embed['compiled']) => {
+    const cleanup: (() => void)[] = [];
     const player = compiled.kind === 'player';
-    box.innerHTML = `<h2>${compiled.kind}</h2><div class="box-body">
+    viewer.innerHTML = `
       <div class="cube-well guide-well" aria-label="${player ? 'Cube player' : 'Cube result with analytics'}">${DPAD}</div>
       ${player ? `<div class="controls">
         <button type="button" class="icon" data-action="reset" aria-label="Reset to start">${ICONS.reset}</button>
@@ -182,12 +175,12 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
             D.PLAYBACK_SPEEDS.map((s, k) => `<button type="button" role="option" data-speed-index="${k}" aria-selected="false">${s}×</button>`).join('')}</div></div>
         </div>
       </div>` : ''}
-    </div>`;
-    const well = box.querySelector<HTMLElement>('.guide-well')!;
+    `;
+    const well = viewer.querySelector<HTMLElement>('.guide-well')!;
     well.style.background = workspace.background;
-    const el = <T extends HTMLElement>(s: string) => box.querySelector<T>(s)!;
+    const el = <T extends HTMLElement>(s: string) => viewer.querySelector<T>(s)!;
     const e: Embed = {
-      box, well, compiled, start: puzzle!.applyMoves(puzzle!.solvedState(), compiled.setup),
+      well, compiled, start: puzzle!.applyMoves(puzzle!.solvedState(), compiled.setup),
       cursor: player ? 0 : compiled.moves.length, playing: false, speed: D.PLAYBACK_SPEEDS.indexOf(1), token: 0, live: null, still: null,
       paint() {
         if (!player) return;
@@ -196,11 +189,10 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
         play.innerHTML = e.playing ? ICONS.pause : ICONS.play;
         play.ariaLabel = e.playing ? 'Pause' : 'Play';
         el('.speed-val').textContent = `${D.PLAYBACK_SPEEDS[e.speed]}×`;
-        box.querySelectorAll<HTMLElement>('[data-speed-index]').forEach(o => o.setAttribute('aria-selected', String(Number(o.dataset.speedIndex) === e.speed)));
+        viewer.querySelectorAll<HTMLElement>('[data-speed-index]').forEach(o => o.setAttribute('aria-selected', String(Number(o.dataset.speedIndex) === e.speed)));
       },
     };
     if (e.speed < 0) e.speed = 0;
-    live.push(e);
     const goTo = (cursor: number) => {
       e.token++;
       e.playing = false;
@@ -223,16 +215,16 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
       e.playing = false;
       e.paint();
     };
-    box.addEventListener('pointerdown', () => promote(e));
-    box.addEventListener('focusin', () => promote(e));
-    box.querySelectorAll<HTMLElement>('[data-step]').forEach(b => b.addEventListener('click', () => {
+    viewer.addEventListener('pointerdown', () => promote(e));
+    viewer.addEventListener('focusin', () => promote(e));
+    viewer.querySelectorAll<HTMLElement>('[data-step]').forEach(b => b.addEventListener('click', () => {
       promote(e);
       e.live?.renderer.stepCamera(b.dataset.step as CameraStep);
     }));
     if (player) {
       const menu = el('.speed-menu'), btn = el('.speed-btn');
       const closeMenu = () => { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
-      box.querySelectorAll<HTMLButtonElement>('[data-action]').forEach(b => b.addEventListener('click', () => {
+      viewer.querySelectorAll<HTMLButtonElement>('[data-action]').forEach(b => b.addEventListener('click', () => {
         const action = b.dataset.action;
         if (action === 'play') {
           e.playing = !e.playing;
@@ -249,7 +241,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
         menu.hidden = !menu.hidden;
         btn.setAttribute('aria-expanded', String(!menu.hidden));
       });
-      box.querySelectorAll<HTMLButtonElement>('[data-speed-index]').forEach(o => o.addEventListener('click', ev => {
+      viewer.querySelectorAll<HTMLButtonElement>('[data-speed-index]').forEach(o => o.addEventListener('click', ev => {
         ev.stopPropagation();
         e.speed = Number(o.dataset.speedIndex);
         closeMenu();
@@ -262,30 +254,69 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
       cleanup.push(() => { document.removeEventListener('click', outside); document.removeEventListener('keydown', escape); });
     }
     e.paint();
-  });
+    byWell.set(well, e);
+    near?.observe(well);
+    seen?.observe(well);
+    if (!seen) promote(e);
+    return () => {
+      byWell.delete(well);
+      near?.unobserve(well);
+      seen?.unobserve(well);
+      pool.release(e);
+      e.token++;
+      e.live?.renderer.dispose();
+      viewer.replaceChildren();
+      cleanup.forEach(fn => fn());
+      if (!byWell.size) snapshotter.dispose();
+    };
+  };
 
-  // stills are drawn a screen ahead; wells promote to live once a quarter of them is on screen
-  const byWell = new Map(live.map(e => [e.well, e]));
-  const near = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
-    for (const entry of entries) if (entry.isIntersecting) { const e = byWell.get(entry.target as HTMLElement); if (e) snapshot(e); }
-  }, {rootMargin: '600px 0px'});
-  const seen = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
-    for (const entry of entries) if (entry.isIntersecting) { const e = byWell.get(entry.target as HTMLElement); if (e) promote(e); }
-  }, {threshold: 0.25});
-  for (const e of live) { near?.observe(e.well); seen?.observe(e.well); }
-  if (!near) live.slice(0, LIVE_EMBEDS).forEach(promote);
+  const catalog = puzzle ? D.buildCatalog(puzzle, workspace.primitives) : undefined;
+  placeholders.forEach((host, i) => {
+    const compiled = embeds[i];
+    if (!compiled) return;
+    const box = document.createElement('section');
+    box.className = `box guide-embed embed-${compiled.kind}`;
+    box.setAttribute('aria-label', compiled.kind);
+    box.dataset.embed = String(compiled.index);
+    host.replaceWith(box);
+    const fault = !puzzle
+      ? {code: 'unknown-puzzle' as const, message: 'the linked workspace is not available', start: 0, end: 0}
+      : compiled.ok ? null : compiled.diagnostics[0]!;
+    if (fault) {
+      box.classList.add('is-invalid');
+      box.innerHTML = `<h2>${compiled.kind}</h2><div class="box-body">${diagnosticHtml(compiled.source, fault)}</div>`;
+      return;
+    }
+    if (!compiled.ok) return;
+    box.innerHTML = `<div class="embed-header"><h2>${compiled.kind}</h2>
+      <button type="button" class="embed-toggle" aria-expanded="false" aria-controls="guide-viewer-${i}">show viewer</button></div>
+      <div class="box-body"><div id="guide-viewer-${i}" class="embed-viewer" hidden></div>
+      <pre class="embed-source">${highlightFurl(compiled.source, catalog) || ' '}</pre></div>`;
+    const viewer = box.querySelector<HTMLElement>('.embed-viewer')!;
+    const toggle = box.querySelector('button')!;
+    let unmount: (() => void) | undefined;
+    const collapse = () => {
+      unmount?.();
+      unmount = undefined;
+      viewer.hidden = true;
+      toggle.textContent = 'show viewer';
+      toggle.setAttribute('aria-expanded', 'false');
+    };
+    toggle.addEventListener('click', () => {
+      if (unmount) { collapse(); return; }
+      viewer.hidden = false;
+      unmount = mountViewer(viewer, compiled);
+      toggle.textContent = 'hide viewer';
+      toggle.setAttribute('aria-expanded', 'true');
+    });
+    collapseViewers.push(collapse);
+  });
 
   return () => {
     near?.disconnect();
     seen?.disconnect();
-    for (const e of live) {
-      e.token++;
-      e.live?.renderer.dispose();
-      e.live?.host.remove();
-      e.live = null;
-    }
-    pool.clear();
+    collapseViewers.forEach(collapse => collapse());
     snapshotter.dispose();
-    cleanup.forEach(fn => fn());
   };
 }

@@ -5,7 +5,7 @@ import {parseComposerText} from './composer.ts';
 import {tokenizeForHighlight} from './highlight.ts';
 import {resolveLibrarySlug} from './library-slug.ts';
 import {getPuzzle} from './builtin.ts';
-import {buildCatalog, formatWorkspaceMove, resolveWorkspaceMoves, validateMoves, type Primitive, type PuzzleDefinition} from './puzzles.ts';
+import {blockedMoveMessage, buildCatalog, formatWorkspaceMove, resolveWorkspaceMoves, validateMoves, type Primitive, type PuzzleDefinition} from './puzzles.ts';
 import {compileLibrary, composerSource, type LibraryLink, type SequenceErrorCode, type SequenceSource} from './sequence.ts';
 import type {Move} from './sequence-types.ts';
 
@@ -126,7 +126,7 @@ export function compileGuideEmbed(block: GuideEmbedBlock, workspace: GuideEmbedW
     const inSetup = checked.index < setup.length;
     const step = inSetup ? checked.index : checked.index - setup.length;
     const label = formatWorkspaceMove(workspace.primitives, (inSetup ? result.setup : result.moves)[step]!);
-    return failed([{code: 'blocked-move', message: `${label} is blocked at ${inSetup ? 'setup ' : ''}step ${step + 1}: ${checked.reason}`, start: 0, end: 0}]);
+    return failed([{code: 'blocked-move', message: blockedMoveMessage(puzzle.id, label, step, checked.reason, inSetup ? 'setup ' : ''), start: 0, end: 0}]);
   }
   return {...block, ok: true, setup, moves, labels: result.moves.map(m => formatWorkspaceMove(workspace.primitives, m))};
 }

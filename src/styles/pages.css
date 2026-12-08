@@ -880,16 +880,24 @@ button.danger {
   color: var(--color-navy);
   line-height: 1.2;
 }
-.guide-doc h1 { font-size: 24px; }
-.guide-doc h2 { font-size: 19px; }
-.guide-doc h3 { font-size: 16px; }
-.guide-doc h4, .guide-doc h5, .guide-doc h6 { font-size: 14px; }
+.guide-doc h1 { font-size: 24px; margin: 4px 0; }
+.guide-doc h2 { font-size: 19px; margin: 18px 0 4px; }
+.guide-doc h3 { font-size: 16px; margin: 14px 0 2px; }
+.guide-doc h4, .guide-doc h5, .guide-doc h6 { font-size: 14px; margin: 10px 0 2px; }
+.guide-doc > :first-child { margin-top: 0; }
 .guide-doc a { color: var(--color-link); }
 .guide-doc ul, .guide-doc ol { padding-left: 22px; }
 .guide-doc li + li { margin-top: 2px; }
 .guide-doc li > .guide-embed { margin: 8px 0; }
 .guide-doc blockquote { padding: 4px 12px; border-left: 3px solid var(--color-border-warm); color: var(--color-shade); }
-.guide-doc hr { width: 100%; border: 0; height: 2px; box-shadow: var(--engraved); }
+.guide-doc hr {
+  width: 100%;
+  margin: 8px 0;
+  height: 0;
+  border: 0;
+  border-top: 1px solid var(--color-shade);
+  border-bottom: 1px solid var(--color-white);
+}
 .guide-doc img { max-width: 100%; }
 .guide-doc code { font: 400 12px/18px Cousine, Consolas, monospace; background: var(--color-recess); padding: 0 3px; }
 .guide-doc pre { padding: 8px 10px; background: var(--color-white); box-shadow: var(--sunken); overflow-x: auto; }
@@ -899,14 +907,24 @@ button.danger {
 .guide-doc th { background: var(--color-recess); font-weight: 700; }
 
 /* embeds: furl boxes with coloured header bars */
-.guide-doc .guide-embed h2 { margin: 0; background: var(--sticker-green); color: var(--color-white); font: 700 12px/16px Arimo, Arial, sans-serif; }
-.guide-doc .guide-embed.embed-result h2 { background: #2e5ca8; }
+.guide-embed { --embed-color: var(--sticker-green); }
+.guide-embed.embed-result { --embed-color: #2e5ca8; }
+.guide-doc .guide-embed h2 { margin: 0; background: var(--embed-color); color: var(--color-white); font: 700 12px/16px Arimo, Arial, sans-serif; }
+.embed-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--embed-color);
+  padding-right: 4px;
+}
+.embed-toggle { padding: 2px 8px; font: 700 12px/16px Arimo, Arial, sans-serif; }
+.embed-viewer:not([hidden]) { display: flex; flex-direction: column; gap: 10px; }
 .guide-well { height: 372px; }
 .guide-well canvas { cursor: grab; }
 .guide-well img.well-still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; z-index: 1; }
 .guide-well img.still-overlay { z-index: 2; }
 .embed-error { position: relative; }
-.embed-source {
+.guide-doc .embed-source {
   margin: 0;
   padding: 6px 10px;
   background: var(--color-white);
@@ -923,12 +941,17 @@ button.danger {
 .guide-editor { height: 460px; }
 .guide-editor .highlight, .guide-editor textarea { padding: 10px 12px; font: 400 13px/21px Cousine, Consolas, monospace; }
 .guide-editor .diagnostic { line-height: 21px; top: 10px; right: 12px; }
+.guide-editor .completion { min-width: min(240px, calc(100% - 16px)); }
 .md-heading { color: var(--color-navy); font-weight: 700; }
 .md-fence { color: #0f7a3a; font-weight: 700; }
 .md-fence-plain { color: var(--color-shade); font-weight: 700; }
 .md-separator { color: var(--color-shade); font-weight: 700; }
 .md-code { color: #1e56c5; font-weight: 700; }
 .guide-actions { display: flex; justify-content: flex-end; }
+
+@media (max-width: 600px), (hover: none) and (pointer: coarse) {
+  .guide-editor .highlight, .guide-editor textarea { font-size: 16px; }
+}
 
 @media (max-width: 600px) {
   .guide-well { height: 270px; }
