@@ -1,0 +1,3 @@
+[tools]
+"github:bendlang/bend" = "2.0.40"
+"github:leanprover/lean4" = "4.34.0"
