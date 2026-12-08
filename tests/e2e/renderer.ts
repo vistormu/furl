@@ -182,6 +182,9 @@ export default async function rendererSpec(page: Page, url: string, errors: stri
   assert.deepEqual(locked.focus, ['CORNERS:0', 'CORNERS:1', 'CORNERS:2', 'CORNERS:3']);
   const focused = await svg();
   assert.ok(focused.focusedCores > 0);
+  assert.equal(focused.cycles, 1, 'locking a corner hides the edge cycle');
+  assert.equal(focused.cores, 0, 'locking a piece hides unrelated arrows');
+  assert.deepEqual(focused.rotations, [], 'locking a corner hides centre rotation');
 
   // half turns draw twin arcs
   await page.evaluate(({afterU2, analysisU2}) => { const c = (window as any).cube; c.setSelectedPiece(null); c.setState(afterU2); c.setAnalytics({analysis: analysisU2}); c.renderNow(); }, {afterU2, analysisU2});

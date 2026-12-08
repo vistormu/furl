@@ -79,12 +79,15 @@ export default async function guides(page: Page, url: string, errors: string[], 
 
   const player = page.getByRole('region', {name: 'player', exact: true});
   const result = page.getByRole('region', {name: 'result', exact: true});
-  for (const [embed, source] of [[player, "$sune'\n---\n$sune"], [result, '$sune']] as const) {
-    assert.equal(await embed.getByRole('button', {name: 'show viewer'}).getAttribute('aria-expanded'), 'false');
-    assert.equal(await embed.locator('.embed-source').textContent(), source);
+  for (const embed of [player, result]) {
+    const toggle = embed.getByRole('button', {name: 'Show viewer', exact: true});
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await toggle.getAttribute('title'), 'Show viewer');
+    assert.equal(await toggle.textContent(), '');
+    assert.equal(await embed.locator('.embed-source').textContent(), sune);
     assert.equal(await embed.locator('.guide-well, canvas, .well-still').count(), 0);
   }
-  await player.getByRole('button', {name: 'show viewer'}).click();
+  await player.getByRole('button', {name: 'Show viewer', exact: true}).click();
   const step = player.getByLabel('Playback step');
   const playerWell = player.getByLabel('Cube player');
   await scrollToLiveWell(playerWell);
@@ -97,7 +100,7 @@ export default async function guides(page: Page, url: string, errors: string[], 
     await until(`cube state after ${action}`, () => playerWell.locator('[data-cube]').getAttribute('data-cube'),
       state => !!state && (counter === '00/07' ? state === start : state !== start));
   }
-  await result.getByRole('button', {name: 'show viewer'}).click();
+  await result.getByRole('button', {name: 'Show viewer', exact: true}).click();
   const canvas = result.locator('canvas');
   await scrollToLiveWell(result.getByLabel('Cube result with analytics'));
   const cycleDot = result.locator('g[data-kind="cycle"] circle[r="3.3"]').first();
@@ -112,14 +115,46 @@ export default async function guides(page: Page, url: string, errors: string[], 
       await result.getByRole('heading', {name: 'result'}).hover();
     }
   };
+  const unfocused = result.locator('g[data-kind][data-focused="false"]');
+  assert.ok(await unfocused.count() > 0);
   await selectCycle();
   const focused = result.locator('g[data-kind="cycle"][data-focused="true"]').first();
   await focused.waitFor({state: 'attached'});
+  assert.equal(await unfocused.count(), 0);
   await selectCycle();
   await focused.waitFor({state: 'detached'});
   for (const embed of [player, result]) {
-    await embed.getByRole('button', {name: 'hide viewer'}).click();
-    assert.equal(await embed.getByRole('button', {name: 'show viewer'}).getAttribute('aria-expanded'), 'false');
+    const toggle = embed.getByRole('button', {name: 'Hide viewer', exact: true});
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(await toggle.getAttribute('title'), 'Hide viewer');
+    const strip = embed.locator('.embed-source');
+    const cube = embed.locator('[data-cube]');
+    await scrollToLiveWell(embed.locator('.guide-well'));
+    const end = embed.getByRole('button', {name: 'Go to end'});
+    if (embed === player) await end.click();
+    const baseEnd = await cube.getAttribute('data-cube');
+    const invert = embed.getByRole('button', {name: 'invert', exact: true});
+    await invert.click();
+    assert.equal(await strip.textContent(), "R U2' R' U' R U' R'");
+    if (embed === player) {
+      assert.equal(await step.textContent(), '00/07');
+      assert.equal(await cube.getAttribute('data-cube'), start);
+      await end.click();
+    }
+    const inverseEnd = await cube.getAttribute('data-cube');
+    assert.notEqual(inverseEnd, baseEnd);
+    const mirror = embed.getByRole('combobox', {name: 'Mirror'});
+    assert.deepEqual(await mirror.locator('option').allTextContents(), ['mirror', 'left–right', 'top–bottom', 'front–back']);
+    await mirror.selectOption({label: 'left–right'});
+    assert.equal(await strip.textContent(), "L' U2' L U L' U L");
+    if (embed === player) {
+      assert.equal(await cube.getAttribute('data-cube'), start);
+      await end.click();
+    }
+    assert.notEqual(await cube.getAttribute('data-cube'), inverseEnd);
+    await toggle.click();
+    assert.equal(await strip.textContent(), "L' U2' L U L' U L");
+    assert.equal(await embed.getByRole('button', {name: 'Show viewer', exact: true}).getAttribute('aria-expanded'), 'false');
     assert.equal(await embed.locator('.guide-well, canvas, .well-still').count(), 0);
     assert.ok(await embed.locator('.embed-source').isVisible());
   }
@@ -169,15 +204,45 @@ export default async function guides(page: Page, url: string, errors: string[], 
   await guidesLink.click();
   await card.click();
   await app.tab('edit').click();
+  await editor.fill("# Simplify guide\n\n```player\nU\n---\nR R'\n```\n\n```result\nU\n---\nR R'\n```");
+  await app.tab('read').click();
+  const viewport = page.viewportSize()!;
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({width, height: viewport.height});
+    for (const embed of [player, result]) {
+      await embed.getByRole('button', {name: 'Show viewer', exact: true}).click();
+      const well = embed.locator('.guide-well');
+      await scrollToLiveWell(well);
+      const cube = well.locator('[data-cube]');
+      const setup = await cube.getAttribute('data-cube');
+      const simplify = embed.getByRole('button', {name: 'simplify', exact: true});
+      if (embed === player) {
+        await embed.getByRole('button', {name: 'Next turn'}).click();
+        assert.notEqual(await cube.getAttribute('data-cube'), setup);
+      }
+      await simplify.click();
+      assert.equal(await simplify.getAttribute('aria-pressed'), 'true');
+      assert.equal(await embed.locator('.embed-source').textContent(), '(empty)');
+      assert.equal(await cube.getAttribute('data-cube'), setup);
+      if (embed === player) assert.equal(await step.textContent(), '00/00');
+      assert.ok(await embed.evaluate(element => element.scrollWidth <= element.clientWidth), 'embed fits its box');
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'guide fits the viewport');
+      await simplify.click();
+      assert.equal(await embed.locator('.embed-source').textContent(), "R R'");
+      await embed.getByRole('button', {name: 'Hide viewer', exact: true}).click();
+    }
+  }
+  await page.setViewportSize(viewport);
+  await app.tab('edit').click();
   const blocks = Array.from({length: 18}, (_, i) => `\n## Example ${i + 1}\n\n\`\`\`${i % 2 ? 'result' : 'player'}\n$sune\n\`\`\`\n`).join('');
   await editor.fill('# Long guide\n' + blocks);
   await app.tab('read').click();
   const wells = page.locator('.guide-well');
-  const toggles = page.getByRole('button', {name: 'show viewer'});
+  const toggles = page.getByRole('button', {name: 'Show viewer', exact: true});
   await until('all 18 embeds start collapsed', () => toggles.count(), count => count === 18);
   assert.equal(await wells.count(), 0);
   const embeds = page.locator('.guide-embed');
-  for (let i = 0; i < 18; i++) await embeds.nth(i).getByRole('button', {name: 'show viewer'}).click();
+  for (let i = 0; i < 18; i++) await embeds.nth(i).getByRole('button', {name: 'Show viewer', exact: true}).click();
   assert.equal(await wells.count(), 18);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'guide fits the viewport');
   for (const i of [...Array.from({length: 18}, (_, index) => index), 0]) {

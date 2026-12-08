@@ -498,7 +498,11 @@ export class CubeRenderer {
   private drawOverlay(focus: ReadonlySet<PieceId>) {
     const project = projector(this.camera, this.width, this.height);
     const camera = this.camera.position;
-    this.overlay.innerHTML = this.analytics && overlayVisible(this.analytics, !!this.turn, this.playing) ? itemsToSvg(computeOverlay(this.analytics.analysis, focus, camera), project) : '';
+    this.overlay.innerHTML =
+      this.analytics && overlayVisible(this.analytics, !!this.turn, this.playing)
+        ? itemsToSvg(computeOverlay(this.analytics.analysis, focus, camera)
+          .filter(item => !this.selected || focus.size === 0 || item.focused), project)
+        : '';
   }
 
   // ---- pointer input -----------------------------------------------------

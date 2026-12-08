@@ -5,7 +5,6 @@ import * as D from '../domain/index.ts';
 import {createLivePool} from '../renderer/pool.ts';
 import type {CameraStep} from '../renderer/index.ts';
 import {diagnosticTitle, escapeHtml as esc} from './helpers.ts';
-import {highlightFurl} from './guide-editor.ts';
 import {createSnapshotter, overlayImage, type Snapshot} from './thumbs.ts';
 
 /** total WebGL contexts a guide may hold: the shared offscreen snapshot renderer plus the live wells */
@@ -15,6 +14,7 @@ export const LIVE_EMBEDS = WEBGL_BUDGET - 1;
 const icon = (shapes: string) =>
   `<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true" focusable="false">${shapes}</svg>`;
 const ICONS = {
+  viewer: icon('<path d="m3 6 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.5"/>'),
   reset: icon('<rect x="2" y="3" width="2.5" height="10"/><path d="M14 3v10L5.5 8z"/>'),
   previous: icon('<path d="M11 3v10L2 8z"/><rect x="11.5" y="3" width="2.5" height="10"/>'),
   play: icon('<path d="M4 2.5v11L13.5 8z"/>'),
@@ -52,9 +52,13 @@ function diagnosticHtml(source: string, d: D.GuideEmbedDiagnostic): string {
 
 type LiveView = {readonly host: HTMLElement; readonly renderer: D.PuzzleRenderer};
 
+type Transform = {inverse: boolean; mirror: string; simplified: boolean};
+type EmbedSequence = {transform: Transform; moves: D.Move[]};
+
 type Embed = {
   readonly well: HTMLElement;
-  readonly compiled: D.CompiledGuideEmbed & {ok: true};
+  readonly kind: D.GuideEmbedKind;
+  readonly sequence: EmbedSequence;
   readonly start: D.PuzzleState;
   cursor: number;
   playing: boolean;
@@ -76,8 +80,8 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
   const collapseViewers: (() => void)[] = [];
   const {puzzle, workspace} = ctx;
 
-  const shown = (e: Embed) => puzzle!.applyMoves(e.start, e.compiled.moves.slice(0, e.cursor));
-  const analysis = (e: Embed) => e.compiled.kind === 'result' ? D.analyzeMovesEffect(puzzle!, e.compiled.moves) : null;
+  const shown = (e: Embed) => puzzle!.applyMoves(e.start, e.sequence.moves.slice(0, e.cursor));
+  const analysis = (e: Embed) => e.kind === 'result' ? D.analyzeMovesEffect(puzzle!, e.sequence.moves) : null;
 
   const showStill = (e: Embed) => {
     e.well.querySelectorAll('img.well-still').forEach(img => img.remove());
@@ -143,7 +147,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
     const {renderer} = e.live;
     renderer.setState(shown(e));
     renderer.setCameraView(D.getView(puzzle!, workspace.defaultView).direction);
-    renderer.setAnalytics(e.compiled.kind === 'result' ? {analysis: analysis(e)!} : null);
+    renderer.setAnalytics(e.kind === 'result' ? {analysis: analysis(e)!} : null);
     e.well.querySelectorAll('img.well-still').forEach(img => img.remove());
     e.well.classList.add('is-live');
     renderer.renderNow();
@@ -157,7 +161,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
     for (const entry of entries) if (entry.isIntersecting) { const e = byWell.get(entry.target as HTMLElement); if (e) promote(e); }
   }, {threshold: 0.25});
 
-  const mountViewer = (viewer: HTMLElement, compiled: Embed['compiled']) => {
+  const mountViewer = (viewer: HTMLElement, compiled: D.CompiledGuideEmbed & {ok: true}, sequence: EmbedSequence, paintMoves: (labels: string[]) => void) => {
     const cleanup: (() => void)[] = [];
     const player = compiled.kind === 'player';
     viewer.innerHTML = `
@@ -175,16 +179,25 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
             D.PLAYBACK_SPEEDS.map((s, k) => `<button type="button" role="option" data-speed-index="${k}" aria-selected="false">${s}×</button>`).join('')}</div></div>
         </div>
       </div>` : ''}
+      <div class="embed-transforms" role="group" aria-label="Sequence transforms">
+        <button type="button" class="embed-invert">invert</button>
+        ${puzzle!.mirrorPlanes.length ? `<select class="embed-mirror" aria-label="Mirror">
+          <option value="">mirror</option>
+          ${puzzle!.mirrorPlanes.map(plane => `<option value="${esc(plane.id)}">${esc(plane.label)}</option>`).join('')}
+        </select>` : ''}
+        <button type="button" class="embed-simplify">simplify</button>
+        <span class="embed-message" role="status" hidden></span>
+      </div>
     `;
     const well = viewer.querySelector<HTMLElement>('.guide-well')!;
     well.style.background = workspace.background;
     const el = <T extends HTMLElement>(s: string) => viewer.querySelector<T>(s)!;
     const e: Embed = {
-      well, compiled, start: puzzle!.applyMoves(puzzle!.solvedState(), compiled.setup),
-      cursor: player ? 0 : compiled.moves.length, playing: false, speed: D.PLAYBACK_SPEEDS.indexOf(1), token: 0, live: null, still: null,
+      well, kind: compiled.kind, sequence, start: puzzle!.applyMoves(puzzle!.solvedState(), compiled.setup),
+      cursor: player ? 0 : sequence.moves.length, playing: false, speed: D.PLAYBACK_SPEEDS.indexOf(1), token: 0, live: null, still: null,
       paint() {
         if (!player) return;
-        el('output').textContent = `${pad(e.cursor)}/${pad(compiled.moves.length)}`;
+        el('output').textContent = `${pad(e.cursor)}/${pad(sequence.moves.length)}`;
         const play = el('[data-action="play"]');
         play.innerHTML = e.playing ? ICONS.pause : ICONS.play;
         play.ariaLabel = e.playing ? 'Pause' : 'Play';
@@ -196,7 +209,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
     const goTo = (cursor: number) => {
       e.token++;
       e.playing = false;
-      e.cursor = Math.max(0, Math.min(compiled.moves.length, cursor));
+      e.cursor = Math.max(0, Math.min(sequence.moves.length, cursor));
       if (e.live) e.live.renderer.setState(shown(e));
       else { e.still = null; snapshot(e); }
       e.paint();
@@ -205,9 +218,9 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
       promote(e);
       const token = ++e.token;
       const renderer = e.live?.renderer;
-      if (e.cursor >= compiled.moves.length) { e.cursor = 0; renderer?.setState(shown(e)); }
-      while (e.playing && token === e.token && renderer && e.cursor < compiled.moves.length) {
-        const done = await renderer.animateTurn(shown(e), compiled.moves[e.cursor]!, 300 / D.PLAYBACK_SPEEDS[e.speed]!);
+      if (e.cursor >= sequence.moves.length) { e.cursor = 0; renderer?.setState(shown(e)); }
+      while (e.playing && token === e.token && renderer && e.cursor < sequence.moves.length) {
+        const done = await renderer.animateTurn(shown(e), sequence.moves[e.cursor]!, 300 / D.PLAYBACK_SPEEDS[e.speed]!);
         if (!done || token !== e.token) return;
         e.cursor++;
         e.paint();
@@ -215,8 +228,50 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
       e.playing = false;
       e.paint();
     };
-    viewer.addEventListener('pointerdown', () => promote(e));
-    viewer.addEventListener('focusin', () => promote(e));
+    const invert = el<HTMLButtonElement>('.embed-invert');
+    const mirror = viewer.querySelector<HTMLSelectElement>('.embed-mirror');
+    const simplify = el<HTMLButtonElement>('.embed-simplify');
+    const notice = el('.embed-message');
+    const paintTransform = () => {
+      invert.setAttribute('aria-pressed', String(sequence.transform.inverse));
+      if (mirror) mirror.value = sequence.transform.mirror;
+      simplify.setAttribute('aria-pressed', String(sequence.transform.simplified));
+    };
+    const transform = (next: Transform) => {
+      const definition = puzzle!;
+      const {defaultView, primitives} = workspace;
+      let moves = next.inverse ? D.invertMoves(compiled.moves) : compiled.moves;
+      if (next.mirror) {
+        const relative = moves.map(move => definition.unmapMoveForView(defaultView, move));
+        moves = D.mirrorMoves(definition, next.mirror, relative).map(move => definition.mapMoveForView(defaultView, move));
+      }
+      const legal = D.validateMoves(definition, moves, e.start).ok;
+      if (legal && next.simplified) moves = definition.simplifyMoves(moves);
+      if (!legal || (next.simplified && !D.validateMoves(definition, moves, e.start).ok)) {
+        notice.textContent = 'a turn is blocked after setup';
+        notice.hidden = false;
+        paintTransform();
+        return;
+      }
+
+      notice.hidden = true;
+      sequence.transform = next;
+      sequence.moves = moves;
+      paintTransform();
+      paintMoves(next.inverse || next.mirror || next.simplified
+        ? moves.map(move => D.formatPhysicalMove(definition, primitives, defaultView, move))
+        : compiled.labels);
+      if (!player && e.live) {
+        e.live.renderer.resetInteraction();
+        e.live.renderer.setAnalytics({analysis: analysis(e)!});
+      }
+      goTo(player ? 0 : moves.length);
+    };
+    invert.addEventListener('click', () => transform({...sequence.transform, inverse: !sequence.transform.inverse}));
+    mirror?.addEventListener('change', () => transform({...sequence.transform, mirror: mirror.value}));
+    simplify.addEventListener('click', () => transform({...sequence.transform, simplified: !sequence.transform.simplified}));
+    paintTransform();
+    well.addEventListener('pointerdown', () => promote(e));
     viewer.querySelectorAll<HTMLElement>('[data-step]').forEach(b => b.addEventListener('click', () => {
       promote(e);
       e.live?.renderer.stepCamera(b.dataset.step as CameraStep);
@@ -225,6 +280,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
       const menu = el('.speed-menu'), btn = el('.speed-btn');
       const closeMenu = () => { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
       viewer.querySelectorAll<HTMLButtonElement>('[data-action]').forEach(b => b.addEventListener('click', () => {
+        promote(e);
         const action = b.dataset.action;
         if (action === 'play') {
           e.playing = !e.playing;
@@ -234,7 +290,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
           if (e.playing) void run();
           return;
         }
-        goTo(action === 'reset' ? 0 : action === 'previous' ? e.cursor - 1 : action === 'next' ? e.cursor + 1 : compiled.moves.length);
+        goTo(action === 'reset' ? 0 : action === 'previous' ? e.cursor - 1 : action === 'next' ? e.cursor + 1 : sequence.moves.length);
       }));
       btn.addEventListener('click', ev => {
         ev.stopPropagation();
@@ -271,7 +327,6 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
     };
   };
 
-  const catalog = puzzle ? D.buildCatalog(puzzle, workspace.primitives) : undefined;
   placeholders.forEach((host, i) => {
     const compiled = embeds[i];
     if (!compiled) return;
@@ -290,25 +345,36 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
     }
     if (!compiled.ok) return;
     box.innerHTML = `<div class="embed-header"><h2>${compiled.kind}</h2>
-      <button type="button" class="embed-toggle" aria-expanded="false" aria-controls="guide-viewer-${i}">show viewer</button></div>
+      <button type="button" class="embed-toggle" aria-controls="guide-viewer-${i}">${ICONS.viewer}</button></div>
       <div class="box-body"><div id="guide-viewer-${i}" class="embed-viewer" hidden></div>
-      <pre class="embed-source">${highlightFurl(compiled.source, catalog) || ' '}</pre></div>`;
+      <pre class="embed-source"></pre></div>`;
     const viewer = box.querySelector<HTMLElement>('.embed-viewer')!;
     const toggle = box.querySelector('button')!;
+    const strip = box.querySelector<HTMLElement>('.embed-source')!;
+    const sequence: EmbedSequence = {transform: {inverse: false, mirror: '', simplified: false}, moves: compiled.moves};
+    const paintMoves = (labels: string[]) => {
+      strip.textContent = labels.length ? labels.join(' ') : '(empty)';
+      strip.classList.toggle('is-empty', labels.length === 0);
+    };
+    const paintToggle = (expanded: boolean) => {
+      toggle.setAttribute('aria-expanded', String(expanded));
+      toggle.title = expanded ? 'Hide viewer' : 'Show viewer';
+      toggle.setAttribute('aria-label', toggle.title);
+    };
+    paintMoves(compiled.labels);
+    paintToggle(false);
     let unmount: (() => void) | undefined;
     const collapse = () => {
       unmount?.();
       unmount = undefined;
       viewer.hidden = true;
-      toggle.textContent = 'show viewer';
-      toggle.setAttribute('aria-expanded', 'false');
+      paintToggle(false);
     };
     toggle.addEventListener('click', () => {
       if (unmount) { collapse(); return; }
       viewer.hidden = false;
-      unmount = mountViewer(viewer, compiled);
-      toggle.textContent = 'hide viewer';
-      toggle.setAttribute('aria-expanded', 'true');
+      unmount = mountViewer(viewer, compiled, sequence, paintMoves);
+      paintToggle(true);
     });
     collapseViewers.push(collapse);
   });
