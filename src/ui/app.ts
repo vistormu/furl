@@ -59,7 +59,7 @@ const TABS = [
 const activeTab = (route: Route) =>
   route.name === 'home' ? 'home' : route.name === 'puzzles' || route.name === 'setup' ? 'puzzles'
   : route.name === 'collection' || route.name === 'workspace' || route.name === 'settings' ? 'collection'
-  : route.name === 'guides' || route.name === 'guide' ? 'guides' : '';
+  : route.name === 'guides' || route.name === 'guide' ? 'guides' : route.name === 'agents' ? 'agents' : '';
 
 const esc = (text: string) => text.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!);
 
@@ -83,7 +83,8 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
       <div class="stickers" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
       <nav class="nav-bar" aria-label="Main navigation">
         ${TABS.map(t => `<a href="${t.href}" class="nav-item" data-link data-tab="${t.id}"><span class="nav-icon" aria-hidden="true">${NAV_ICONS[t.id]}</span><span>${t.label}</span></a>`).join('')}
-        <a href="${GITHUB_URL}" class="nav-item nav-github" aria-label="GitHub" target="_blank" rel="noopener noreferrer"><span class="nav-icon" aria-hidden="true">${NAV_ICONS.github}</span></a>
+        <a href="/agents" class="nav-item nav-agents" data-link data-tab="agents" aria-label="agents" title="agents"><span class="nav-icon" aria-hidden="true">${NAV_ICONS.agents}</span></a>
+        <a href="${GITHUB_URL}" class="nav-item nav-github" aria-label="GitHub" title="GitHub" target="_blank" rel="noopener noreferrer"><span class="nav-icon" aria-hidden="true">${NAV_ICONS.github}</span></a>
       </nav>
       <div class="breadcrumb" aria-label="Breadcrumb"></div>
       <main id="view"></main>

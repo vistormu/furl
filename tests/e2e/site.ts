@@ -20,12 +20,23 @@ async function homePage(page: Page, url: string) {
   await go(page, url, '');
   assert.equal(await page.getByRole('heading', {level: 1}).textContent(), 'explore twisty-puzzle algorithms before trying them by hand');
   assert.equal(await crumbs(page), 'you are here: furl » home');
-  // five tabs (agents is top-level since issue 0015), each with its own svg icon, the current one marked
-  const tabs = await nav(page).getByRole('link').evaluateAll(els => els.map(e => ({text: e.textContent!.trim(), svg: e.querySelectorAll('svg').length, href: e.getAttribute('href'), current: e.getAttribute('aria-current')})));
-  assert.deepEqual(tabs.map(t => t.text), ['home', 'puzzles', 'collection', 'agents', 'github']);
+  // Labeled navigation and right-aligned icon links, each with its own svg icon.
+  const tabs = await nav(page).getByRole('link').evaluateAll(els => els.map(e => ({text: e.textContent!.trim(), svg: e.querySelectorAll('svg').length, href: e.getAttribute('href'), label: e.getAttribute('aria-label'), title: e.getAttribute('title'), current: e.getAttribute('aria-current')})));
+  assert.deepEqual(tabs.map(t => t.text), ['home', 'puzzles', 'collection', 'guides', '', '']);
   assert.ok(tabs.every(t => t.svg === 1), 'each tab has its own icon');
   assert.equal(tabs[0]!.current, 'page');
-  assert.equal(tabs[4]!.href, 'https://github.com/vistormu/furl');
+  assert.deepEqual([tabs[4]!.href, tabs[4]!.label, tabs[4]!.title], ['/agents', 'agents', 'agents']);
+  assert.deepEqual([tabs[5]!.href, tabs[5]!.label, tabs[5]!.title], ['https://github.com/vistormu/furl', 'GitHub', 'GitHub']);
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({width: 390, height: 844});
+  const bounds = await nav(page).getByRole('link').evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return {left:r.left, right:r.right, top:r.top, bottom:r.bottom}; }));
+  assert.ok(bounds.every(r => r.left >= 0 && r.right <= 390 && r.top === bounds[0]!.top && r.bottom === bounds[0]!.bottom), 'mobile nav fits on one row');
+  await page.setViewportSize(viewport);
+  await nav(page).getByRole('link', {name:'guides'}).click();
+  assert.equal(await nav(page).getByRole('link', {name:'guides'}).getAttribute('aria-current'), 'page');
+  await nav(page).getByRole('link', {name:'agents'}).click();
+  assert.equal(await nav(page).getByRole('link', {name:'agents'}).getAttribute('aria-current'), 'page');
+  await go(page, url, '');
   assert.equal(await nav(page).getByRole('link', {name: 'home'}).evaluate(e => getComputedStyle(e).backgroundColor), 'rgb(255, 215, 0)', 'active tab is yellow');
   // sections of the portal
   for (const name of ['welcome to furl', 'what furl does', 'sequence notation', 'news', 'specs', 'visitors'])

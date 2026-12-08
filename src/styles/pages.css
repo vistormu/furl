@@ -826,13 +826,13 @@ button.danger {
 
 .box.guides h2 { background: var(--sticker-green); }
 .guides-actions { gap: 8px; }
-.guides-actions select { max-width: 50%; }
 .guides .tile-name { white-space: normal; overflow-wrap: anywhere; }
 .guides .tile-tag { max-width: 100%; overflow-wrap: anywhere; }
 @media (max-width: 600px) {
   .guides .tile-row { align-items: flex-start; flex-direction: column; }
 }
 .guides-actions select {
+  max-width: 50%;
   appearance: auto;
   padding: 0 8px;
   min-height: 28px;

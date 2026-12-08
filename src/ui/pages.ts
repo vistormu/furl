@@ -182,6 +182,8 @@ export function mountNotFound(ctx: PageContext): Page {
   ctx.root.innerHTML = `<section class="box" aria-label="not found"><h2>not found</h2><div class="box-body"><p><a href="/" data-link>back to home</a></p></div></section>`;
 }
 
+let selectedGuideWorkspace = '';
+
 export function mountGuides(ctx: PageContext): Page {
   const workspaces = loadWorkspaces();
   ctx.root.innerHTML = `<section class="box guides" aria-label="guides"><h2>guides</h2><div class="box-body"><div class="grid"></div><div class="guides-empty"></div><div class="grid-actions guides-actions"></div></div></section>`;
@@ -203,6 +205,8 @@ export function mountGuides(ctx: PageContext): Page {
   if (!grid.children.length) empty.textContent = 'no guides yet.';
   const select = document.createElement('select'); select.setAttribute('aria-label', 'workspace');
   for (const workspace of workspaces) { const option = document.createElement('option'); option.value = workspace.id; option.textContent = workspace.name; select.append(option); }
+  if (workspaces.some(workspace => workspace.id === selectedGuideWorkspace)) select.value = selectedGuideWorkspace;
+  select.addEventListener('change', () => { selectedGuideWorkspace = select.value; });
   const button = document.createElement('button'); button.className = 'btn primary'; button.textContent = '+ new guide';
   button.addEventListener('click', () => { button.disabled = true; void createGuide(select.value, '# untitled\n\n').then(guide => ctx.navigate(`/guides/${guide.id}?edit=1`)).catch(() => { button.disabled = false; ctx.banner.error('local guide save failed'); }); });
   actions.append(select, button);
