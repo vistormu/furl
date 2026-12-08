@@ -2,12 +2,12 @@ import {mountAgentsPanel} from '../agent/panel.ts';
 import {startAgentBridge} from '../agent/bridge.ts';
 import furlCubeSvg from '../assets/furl-cube.svg?raw';
 import furlWordmarkSvg from '../assets/furl-wordmark.svg?raw';
-import {StorageClient, bindWorkspaces, ensureLegacyWorkspaces, getWorkspace, onWorkspacesChanged} from '../storage/index.ts';
+import {StorageClient, bindWorkspaces, bindGuides, ensureLegacyWorkspaces, getWorkspace, getGuide, guideTitleFromBody, onGuidesChanged, onWorkspacesChanged} from '../storage/index.ts';
 import * as D from '../domain/index.ts';
 import {NAV_ICONS} from './icons.ts';
 import {version} from '../../package.json';
 import {GITHUB_URL} from './links.ts';
-import {mountHome, mountPuzzles, mountCollection, mountNotFound} from './pages.ts';
+import {mountHome, mountPuzzles, mountCollection, mountGuides, mountNotFound} from './pages.ts';
 import {mountSettings} from './settings.ts';
 import {createBanner, type NoticeBanner} from './undo.ts';
 import {mountWorkspace} from './workspace.ts';
@@ -33,7 +33,7 @@ export type Page = {dispose(): void} | (() => void) | void;
 type Route =
   | {name: 'home'} | {name: 'puzzles'} | {name: 'collection'} | {name: 'agents'}
   | {name: 'setup'; puzzleId: string} | {name: 'workspace'; id: string} | {name: 'settings'; id: string}
-  | {name: 'missing'};
+  | {name: 'guides'} | {name: 'guide'; id: string} | {name: 'missing'};
 
 export function parseRoute(path: string): Route {
   const parts = path.replace(/\/+$/, '').split('/').slice(1).map(decodeURIComponent);
@@ -42,6 +42,8 @@ export function parseRoute(path: string): Route {
   if (a === 'puzzles' && parts.length === 1) return {name: 'puzzles'};
   if (a === 'puzzles' && c === 'setup' && parts.length === 3) return {name: 'setup', puzzleId: b!};
   if (a === 'collection' && parts.length === 1) return {name: 'collection'};
+  if (a === 'guides' && parts.length === 1) return {name: 'guides'};
+  if (a === 'guides' && b && parts.length === 2) return {name: 'guide', id: b};
   if (a === 'agents' && parts.length === 1) return {name: 'agents'};
   if (a === 'workspace' && b && parts.length === 2) return {name: 'workspace', id: b};
   if (a === 'workspace' && b && c === 'settings' && parts.length === 3) return {name: 'settings', id: b};
@@ -52,12 +54,12 @@ const TABS = [
   {id: 'home', label: 'home', href: '/'},
   {id: 'puzzles', label: 'puzzles', href: '/puzzles'},
   {id: 'collection', label: 'collection', href: '/collection'},
-  {id: 'agents', label: 'agents', href: '/agents'},
+  {id: 'guides', label: 'guides', href: '/guides'},
 ] as const;
 const activeTab = (route: Route) =>
   route.name === 'home' ? 'home' : route.name === 'puzzles' || route.name === 'setup' ? 'puzzles'
   : route.name === 'collection' || route.name === 'workspace' || route.name === 'settings' ? 'collection'
-  : route.name === 'agents' ? 'agents' : '';
+  : route.name === 'guides' || route.name === 'guide' ? 'guides' : '';
 
 const esc = (text: string) => text.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!);
 
@@ -81,7 +83,7 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
       <div class="stickers" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
       <nav class="nav-bar" aria-label="Main navigation">
         ${TABS.map(t => `<a href="${t.href}" class="nav-item" data-link data-tab="${t.id}"><span class="nav-icon" aria-hidden="true">${NAV_ICONS[t.id]}</span><span>${t.label}</span></a>`).join('')}
-        <a href="${GITHUB_URL}" class="nav-item" target="_blank" rel="noopener noreferrer"><span class="nav-icon" aria-hidden="true">${NAV_ICONS.github}</span><span>github</span></a>
+        <a href="${GITHUB_URL}" class="nav-item nav-github" aria-label="GitHub" target="_blank" rel="noopener noreferrer"><span class="nav-icon" aria-hidden="true">${NAV_ICONS.github}</span></a>
       </nav>
       <div class="breadcrumb" aria-label="Breadcrumb"></div>
       <main id="view"></main>
@@ -138,7 +140,7 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
       if (tab.dataset.tab === activeTab(route)) tab.setAttribute('aria-current', 'page');
       else tab.removeAttribute('aria-current');
     }
-    let page: Page;
+    let page: Page = undefined;
     const furl: Crumb = {text: 'furl', href: '/'};
     try {
     switch (route.name) {
@@ -154,6 +156,20 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
         setCrumbs([furl, {text: 'collection'}]);
         page = await mountCollection(ctx);
         break;
+      case 'guides':
+        setCrumbs([furl, {text: 'guides'}]);
+        page = mountGuides(ctx);
+        break;
+      case 'guide': {
+        const guide = getGuide(route.id);
+        if (!guide) { setCrumbs([furl, {text: 'guides', href: '/guides'}, {text: 'not found'}]); page = mountNotFound(ctx); break; }
+        const title = guideTitleFromBody(guide.body) ?? 'untitled';
+        setCrumbs([furl, {text: 'guides', href: '/guides'}, {text: title}]);
+        const heading = document.createElement('h1'); heading.textContent = title;
+        const back = document.createElement('a'); back.href = '/guides'; back.dataset.link = ''; back.textContent = '« guides';
+        main.append(heading, back);
+        break;
+      }
       case 'agents':
         setCrumbs([furl, {text: 'agents'}]);
         page = mountAgents(ctx);
@@ -218,11 +234,13 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
   });
   window.addEventListener('popstate', () => void render());
   bindWorkspaces(storage);
+  bindGuides(storage);
+  onGuidesChanged(() => { if (parseRoute(location.pathname).name === 'guides') void render(); });
   storage.onWorkspaceWriteFailed = () => banner.error('local workspace save failed');
   window.addEventListener('focus', () => void storage.sync());
   onWorkspacesChanged(() => {
     const route = parseRoute(location.pathname);
-    if (route.name === 'collection') void render();
+    if (route.name === 'collection' || route.name === 'guides') void render();
     else if (route.name === 'workspace' || route.name === 'settings') {
       const exists = !!getWorkspace(route.id);
       const mounted = !!main.querySelector('.sequences, .workspace-box');

@@ -1434,3 +1434,10 @@ textarea {
   .editor-wrap .highlight, .editor-wrap textarea { height: calc(100% - 22px); }
   .diagnostic { top: auto !important; bottom: 0; max-width: none; font-size: 12px; line-height: 22px; }
 }
+
+.nav-github { margin-left: auto; }
+.nav-github::before { display: none; }
+@media (max-width: 600px) {
+  .nav-bar { display: flex; height: 33px; }
+  .nav-item { height: 33px; padding: 0 7px; flex-direction: row; gap: 4px; }
+}
