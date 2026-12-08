@@ -74,12 +74,21 @@ export default async function offline(page: Page, url: string, errors: string[])
   });
   await page.addInitScript(() => {
     let requested = false;
-    Object.defineProperty(navigator.storage, 'persist', {
-      value: async () => {
-        requested = true;
-        throw new Error('test persistence rejection');
-      },
-    });
+    const persist = async () => {
+      requested = true;
+      throw new Error('test persistence rejection');
+    };
+    const original = navigator.storage;
+    const wrapped = original
+      ? new Proxy(original, {
+          get(target, prop, receiver) {
+            if (prop === 'persist') return persist;
+            const value = Reflect.get(target, prop, receiver);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        })
+      : {persist};
+    Object.defineProperty(navigator, 'storage', {configurable: true, value: wrapped});
     Object.defineProperty(window, 'storagePersistenceRequested', {get: () => requested});
   });
 
