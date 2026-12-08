@@ -4,7 +4,7 @@ import {storageFixture} from './storage-fixture';
 import {createServer} from '../../server/index';
 import {strict as assert} from 'node:assert';
 import {Database} from 'bun:sqlite';
-import {mkdtemp} from 'node:fs/promises';
+import {mkdtemp, readdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {Store} from '../../server/store';
@@ -148,6 +148,57 @@ test('unexpected write failure rolls back the full mixed-table batch', () => {
     assert.deepEqual(store.sync({since:0, ops:[]}), {rev:0,epoch:store.epoch,changes:[],rejected:[]});
     assert.equal(store.sync({since:0, ops}).rev, 2);
   } finally { store.close(); }
+});
+
+test('an explicitly stale epoch resets at any checkpoint; a baseline without an epoch keeps tombstones', () => {
+  const store = new Store(':memory:'), a = entry();
+  try {
+    store.mutate(put(a));
+    store.mutate(remove(a));
+    const live = workspacePut();
+    store.sync({since:0, ops:[live]});
+    const baseline = store.sync({since:0, ops:[]});
+    assert.equal(baseline.reset, undefined);
+    assert.ok(baseline.changes.some(c => c.table === 'records' && c.deleted), 'baseline lost its tombstone');
+    const stale = store.sync({since:0, epoch:'old', ops:[]});
+    assert.equal(stale.reset, true);
+    assert.deepEqual(stale.changes.map(c => c.id), [live.rowId]);
+    assert.equal(store.sync({since:0, epoch:store.epoch, ops:[]}).reset, undefined);
+  } finally { store.close(); }
+});
+
+test('a client requesting a baseline omits its epoch', async () => {
+  const fixture = storageFixture(), server = createServer('dist');
+  const realFetch = globalThis.fetch, bodies: {since:number; epoch?:string}[] = [];
+  globalThis.fetch = Object.assign(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    if (String(input).endsWith('/api/sync')) bodies.push(JSON.parse(String(init?.body)));
+    return realFetch(input, init);
+  }, realFetch);
+  const client = await new StorageClient('baseline-epoch', server.url.origin, false).open();
+  try {
+    assert.deepEqual(await client.sync(), {synced:true});
+    assert.deepEqual(await client.sync(), {synced:true});
+    assert.equal(bodies[0]!.epoch, undefined);
+    assert.equal(bodies[1]!.epoch, (await client.read()).serverEpoch);
+  } finally { globalThis.fetch = realFetch; client.close(); await server.stop(true); fixture.restore(); }
+});
+
+test('restore publishes atomically: a failure leaves no staging file and an existing destination is kept', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'furl-restore-atomic-')), source = join(dir, 's.db'), backup = join(dir, 'b.db'), dest = join(dir, 'live.db');
+  const s = new Store(source); s.recordVisit(); s.close();
+  backupDatabase(source, backup);
+  await Bun.write(dest, 'keep me');
+  assert.throws(() => restoreDatabase(backup, dest), /already exists/);
+  assert.equal(await Bun.file(dest).text(), 'keep me');
+  const bad = join(dir, 'bad.db');
+  await Bun.write(bad, 'not a database');
+  assert.throws(() => restoreDatabase(bad, join(dir, 'new.db')));
+  assert.deepEqual((await readdir(dir)).filter(f => f.includes('restoring') || f.startsWith('new.db')), []);
+  const ok = join(dir, 'ok.db');
+  restoreDatabase(backup, ok);
+  assert.deepEqual((await readdir(dir)).filter(f => f.includes('restoring')), []);
+  const restored = new Store(ok);
+  try { assert.equal(restored.getVisitors(), 1); } finally { restored.close(); }
 });
 
 test('opening a database without an epoch keeps its data and assigns one', async () => {

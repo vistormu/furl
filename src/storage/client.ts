@@ -347,7 +347,7 @@ export class StorageClient {
       ids = new Set(ops.map(op => op.id));
       const response = await fetch(`${this.base}/api/sync`, {
         method:'POST', headers:{'content-type':'application/json'}, cache:'no-store',
-        body:JSON.stringify({since, ops, ...(before.serverEpoch ? {epoch:before.serverEpoch} : {})}),
+        body:JSON.stringify({since, ops, ...(before.serverEpoch && !before.needsBaseline ? {epoch:before.serverEpoch} : {})}),
       });
       if (!response.ok) throw new Error(`sync transport ${response.status}`);
       const result = decodeSyncResponse(await response.json(), since, ids);

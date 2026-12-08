@@ -217,8 +217,9 @@ export class Store{
     if (!Array.isArray(ops)) throw new InvalidSyncRequest('invalid operations');
     return this.db.transaction(() => {
       const serverEpoch = this.epoch;
-      // A checkpoint is only meaningful against the database that issued it.
-      const reset = since > this.revision() || (since > 0 && epoch !== serverEpoch);
+      // A checkpoint is only meaningful against the database that issued it. A request without an epoch
+      // (a baseline or a legacy client) resets only when it claims a checkpoint.
+      const reset = since > this.revision() || (epoch === undefined ? since > 0 : epoch !== serverEpoch);
       const rejected: SyncResponse['rejected'] = [];
       for (const rawOp of ops) {
         const id = typeof rawOp?.id === 'string' ? rawOp.id : null;

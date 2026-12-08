@@ -144,7 +144,7 @@ class Model {
   }
 
   sync(since: number, ops: SyncOp[], epoch?: string) {
-    const reset = since > this.rev || (since > 0 && epoch !== this.epoch);
+    const reset = since > this.rev || (epoch === undefined ? since > 0 : epoch !== this.epoch);
     const rejected = ops.map(op => this.apply(op)).filter((r): r is Rejection => !!r);
     const changes = reset ? this.live() : [...this.rows.values()].filter(r => r.rev > since);
     return {rev:this.rev, epoch:this.epoch, reset, rejected, changes};
@@ -561,12 +561,13 @@ test('two storage clients converge on the server state after interleaved offline
   }
 }, 60000);
 
+// rollback keeps the epoch (a raw file copy), restore rotates it, caught-up also writes until rev reaches the client's checkpoint
 test('reset: a storage client ahead of a restored server replaces records and workspaces and keeps its local work', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'furl-property-reset-'));
   const fixture = storageFixture();
   let run = 0;
   try {
-    await fc.assert(fc.asyncProperty(fc.array(clientStep, {maxLength:8}), fc.array(clientStep, {maxLength:8}), async (before, after) => {
+    await fc.assert(fc.asyncProperty(fc.array(clientStep, {maxLength:8}), fc.array(clientStep, {maxLength:8}), fc.constantFrom('rollback', 'restore', 'caught-up'), async (before, after, mode) => {
       const scope = run++, live = join(dir, `live-${scope}.db`), backup = join(dir, `backup-${scope}.db`);
       const name = `reset-${scope}`;
       let server = createServer('dist', {dbPath:live});
@@ -596,10 +597,23 @@ test('reset: a storage client ahead of a restored server replaces records and wo
         await server.stop(true);
 
         const restoredPath = join(dir, `restored-${scope}.db`);
-        restoreDatabase(backup, restoredPath);
-        server = createServer('dist', {dbPath:restoredPath});
-        const restored = (await pull(server.url.origin)).rev;
-        assert.ok(local.revision > restored, 'client is not ahead of the restored server');
+        if (mode === 'rollback') server = createServer('dist', {dbPath:backup});
+        else { restoreDatabase(backup, restoredPath); server = createServer('dist', {dbPath:restoredPath}); }
+        const restored = await pull(server.url.origin);
+        assert.ok(local.revision > restored.rev, 'client is not ahead of the restored server');
+        if (mode !== 'rollback') assert.notEqual(restored.epoch, local.serverEpoch, 'restore kept the epoch');
+        else assert.equal(restored.epoch, local.serverEpoch, 'rollback changed the epoch');
+        if (mode === 'caught-up') {
+          // new writes push the restored rev to or past the client's checkpoint before it syncs
+          let top = restored.rev;
+          for (let n = 0; top < local.revision + (n % 2); n++) {
+            const put = {table:'workspaces', id:crypto.randomUUID(), rowId:wsId(20), kind:'put', fields:{...workspaceFor(0, `late${n}`, false), id:wsId(20), libraryKey:`3x3x2:${wsId(20)}`}};
+            top = (await (await fetch(new URL('/api/sync', server.url.origin), {
+              method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({since:0, ops:[put]}),
+            })).json() as SyncResponse).rev;
+          }
+          assert.ok(top >= local.revision, 'restored writes did not reach the checkpoint');
+        }
         client = await new StorageClient(name, server.url.origin, false).open();
         await ok(client);
         const state = await client.read(), now = await pull(server.url.origin);
