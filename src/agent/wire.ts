@@ -1,7 +1,7 @@
 // wire protocol 1 between the hosted mcp endpoint, the relay in server/ and the browser bridge.
 // types, schemas, codecs and constants only. see docs/agent-wire.md for flow and ordering rules.
 import {z} from 'zod';
-import {settings, sections} from '../mcp/contract.ts';
+import {guideInputs, settings, sections} from '../mcp/contract.ts';
 
 export const wireVersion = 1;
 export const commandTimeoutMs = 10_000;
@@ -50,7 +50,10 @@ export type WireError = z.infer<typeof wireError>;
 // ---- commands: observe (0016) and write (0017) ----
 const workspace = {workspace_id: id};
 const page = {cursor: id.optional(), limit: z.number().int().min(1).max(maxLimit).optional()};
+const guideWorkspace = {workspace_id:id.optional()};
 export const observeCommands = {
+  list_guides: guideInputs.list_guides.omit({target:true}).extend({op:t('list_guides'),...guideWorkspace}),
+  read_guide: guideInputs.read_guide.extend({op:t('read_guide')}),
   list_targets: z.object({op: z.literal('list_targets')}).strict(),
   describe_puzzle: z.object({op: z.literal('describe_puzzle'), ...workspace}).strict(),
   inspect_cube: z.object({op: z.literal('inspect_cube'), ...workspace, sections: z.array(z.enum(sections)).optional(), orbit: id.optional(), piece: id.optional(), slot: nint.optional(), sticker: id.optional()}).strict(),
@@ -84,6 +87,9 @@ export const settingsPatch = z.object({
   view: z.object({camera_pose: z.array(z.number()), selection: z.object({piece: id.nullable(), sticker: id.nullable()}).strict()}).partial().strict().optional(),
 }).strict();
 export const writeCommands = {
+  write_guide: guideInputs.write_guide.omit({target:true,request_id:true}).extend({op:t('write_guide'),...guideWorkspace}),
+  open_guide: guideInputs.open_guide.extend({op:t('open_guide')}),
+  delete_guide: guideInputs.delete_guide.omit({request_id:true}).extend({op:t('delete_guide')}),
   create_workspace: z.object({op:t('create_workspace'), puzzle_id:id, name:z.string().optional(), open:z.boolean().optional()}).strict(),
   delete_workspace: z.object({op:t('delete_workspace'), ...workspace}).strict(),
   write_sequence: z.object({op: t('write_sequence'), ...workspace, ...expected, destination, name: z.string().optional(), expression: z.string(), bindings: z.array(bindingIn).max(100).optional()}).strict(),
@@ -107,8 +113,8 @@ export const opAccess: Record<string, Access> = {
 export const commandSchemas: Record<string, z.ZodType | undefined> = {...observeCommands, ...writeCommands};
 const c = observeCommands;
 const w = writeCommands;
-export const observeCommand = z.discriminatedUnion('op', [c.list_targets, c.describe_puzzle, c.inspect_cube, c.list_sequences, c.read_sequence]);
-export const command = z.discriminatedUnion('op', [c.list_targets, c.describe_puzzle, c.inspect_cube, c.list_sequences, c.read_sequence, w.create_workspace, w.delete_workspace, w.write_sequence, w.open_sequence, w.delete_sequence, w.playback, w.update_settings]);
+export const observeCommand = z.discriminatedUnion('op', [c.list_targets, c.describe_puzzle, c.inspect_cube, c.list_sequences, c.read_sequence, c.list_guides, c.read_guide]);
+export const command = z.discriminatedUnion('op', [c.list_targets, c.describe_puzzle, c.inspect_cube, c.list_sequences, c.read_sequence, c.list_guides, c.read_guide, w.write_guide, w.open_guide, w.delete_guide, w.create_workspace, w.delete_workspace, w.write_sequence, w.open_sequence, w.delete_sequence, w.playback, w.update_settings]);
 export type Command = z.infer<typeof command>;
 export const isWriteOp = (op: string): op is WriteOp => op in writeCommands;
 
@@ -122,7 +128,19 @@ const receipt = z.object({request_id: id, replayed: z.boolean()}).strict();
 /** local save is separate from sync: `saved` = stored in this browser as a library entry, `draft` = kept only as the unnamed editor draft. sync is null for a draft. */
 export const save = z.object({local: z.enum(['saved', 'draft']), sync: sync.nullable()}).strict();
 const playbackState = z.object({step: nint, length: nint, direction: z.union([z.literal(1), z.literal(-1)]), playing: z.boolean(), pending_turn: z.object({index: nint, move}).strict().nullable()}).strict();
+const guide = {guide_id:id,...workspace,title:z.string(),revision:rev};
+const guideSummary = z.object({...guide,updated_at:nint}).strict();
+const embeds = z.array(z.object({
+  index:nint,kind:z.enum(['player','result']),ok:z.boolean(),
+  diagnostics:z.array(z.object({code:z.string(),message:z.string(),start:nint,end:nint}).strict()),
+}).strict());
+
 export const results = {
+  list_guides:z.object({guides:z.array(guideSummary),next_cursor:z.null()}).strict(),
+  read_guide:guideSummary.extend({body:z.string(),embeds}),
+  write_guide:z.object({...guide,receipt,embeds}).strict(),
+  open_guide:z.object({guide_id:id,mode:z.enum(['read','edit']),opened:z.literal(true)}).strict(),
+  delete_guide:z.object({guide_id:id,deleted:z.literal(true),receipt}).strict(),
   create_workspace: z.object({...base, name:z.string(), active_entry_id:id.nullable()}).strict(),
   delete_workspace: z.object({...workspace, deleted:z.literal(true)}).strict(),
   list_targets: z.object({

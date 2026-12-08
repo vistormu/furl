@@ -41,7 +41,17 @@ const liveWriteInputs={
  playback:z.object({...write,action:z.discriminatedUnion('kind',[z.object({kind:z.literal('seek'),step:z.number().int().nonnegative()}).strict(),z.object({kind:z.literal('step'),count:z.number().int().refine(n=>n!==0)}).strict(),z.object({kind:z.literal('play')}).strict(),z.object({kind:z.literal('pause')}).strict()])}).strict(),
  update_settings:z.object({...write,patch:z.object({workspace:settings.shape.workspace.partial().strict().optional(),editor:settings.shape.editor.partial().strict().optional(),view:z.object({selection:z.object({piece:id.nullable(),sticker:id.nullable()}).strict()}).partial().strict().optional()}).strict()}).strict(),
 };
-export const liveInputs={...inputs,...liveWriteInputs,
+const guideId = id.max(200);
+const guideTarget = {target:guideId.optional()};
+const guideWrite = {expected_revision:guideId.optional(),request_id:guideId};
+export const guideInputs = {
+ list_guides:z.object(guideTarget).strict(),
+ read_guide:z.object({guide_id:guideId}).strict(),
+ write_guide:z.object({...guideTarget,...guideWrite,guide_id:guideId.optional(),body:z.string(),open:z.boolean().optional()}).strict(),
+ open_guide:z.object({guide_id:guideId,mode:z.enum(['read','edit']).optional()}).strict(),
+ delete_guide:z.object({guide_id:guideId,...guideWrite}).strict(),
+};
+export const liveInputs={...inputs,...liveWriteInputs,...guideInputs,
  list_targets:z.object({kind:z.enum(['all','private','live']).optional()}).strict(),
  describe_puzzle:z.object({puzzle_id:id.optional(),target:id.optional()}).strict(),
  list_sequences:z.object({target:id,cursor:id.optional(),limit:z.number().int().min(1).max(500).optional()}).strict(),

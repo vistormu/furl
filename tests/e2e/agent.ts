@@ -195,12 +195,65 @@ export default async function agent(page:Page,url:string,errors:string[],server:
   };
   await checkWorkspace();
   assert.equal((await write('open_sequence',{entry_id:dependency.result.entry_id})).error.code,'unknown_id');
+  const guideSequence=await write('write_sequence',{destination:{kind:'new'},name:'Guide Example',expression:'R U'});
+  assert.equal(guideSequence.result.valid,true);
+  assert((await write('open_sequence',{entry_id:firstId})).ok);
   await page.getByRole('textbox',{name:'Sequence notation'}).fill('(');
   await page.getByRole('link',{name:'settings',exact:true}).click();await ready(page);
   // regression: the unopened-workspace settings path uses the same explicit mapping.
   await write('update_settings',{patch:{workspace:{default_view:defaultView}}});
   await checkWorkspace();
   await page.evaluate(()=>{(window as any).restoreAgentStorage();});
+  const guideBody=['# agent guide','','```player','F','---','$guide-example','```','',
+    '```result','$guide-example','```','','```result','$missing','```'].join('\n');
+  const guideArgs={access:'edit',workspace_id,body:guideBody,request_id:crypto.randomUUID()};
+  assert.equal((await request('write_guide',{...guideArgs,access:'observe'})).error.code,'access_denied');
+  for(const body of ['no heading','#   ','text\n# late heading']){
+    const invalid=await request('write_guide',{...guideArgs,body});
+    assert.equal(invalid.error.code,'invalid_input');
+    assert.equal(invalid.error.field,'body');
+  }
+  assert.equal((await request('write_guide',{...guideArgs,workspace_id:'missing'})).error.code,'unknown_id');
+  const {result:guide}=await request('write_guide',guideArgs);
+  assert(guide, 'guide was saved locally');
+  assert.equal(guide.title,'agent guide');
+  assert.deepEqual(guide.embeds.map(({index,kind,ok}:any)=>({index,kind,ok})),[
+    {index:0,kind:'player',ok:true},{index:1,kind:'result',ok:true},{index:2,kind:'result',ok:false},
+  ],JSON.stringify(guide.embeds));
+  assert.equal(guide.embeds[2].diagnostics[0].start,0);
+  assert.equal(guide.embeds[2].diagnostics[0].end,'$missing'.length);
+  const {guide_id}=guide;
+  const listed=await request('list_guides',{workspace_id});
+  const read=await request('read_guide',{guide_id});
+  assert.deepEqual(listed.result.guides,[{guide_id,workspace_id,title:guide.title,revision:guide.revision,updated_at:read.result.updated_at}]);
+  assert.equal(read.result.body,guideBody);
+  assert.deepEqual(read.result.embeds,guide.embeds);
+  assert.equal((await request('write_guide',guideArgs)).result.guide_id,guide_id);
+  assert.equal((await request('write_guide',{...guideArgs,body:'# different'})).error.code,'request_id_reused');
+  const update={access:'edit',guide_id,body:'# untitled\n\n',request_id:crypto.randomUUID(),expected_revision:guide.revision};
+  assert.equal((await request('write_guide',{...update,workspace_id:'other'})).error.code,'invalid_input');
+  const {result:updated}=await request('write_guide',update);
+  assert.notEqual(updated.revision,guide.revision);
+  assert.deepEqual((await request('write_guide',update)).result,{...updated,receipt:{...updated.receipt,replayed:true}});
+  const conflictGuide=await request('write_guide',{...update,request_id:crypto.randomUUID()});
+  assert.equal(conflictGuide.error.code,'revision_conflict');
+  assert.equal(conflictGuide.error.revision,updated.revision);
+  assert.equal((await request('open_guide',{guide_id})).error.code,'access_denied');
+  for(const mode of ['edit','read']){
+    const opened=await request('open_guide',{guide_id,access:'edit',...(mode==='edit'?{mode}:{})});
+    assert.deepEqual(opened.result,{guide_id,mode,opened:true});
+    await page.waitForURL(new URL('guides/'+guide_id+(mode==='edit'?'?edit=1':''),url).href);
+    await page.getByRole('tab',{name:mode,selected:true}).waitFor();
+  }
+  const deletion={guide_id,access:'edit',expected_revision:updated.revision,request_id:crypto.randomUUID()};
+  assert.equal((await request('delete_guide',{...deletion,access:'observe'})).error.code,'access_denied');
+  const staleDelete=await request('delete_guide',{...deletion,expected_revision:guide.revision});
+  assert.equal(staleDelete.error.code,'revision_conflict');
+  assert.equal(staleDelete.error.revision,updated.revision);
+  assert.equal((await request('delete_guide',deletion)).result.deleted,true);
+  await page.waitForURL(new URL('guides',url).href);
+  assert.equal((await request('delete_guide',deletion)).result.receipt.replayed,true);
+  assert.equal((await request('read_guide',{guide_id})).error.code,'unknown_id');
   assert.equal(await page.getByRole('region',{name:'agent connections',includeHidden:true}).count(),0,'settings must not mount agent connections');
   await page.getByRole('link',{name:'agents',exact:true}).click();await ready(page);assert.equal(new URL(page.url()).pathname,'/agents');
   const panel=page.getByRole('region',{name:'agent connections'});

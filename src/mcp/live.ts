@@ -1,9 +1,10 @@
 import * as w from '../agent/wire';
 import {PrivateStore} from './store';
-import {inputs,type Tool} from './contract';
+import {guideInputs,inputs,type Tool} from './contract';
 export type LinkReply = {ok:true;op:string;result:any}|{ok:false;error:w.WireError};
 export type LiveLink = {readonly access:w.Access;readonly connection:'connected'|'disconnected';call(command:w.Command,requestId?:string):Promise<LinkReply>};
-export const hostedTools:readonly string[]=['list_targets','describe_puzzle','inspect_cube','list_sequences','read_sequence',...w.writeOps,'create_session','apply_sequence','close_session','evaluate_sequences'];
+const guideTools=Object.keys(guideInputs) as (keyof typeof guideInputs)[];
+export const hostedTools:readonly string[]=['list_targets','describe_puzzle','inspect_cube','list_sequences','read_sequence','list_guides','read_guide',...w.writeOps,'create_session','apply_sequence','close_session','evaluate_sequences'];
 export class ToolRouter {
  constructor(readonly store=new PrivateStore(),readonly live?:LiveLink){}
  async call(name:string,raw:unknown):Promise<any>{
@@ -27,6 +28,15 @@ export class ToolRouter {
    if(!['inspect_cube','apply_sequence','close_session','evaluate_sequences'].includes(name))return {contract_version:1,error:{code:'unknown_id',message:'unknown live target'}};
    const reply=this.store.call(name as Tool,{...a,target}) as any;
    return reply.error||name==='evaluate_sequences'?reply:{...reply,result:hostedTarget(reply.result)};
+  }
+  if(this.live && Object.hasOwn(guideInputs,name)){
+   const {target,request_id,...args}=a;
+   if(name==='write_guide'&&a.guide_id===undefined&&target===undefined)
+    return {contract_version:1,error:{code:'invalid_input',message:'target is required when creating a guide'}};
+   const command=w.command.safeParse({op:name,...args,...(target===undefined?{}:{workspace_id:target})});
+   if(!command.success)return {contract_version:1,error:{code:'invalid_input',message:'input cannot be represented by the live wire schema'}};
+   const r=await this.live.call(command.data,request_id);
+   return r.ok?{contract_version:1,result:r.result}:{contract_version:1,error:r.error};
   }
   if(this.live && name==='create_workspace'){
    const {request_id,...args}=a;
@@ -65,7 +75,8 @@ import {outputs,liveInputs,results as privateResults} from './contract';
 export {liveInputs};
 const liveError=z.object({contract_version:z.literal(1),error:z.union([w.wireError,z.object({code:z.string(),message:z.string()}).passthrough()])});
 const envelope=(schema:z.ZodType)=>z.union([z.object({contract_version:z.literal(1),result:schema}),liveError]);
-export const liveOutputs:Record<string,z.ZodType>={...outputs,...Object.fromEntries(w.writeOps.map(op=>[op,envelope(w.results[op].extend({target:z.string()}))])),
+export const liveOutputs:Record<string,z.ZodType>={...outputs,...Object.fromEntries(w.writeOps.filter(op=>!Object.hasOwn(guideInputs,op)).map(op=>[op,envelope(w.results[op].extend({target:z.string()}))])),
+ ...Object.fromEntries(guideTools.map(op=>[op,envelope(w.results[op])])),
  list_targets:envelope(z.object({targets:z.array(z.union([privateResults.list_targets.shape.targets.element,z.object({target:z.string(),workspace_id:z.string(),puzzle_id:z.string(),active_entry_id:z.string().nullable(),name:z.string(),label:z.string(),kind:z.literal('live'),access:w.access,connection:z.enum(['connected','disconnected'])})])),views:w.results.list_targets.shape.views.optional(),next_cursor:z.null()})),
  inspect_cube:envelope(z.union([privateResults.inspect_cube,w.results.inspect_cube.extend({target:z.string()})])),
  describe_puzzle:envelope(z.union([privateResults.describe_puzzle,w.results.describe_puzzle.extend({target:z.string(),puzzles:privateResults.describe_puzzle.shape.puzzles,next_cursor:z.null()})])),

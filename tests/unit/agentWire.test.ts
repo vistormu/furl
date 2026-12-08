@@ -19,7 +19,14 @@ const base = {workspace_id: 'w1', puzzle_id: '3x3x3', revision: rev};
 const diag = {code: 'bad-character', category: 'syntax', message: 'unexpected character', owner: 'w1', start: 0, end: 1, incomplete: false};
 const settings = {workspace: {name: 'a', background: '#000000', default_view: 'v', primitives: [{symbol: 'R', move: 'r'}]}, editor: {inverse: false, simplify: false, mirror: null, analytics: false, speed: 1}};
 
+const guide = {guide_id:'g1',workspace_id:'w1',title:'example',revision:rev};
+const receipt = {request_id:'q1',replayed:false};
 const replies: Record<W.Op, unknown> = {
+  list_guides:{guides:[{...guide,updated_at:0}],next_cursor:null},
+  read_guide:{...guide,updated_at:0,body:'# example',embeds:[]},
+  write_guide:{...guide,receipt,embeds:[]},
+  open_guide:{guide_id:'g1',mode:'read',opened:true},
+  delete_guide:{guide_id:'g1',receipt,deleted:true},
   list_targets: {workspaces: [{workspace_id: 'w1', name: 'a', puzzle_id: '3x3x3', active_entry_id: null}], views: [{tab_id: 't1', workspace_id: 'w1', focused: true}], next_cursor: null},
   describe_puzzle: {...base, notation_version: 1, settings},
   inspect_cube: {
@@ -44,6 +51,11 @@ const replies: Record<W.Op, unknown> = {
   update_settings: {...base, receipt: {request_id: 'q1', replayed: false}, settings, applied: [{field: 'workspace.name', scope: 'workspace'}, {field: 'editor.speed', scope: 'device'}, {field: 'view.camera_pose', scope: 'view'}], save: {local: 'saved', sync: 'saved'}},
 };
 const commands: Record<W.Op, object> = {
+  list_guides:{op:'list_guides',workspace_id:'w1'},
+  read_guide:{op:'read_guide',guide_id:'g1'},
+  write_guide:{op:'write_guide',workspace_id:'w1',body:'# example'},
+  open_guide:{op:'open_guide',guide_id:'g1',mode:'edit'},
+  delete_guide:{op:'delete_guide',guide_id:'g1'},
   list_targets: {op: 'list_targets'},
   describe_puzzle: {op: 'describe_puzzle', workspace_id: 'w1'},
   inspect_cube: {op: 'inspect_cube', workspace_id: 'w1', sections: ['position', 'editor'], slot: 0},
@@ -148,7 +160,7 @@ test('observe commands carry no write fields', () => {
   }
 });
 test('write ops: edit-only, strict schemas, request ids and revisions required', () => {
-  expect(W.writeOps).toEqual(['create_workspace','delete_workspace','write_sequence', 'open_sequence', 'delete_sequence', 'playback', 'update_settings']);
+  expect(W.writeOps).toEqual(['write_guide','open_guide','delete_guide','create_workspace','delete_workspace','write_sequence', 'open_sequence', 'delete_sequence', 'playback', 'update_settings']);
   expect(W.reservedWriteOps).toEqual(W.writeOps);
   for (const op of W.writeOps) {
     expect(W.opAccess[op]).toBe('edit');
