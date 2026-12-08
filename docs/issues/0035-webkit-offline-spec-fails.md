@@ -1,6 +1,6 @@
 # offline e2e check fails on webkit and iphone emulation
 
-status: open
+status: done in 893aa63
 
 `tests/e2e/offline.ts` fails an equality assertion at line 88 on `webkit` and `iphone-emulation`, while passing on `chromium`, `firefox`, and `android-emulation`.
 

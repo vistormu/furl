@@ -1,6 +1,6 @@
 # autocomplete popup triggers unwanted completions and stays open
 
-status: open
+status: done in d1e07c8
 
 the sequence editor autocomplete popup gets in the way while editing. it accepts suggestions when the user did not ask for completion, and it sometimes stays visible after moving away.
 

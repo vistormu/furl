@@ -1,6 +1,6 @@
 # mixup analytics overlay is not drawn after a 45° m turn
 
-status: open
+status: done in 20558d5
 
 `tests/e2e/mixup.ts` times out waiting for the analytics overlay to be drawn after applying a single 45° `m` turn on the mixup 3×3×3 puzzle.
 

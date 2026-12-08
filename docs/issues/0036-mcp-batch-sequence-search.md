@@ -1,6 +1,6 @@
 # apply many sequences in one mcp call for broad exploration
 
-status: open
+status: done in d5ba6f8
 
 broad sequence exploration over mcp currently requires one round trip and one context entry per candidate sequence.
 

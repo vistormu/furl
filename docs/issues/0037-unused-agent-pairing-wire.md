@@ -1,6 +1,6 @@
 # unused pairing frames remain in agent wire code and docs
 
-status: open
+status: done in d5ba6f8
 
 the superseded pairing frames and constants are still present in `src/agent/wire.ts` and documented in `docs/agent-wire.md` after hosted bearer-token auth replaced pairing.
 

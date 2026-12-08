@@ -1,6 +1,6 @@
 # mobile reset button is below minimum tap target size
 
-status: open
+status: done in 893aa63
 
 on mobile viewports (android and iphone emulation), the Reset button measures `18.875×28` px, below the minimum tappable target size checked by `tests/e2e/a11y.ts`.
 

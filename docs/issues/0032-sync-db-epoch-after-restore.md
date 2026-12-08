@@ -1,6 +1,6 @@
 # detect backup restore via database epoch when rev catches up
 
-status: open
+status: done in 516d4da
 
 `POST /api/sync` currently triggers `reset: true` only when `since > rev`. if a server is restored from an older backup and new writes push `rev` back up to or above a client's saved `since` checkpoint before that client syncs, the client never receives `reset: true`. it keeps stale rows, and the same `(id, rev)` can hold different content on different devices.
 

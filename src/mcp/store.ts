@@ -44,7 +44,7 @@ export class PrivateStore {
   let p:PuzzleDefinition,start:PuzzleState;
   if(a.target!==undefined){
    const s=this.sessions.get(a.target);
-   if(!s||this.now()-s.touched>=3600000)fail('unknown_id','unknown private target');
+   if(!s||this.now()-s.touched>=3600000)return fail('unknown_id','unknown private target');
    p=getPuzzle(s.puzzleId)!;start=s.state;
   }else{
    p=getPuzzle(a.puzzle)??fail('unknown_id','unknown puzzle');start=p.solvedState();
