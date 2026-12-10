@@ -68,6 +68,16 @@ describe('block validation', () => {
     expect(() => createBandaged3x3({id: 'bad', name: 'bad', thumbnailSequence: '', heroSequence: '', blocks: [['UFR', 'DBL']]})).toThrow();
   });
 
+  test('checks views and the default view', () => {
+    const base = {id: 'v', name: 'v', thumbnailSequence: '', heroSequence: '', blocks: [['U', 'UF']]};
+    expect(() => createBandaged3x3({...base, views: []})).toThrow(/at least one view/);
+    expect(() => createBandaged3x3({...base, defaultView: 'nowhere'})).toThrow(/not one of its views/);
+    expect(createBandaged3x3(base).definition.defaultView).toBe('iso-ufr');
+    const only = [{id: 'side', label: 'side', direction: [1, 0, 0] as const}];
+    expect(createBandaged3x3({...base, views: only}).definition.defaultView).toBe('side');
+    expect(() => createBandaged3x3({...base, views: only, defaultView: 'iso-ufr'})).toThrow(/not one of its views/);
+  });
+
   test('the pocket cube partitions 18 cubies into six blocks and leaves eight singletons', () => {
     expect(POCKET_CUBE.blocks.map(b => b.length)).toEqual([4, 4, 4, 2, 2, 2]);
     const singles = PIECES_3X3.filter(p => !POCKET_CUBE.blockOf.has(p.id)).map(p => p.faces).sort();
@@ -235,7 +245,7 @@ describe('renderer fusion', () => {
     expect(fusedStickerGeometry(q, [])).toBeNull();
     const grown = fusedStickerGeometry(q, [new THREE.Vector3(1, 0, 0)])!;
     grown.computeBoundingBox();
-    expect(grown.boundingBox!.max.x).toBeCloseTo(0.502);
+    expect(grown.boundingBox!.max.x).toBeCloseTo(0.5);
     expect(grown.boundingBox!.min.x).toBeCloseTo(-0.475);
     expect(grown.boundingBox!.max.y).toBeCloseTo(0.475);
   });
@@ -250,9 +260,13 @@ describe('renderer fusion', () => {
       return geometry.boundingBox!.getSize(new THREE.Vector3());
     };
     const dfr = resolveCubie('DFR').id;
-    expect(size(dfr, 'D').x).toBeCloseTo(0.977); // grows toward DF
-    expect(size(dfr, 'D').y).toBeCloseTo(0.977); // and toward DR
+    expect(size(dfr, 'D').x).toBeCloseTo(0.975); // grows toward DF
+    expect(size(dfr, 'D').y).toBeCloseTo(0.975); // and toward DR
     expect(size(resolveCubie('UFR').id, 'U').x).toBeCloseTo(0.95); // singletons keep plain stickers
+    const box = pieces.get(dfr)!.stickers.get('D')!.userData.outlineBox;
+    expect(box.width).toBeCloseTo(0.975);
+    expect(Math.abs(box.x)).toBeCloseTo(0.0125);
+    expect(pieces.get(resolveCubie('UFR').id)!.stickers.get('U')!.userData.outlineBox).toBeUndefined();
     for (const piece of PIECES_3X3) expect([...pieces.get(piece.id)!.stickers.keys()].sort().join('')).toBe([...piece.faces].sort().join(''));
     // a legal turn moves whole blocks; poses at the end of the turn match the domain state
     const mid = spec.computePoses(SOLVED_3X3, {move: turn('D'), progress: 0.5});

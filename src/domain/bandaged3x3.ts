@@ -211,6 +211,10 @@ export const cornerFrontViews = (corner: string, direction: Vec3): readonly Puzz
 
 export function createBandaged3x3(spec: Bandaged3x3Spec): Bandaged3x3Puzzle {
   const blocks = validateBlocks(spec.blocks);
+  const views = spec.views ?? CUBOID_VIEWS;
+  if (views.length === 0) throw new RangeError(`${spec.id} needs at least one view`);
+  if (spec.defaultView !== undefined && !views.some(v => v.id === spec.defaultView)) throw new RangeError(`${spec.id} default view ${spec.defaultView} is not one of its views`);
+  const defaultView = spec.defaultView ?? (views.some(v => v.id === 'iso-ufr') ? 'iso-ufr' : views[0]!.id);
   const blockOf = new Map<PieceId, number>();
   blocks.forEach((members, index) => members.forEach(p => blockOf.set(p.id, index)));
   const labels = blocks.map(members => `{${members.map(p => p.faces).join(' ')}}`);
@@ -260,8 +264,8 @@ export function createBandaged3x3(spec: Bandaged3x3Spec): Bandaged3x3Puzzle {
     category: spec.category ?? '3x3x3 modifications',
     defaultWorkspaceName: spec.defaultWorkspaceName ?? `my ${spec.name}`,
     defaultBackground: spec.background ?? '#fff3e3',
-    defaultView: spec.defaultView ?? 'iso-ufr',
-    views: spec.views ?? CUBOID_VIEWS,
+    defaultView,
+    views,
     legalMoves: LEGAL_MOVES,
     defaultPrimitives: DEFAULT_PRIMITIVES,
     thumbnailSequence: spec.thumbnailSequence,

@@ -482,6 +482,13 @@ export class PuzzleSceneRenderer {
       plane.updateWorldMatrix(true, false);
       plane.matrixWorld.decompose(this.stickerOutline.position, this.stickerOutline.quaternion, this.stickerOutline.scale);
       this.stickerOutline.scale.multiplyScalar((plane.userData.outlineScale as number | undefined) ?? 1);
+      // a sticker grown off-centre (fused bandaged tiles) gives its outline box in its own frame
+      const box = plane.userData.outlineBox as {x: number; y: number; width: number; height: number} | undefined;
+      if (box) {
+        this.stickerOutline.translateX(box.x).translateY(box.y);
+        this.stickerOutline.scale.x *= box.width / 0.94;
+        this.stickerOutline.scale.y *= box.height / 0.94;
+      }
       this.stickerOutline.translateZ(0.006);
     }
 

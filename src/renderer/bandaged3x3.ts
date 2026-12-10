@@ -1,7 +1,7 @@
 // Renderer side of `createBandaged3x3`: the shared cuboid scene for the 26 cubies of a 3×3×3, with the cubies of each bandaged block
 // fused into one solid piece. Each cubie stays its own mesh (piece ids, sticker ids, picking, labels, turn animation and analytics are
 // the plain 3×3×3 ones); inside a block the seams are removed:
-// - stickers on a face shared by two cubies of a block grow to the cubie edge (slightly past it) so they join into one tile;
+// - stickers on a face shared by two cubies of a block grow to the cubie edge so they join into one tile (the selection outline follows);
 // - grid lines on the faces where two cubies of a block touch are dropped (their bodies already touch), so only the block's outline is drawn;
 // - centre orientation ticks are hidden on fused centres (the block's pose shows their orientation).
 // Legal turns never split a block, so the fused cubies always move together.
@@ -15,8 +15,8 @@ import {normalOf} from './poses.ts';
 import {createCuboidVisualSpec, PuzzleSceneRenderer, type PieceVisual, type PuzzleVisualSpec} from './scene.ts';
 
 const STICKER_HALF = 0.475;
-/** a fused sticker side reaches past the cubie edge so neighbouring tiles overlap instead of leaving a hairline */
-const FUSED_HALF = 0.502;
+/** a fused sticker side reaches exactly the cubie edge, where its neighbour's tile starts (no coplanar overlap to z-fight when faded) */
+const FUSED_HALF = 0.5;
 
 const offset = (a: PieceInfo, b: PieceInfo) => new THREE.Vector3(b.coordinates[0] - a.coordinates[0], b.coordinates[1] - a.coordinates[1], b.coordinates[2] - a.coordinates[2]);
 
@@ -65,7 +65,12 @@ function fuse(puzzle: Bandaged3x3Puzzle, view: PieceVisual, track: <T extends {d
     const n = normalOf(face);
     const along = neighbours.filter(d => Math.abs(d.dot(n)) < 0.5);
     const geometry = fusedStickerGeometry(sticker.quaternion, along);
-    if (geometry) sticker.geometry = track(geometry);
+    if (!geometry) continue;
+    sticker.geometry = track(geometry);
+    // the selection outline follows the grown sticker: its centre and size in the sticker's own frame
+    geometry.computeBoundingBox();
+    const box = geometry.boundingBox!;
+    sticker.userData.outlineBox = {x: (box.min.x + box.max.x) / 2, y: (box.min.y + box.max.y) / 2, width: box.max.x - box.min.x, height: box.max.y - box.min.y};
   }
   for (const child of view.group.children) if (child.userData.tick) child.visible = false;
 }
