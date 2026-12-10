@@ -38,6 +38,16 @@ puzzles with bandaging (super 3x3x3, mixup 3x3x3, square-1) or jumbling (curvy c
 
 higher-order families (such as order-8 45-degree slices on the mixup 3x3x3) can expose multi-step legal moves (like `M = m × 2` and `M2 = m × 4`); `resolveWorkspaceMoves` and `formatPhysicalMove` map and format them automatically against the workspace's primitives.
 
+## bandaged 3x3x3
+
+`createBandaged3x3(spec)` in `src/domain/bandaged3x3.ts` builds a bandaged 3×3×3 from metadata and `blocks`, its multi-cubie rigid blocks. cubies are named by solved faces in any letter order (`DFR`) or by piece id; unlisted cubies are 1×1×1. blocks are checked at creation: no cubie twice, at least two cubies, face-connected.
+
+- state, turns and analysis are the plain 3×3×3 ones (bend), with the 18 3×3×3 families and no virtual half-turn families (`U2` is `U` amount 2).
+- `checkMove` allows a turn when every block lies wholly inside or wholly outside the turned layers, judged from where its cubies sit now. `x y z` always turn. simplification is `createLegalSimplifier`.
+- views and mirror planes conjugate only through the cube symmetries (of 48) that map the block partition onto itself. orthogonal mirror planes keep `lr`, `ud`, `fb`; diagonal planes are named by the faces they swap (`ur`, top–right).
+- presets live in `BANDAGED_3X3_CATALOG` (`src/domain/bandagedCatalog.ts`); adding one is one entry. `src/renderer/bandaged3x3.ts` registers them in a loop: each cubie stays its own mesh, while stickers on faces shared inside a block grow to meet and grid lines between block cubies are dropped, so a block reads as one piece.
+- the Pocket Cube (`pocket-cube`) has 3 2×2×1 and 3 1×1×2 blocks. its blocks keep the 6 axis permutations: 3 rotations about UFR–DBL, none of them a view frame, so every view names moves physically, and 3 diagonal mirror planes (`rf`, `uf`, `ur`). its `front` view looks at the UFR corner, and the face-on view is `front-face`.
+
 ## shape-shifting cuboids
 
 the 2×3×4 and 3×4×5 are built; the others are not. research (november 2026) found no mirror-style cuboid among the removed ones: in every documented case a quarter turn of a non-square side moves the cut planes with the pieces, so later turns can be blocked until the shape is restored, which is the mixup problem generalised.

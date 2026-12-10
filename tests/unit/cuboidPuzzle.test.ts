@@ -416,7 +416,7 @@ describe('createCuboidPuzzle', () => {
   test('building puzzles does not register anything in the app catalog', () => {
     expect(getPuzzle('10x10x10')).toBeUndefined();
     expect(getPuzzle('3x4x6')).toBeUndefined();
-    expect(PUZZLES.length).toBe(4 + D.CUBOID_CATALOG.length + 2); // + the shape-shifting 2×3×4 and 3×4×5
+    expect(PUZZLES.length).toBe(4 + D.CUBOID_CATALOG.length + 2 + D.BANDAGED_3X3_CATALOG.length); // + the shape-shifting 2×3×4 and 3×4×5 and the bandaged presets
   });
 });
 

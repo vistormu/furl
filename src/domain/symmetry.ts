@@ -84,7 +84,9 @@ export const ORTHOGONAL_MIRROR_PLANES: readonly MirrorPlaneCandidate[] = Object.
 /** Reflects vector `v` across the plane through the origin with unit normal `normal`. */
 export const reflectVec = (v: Vec3, normal: Vec3): Vec3 => {
   const k = 2 * dot(v, normal);
-  return [v[0] - k * normal[0] + 0, v[1] - k * normal[1] + 0, v[2] - k * normal[2] + 0];
+  // diagonal normals carry irrational components: snap results that are integers up to rounding so family axes still match exactly
+  const snap = (x: number) => (Math.abs(x - Math.round(x)) < 1e-9 ? Math.round(x) + 0 : x);
+  return [snap(v[0] - k * normal[0]), snap(v[1] - k * normal[1]), snap(v[2] - k * normal[2])];
 };
 
 export type SymmetryKind = 'octahedral' | 'dihedral' | 'auto';
@@ -126,16 +128,17 @@ export function isSymmetryFrame(families: readonly SymmetryFamily[], frame: Fram
 /**
  * Builds the view mapper of a puzzle. `kind` picks the candidate frame tables: octahedral (cubes), dihedral (cuboids with
  * square cross-sections), or `auto` (octahedral, then dihedral, then identity: whichever frame is an exact symmetry wins).
+ * `accept` narrows the candidates further (bandaged puzzles accept only frames that map their blocks onto blocks).
  * A move whose family has no counterpart is returned unchanged.
  */
-export function createViewMapper(families: readonly SymmetryFamily[], kind: SymmetryKind): ViewMapper {
+export function createViewMapper(families: readonly SymmetryFamily[], kind: SymmetryKind, accept?: (frame: Frame) => boolean): ViewMapper {
   const tables = kind === 'octahedral' ? [OCTAHEDRAL_FRAMES] : kind === 'dihedral' ? [DIHEDRAL_FRAMES] : [OCTAHEDRAL_FRAMES, DIHEDRAL_FRAMES];
   const resolved = new Map<string, Frame>();
   const frameOf = (viewId: string): Frame => {
     let frame = resolved.get(viewId);
     if (!frame) {
       const candidates = tables.flatMap(t => (t[viewId] ? [t[viewId]!] : []));
-      frame = candidates.find(f => isSymmetryFrame(families, f)) ?? IDENTITY_FRAME;
+      frame = candidates.find(f => isSymmetryFrame(families, f) && (accept?.(f) ?? true)) ?? IDENTITY_FRAME;
       resolved.set(viewId, frame);
     }
     return frame;

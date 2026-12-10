@@ -6,10 +6,12 @@ import {registerPuzzleRenderer} from '../domain/puzzles.ts';
 import {registerMixupRenderer} from '../domain/puzzleMixup3x3.ts';
 import {BOX_2X3X4, BOX_3X4X5} from '../domain/boxPuzzle.ts';
 import {CUBOID_CATALOG} from '../domain/cuboidCatalog.ts';
+import {BANDAGED_3X3_CATALOG} from '../domain/bandagedCatalog.ts';
 import {registerSuperRenderer} from '../domain/puzzleSuper3x3.ts';
 import {CubeRenderer as CubeRendererClass} from './renderer.ts';
 import {createCuboidVisualSpec, PuzzleSceneRenderer} from './scene.ts';
 import {registerBoxPuzzleRenderer} from './box.ts';
+import {registerBandaged3x3Renderer} from './bandaged3x3.ts';
 import {registerCuboidPuzzleRenderer, toTurnDef} from './cuboid.ts';
 import {createMixupVisualSpec} from './mixup3x3.ts';
 import {createSuperVisualSpec} from './super3x3.ts';
@@ -52,6 +54,7 @@ registerPuzzleRenderer('mixup-3x3x3', createMixupRenderer);
 for (const p of CUBOID_CATALOG) registerCuboidPuzzleRenderer(p);
 registerBoxPuzzleRenderer(BOX_2X3X4);
 registerBoxPuzzleRenderer(BOX_3X4X5);
+for (const p of BANDAGED_3X3_CATALOG) registerBandaged3x3Renderer(p);
 
 export {CubeRenderer, createCubeRenderer, STICKER_COLORS, type CubeRendererOptions, type TurnAnimation} from './renderer.ts';
 export {createCuboidVisualSpec, PuzzleSceneRenderer, type CuboidTurnDef, type CuboidVisualConfig, type PieceVisual, type PuzzleVisualSpec} from './scene.ts';
@@ -66,3 +69,4 @@ export {createCuboidPuzzleVisualSpec, registerCuboidPuzzleRenderer, toTurnDef} f
 export {CIRCLE_RADIUS, createSuperVisualSpec, insetPolygon, splitSquare} from './super3x3.ts';
 export {CENTER_DEPTH, createMixupVisualSpec, MIXUP_C, MIXUP_H, MIXUP_OUTER, mixupPieceShape, type PieceShape, type StickerShape} from './mixup3x3.ts';
 export {createBoxVisualSpec, registerBoxPuzzleRenderer} from './box.ts';
+export {blockNeighbours, createBandaged3x3VisualSpec, fusedEdgePositions, fusedStickerGeometry, registerBandaged3x3Renderer} from './bandaged3x3.ts';

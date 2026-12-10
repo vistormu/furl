@@ -7,6 +7,7 @@ for (const [id, text, shortReason] of [
   ['2x3x4', 'U R U', 'cut would split a piece'],
   ['super-3x3x3', 'R U', 'top circle not aligned'],
   ['mixup-3x3x3', 'm U m', 'an edge blocks the slice'],
+  ['pocket-cube', 'D U', 'cut would split a bandaged block'],
 ] as const) test(`${id} editor shortens the reason while the api preserves it`, async () => {
   const puzzle = D.getPuzzle(id)!;
   const compiled = D.compileLibrary([D.composerSource('a', text)], 'a', {catalog: D.buildCatalog(puzzle, puzzle.defaultPrimitives)});

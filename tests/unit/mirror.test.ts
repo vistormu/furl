@@ -23,11 +23,14 @@ function cycleSignature(analysis: D.PuzzleAnalysis): string[] {
 }
 
 describe('mirror planes across all registered puzzles', () => {
-  test('every built-in puzzle exposes the three orthogonal mirror planes', () => {
-    expect(D.PUZZLES.length).toBeGreaterThanOrEqual(15);
+  test('every built-in puzzle exposes the three orthogonal mirror planes, bandaged presets the planes of their blocks', () => {
+    expect(D.PUZZLES.length).toBeGreaterThanOrEqual(16);
+    const bandaged = new Set(D.BANDAGED_3X3_CATALOG.map(p => p.definition.id));
     for (const puzzle of D.PUZZLES) {
+      if (bandaged.has(puzzle.id)) continue;
       expect(puzzle.mirrorPlanes.map(p => p.id)).toEqual(['lr', 'ud', 'fb']);
     }
+    expect(D.getPuzzle('pocket-cube')!.mirrorPlanes.map(p => p.id)).toEqual(['rf', 'uf', 'ur']);
   });
 
   test('every mirror plane is an involution on every legal move (including reversed and multi-turns)', () => {
@@ -57,6 +60,7 @@ describe('mirror planes across all registered puzzles', () => {
       'mixup-3x3x3': "m U R' U' m' e2 s",
       '2x3x4': "L Uw L' Uw F",
       '3x4x5': "L 2R' F Rw2",
+      'pocket-cube': "L B' U' B L' Rw D2 x",
     };
     for (const [id, expr] of Object.entries(samples)) {
       const puzzle = D.getPuzzle(id)!;
@@ -104,6 +108,7 @@ describe('mirror planes across all registered puzzles', () => {
       ['mixup-3x3x3', "m U R' U' m'"],
       ['2x3x4', "L Uw L' Uw"],
       ['3x4x5', "L 2R' F"],
+      ['pocket-cube', "D L' F' D"],
     ];
     for (const [id, expr] of cases) {
       const p = D.getPuzzle(id)!;

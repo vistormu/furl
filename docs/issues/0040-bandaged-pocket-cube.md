@@ -1,6 +1,6 @@
 # add bandaged 3x3x3 engine and pocket cube
 
-status: open
+status: done
 
 wanted: add a generic data-driven bandaged 3×3×3 engine (`createBandaged3x3` + catalog table + shared bandaged renderer) and register the Meffert's / DIY-kit **Pocket Cube** (`pocket-cube`, display name `Pocket Cube`, category `3x3x3 modifications`) as the first built-in preset, leaving all existing puzzles unchanged.
 

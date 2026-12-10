@@ -335,6 +335,7 @@ export function defaultCatalog(puzzle: PuzzleDefinition): PrimitiveCatalog {
 export function blockedMoveMessage(puzzleId: string, move: string, index: number, reason: string, phase: '' | 'setup ' = ''): string {
   const shortReason = puzzleId === "super-3x3x3"
     ? reason.replace(/ circle is not aligned:.*$/, " circle not aligned")
-    : puzzleId === "mixup-3x3x3" ? "an edge blocks the slice" : "cut would split a piece";
+    : puzzleId === "mixup-3x3x3" ? "an edge blocks the slice"
+    : /bandaged block/.test(reason) ? "cut would split a bandaged block" : "cut would split a piece";
   return `${move} is blocked at ${phase}step ${index + 1}: ${shortReason}`;
 }
