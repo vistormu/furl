@@ -9,9 +9,9 @@ import {cornerFrontViews, createBandaged3x3, registerBandaged3x3, type Bandaged3
  */
 export const POCKET_CUBE = createBandaged3x3({
   id: 'pocket-cube',
-  name: 'Pocket Cube',
+  name: 'pocket cube',
   category: '3x3x3 modifications',
-  defaultWorkspaceName: 'my Pocket Cube',
+  defaultWorkspaceName: 'my pocket cube',
   background: '#fdf6e3',
   defaultView: 'front',
   views: cornerFrontViews('UFR', [1, 1, 1]),

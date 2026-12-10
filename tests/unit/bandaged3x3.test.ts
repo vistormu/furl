@@ -210,7 +210,7 @@ describe('catalog', () => {
     expect(getPuzzle('pocket-cube')).toBe(P);
     expect(getBuiltinPuzzle('pocket-cube')).toBe(P);
     expect(PUZZLES.filter(p => p.id === 'pocket-cube')).toHaveLength(1);
-    expect(P).toMatchObject({id: 'pocket-cube', name: 'Pocket Cube', category: '3x3x3 modifications', defaultView: 'front', familyCount: 18});
+    expect(P).toMatchObject({id: 'pocket-cube', name: 'pocket cube', category: '3x3x3 modifications', defaultView: 'front', familyCount: 18});
     expect(P.views.find(v => v.id === P.defaultView)!.direction).toEqual([1, 1, 1]);
     expect(new Set(P.views.map(v => v.id)).size).toBe(P.views.length);
   });
@@ -226,7 +226,7 @@ describe('catalog', () => {
   test('synced workspaces of the pocket cube decode', () => {
     const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
     const workspace = {
-      id: id(1), puzzleId: 'pocket-cube', name: 'my Pocket Cube', background: P.defaultBackground, defaultView: 'front',
+      id: id(1), puzzleId: 'pocket-cube', name: 'my pocket cube', background: P.defaultBackground, defaultView: 'front',
       primitives: P.defaultPrimitives.map(p => ({...p})), libraryKey: `pocket-cube:${id(1)}`,
     };
     expect(decodeSyncedWorkspace(JSON.parse(JSON.stringify(workspace)))).toEqual(workspace);

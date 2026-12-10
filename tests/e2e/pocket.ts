@@ -18,11 +18,11 @@ export default async function pocketCube(page: Page, url: string, errors: string
   await ready(page);
   const tile = page.locator('.tile[data-puzzle="pocket-cube"]');
   assert.equal(await tile.count(), 1, 'the puzzles list shows the Pocket Cube');
-  assert.equal(await tile.locator('.tile-name').textContent(), 'Pocket Cube');
+  assert.equal(await tile.locator('.tile-name').textContent(), 'pocket cube');
   await tile.click();
   await page.waitForURL(/\/puzzles\/pocket-cube\/setup$/);
   await page.locator('.prim-row').first().waitFor();
-  assert.equal(await page.getByLabel('name', {exact: true}).inputValue(), 'my Pocket Cube');
+  assert.equal(await page.getByLabel('name', {exact: true}).inputValue(), 'my pocket cube');
   await page.getByRole('button', {name: 'create workspace »', exact: true}).click();
   await page.locator('.sequences').waitFor();
   await ready(page);

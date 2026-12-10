@@ -113,7 +113,7 @@ async function puzzlesAndSetup(page: Page, url: string) {
   const named = async (category: string) => (await page.getByRole('region', {name: category}).locator('.tile').allInnerTexts()).map(t => t.trim());
   assert.deepEqual(await named('nxnxn'), ['2×2×2', '3×3×3', '4×4×4', '5×5×5', '6×6×6', '7×7×7', '8×8×8', '9×9×9'], 'each puzzle tile shows only its name');
   assert.deepEqual(await named('cuboids'), ['2×2×3', '2×3×4', '3×3×2', '3×3×4', '3×4×5']);
-  assert.deepEqual(await named('3x3x3 modifications'), ['mixup 3×3×3', 'super 3×3×3']);
+  assert.deepEqual(await named('3x3x3 modifications'), ['mixup 3×3×3', 'pocket cube', 'super 3×3×3']);
   assert.equal(await tiles.first().locator('.thumb-well').count(), 1);
   for (const category of ['nxnxn', 'cuboids', '3x3x3 modifications']) assert.equal(await columns(page, `.puzzle-category[aria-label="${category}"] .grid`), mobile ? 2 : 3, category);
   await page.locator('.tile[data-puzzle="3x3x3"]').click();
