@@ -15,6 +15,7 @@ const TRANSPORT_ICONS = {
   end: icon('<path d="M2 3v10L10.5 8z"/><rect x="11.5" y="3" width="2.5" height="10"/>'),
 };
 import type { CameraStep } from "../renderer/index.ts";
+import { createFlatView } from "../renderer/flat.ts";
 import { StorageClient, projection, getWorkspace, setTabState, putWorkspace, loadWorkspaces, workspaceLibraryKey, type Entry, type Workspace } from "../storage/index.ts";
 import {
   completionEntries,
@@ -192,6 +193,12 @@ export async function mountWorkspace(
           <button type="button" class="analytics-toggle" data-action="analytics" aria-pressed="false">analytics</button>
         </div>
       </div>
+    </section>
+    <section class="box flat" aria-label="flat view">
+      <h2>flat view</h2>
+      <div class="box-body">
+        <div class="flat-well" data-testid="flat-well" role="img" aria-label="All six faces unfolded"></div>
+      </div>
     </section>`;
 
   const el = <T extends HTMLElement = HTMLElement>(s: string) =>
@@ -234,7 +241,9 @@ export async function mountWorkspace(
     container: el(".cube-well"),
     onSelectSticker: selectSticker,
   });
+  const flatView = createFlatView(el(".flat-well"), renderer);
   el(".cube-well").style.background = workspace.background;
+  el(".flat-well").style.background = workspace.background;
   el(".cube-well").dataset.view = workspace.defaultView;
   renderer.setCameraView(D.getView(puzzle, workspace.defaultView).direction);
   void document.fonts?.load("700 16px Cousine", "Aα").then(() => renderer.refreshPatches()).catch(() => {});
@@ -877,7 +886,7 @@ export async function mountWorkspace(
     if (workspaceChanged) {
       Object.assign(workspace, savedWorkspace);
       catalog = D.buildCatalog(puzzle, workspace.primitives);
-      el('.cube-well').style.background = workspace.background;
+      el('.cube-well').style.background = el('.flat-well').style.background = workspace.background;
     }
     const outboxChanged =
       JSON.stringify(next.outbox) !== JSON.stringify(local.outbox);
@@ -1173,7 +1182,7 @@ export async function mountWorkspace(
           const next = patchWorkspace(workspace,ws);
           committed = putWorkspace(next); Object.assign(workspace,next);
           catalog = D.buildCatalog(puzzle,workspace.primitives);
-          el('.cube-well').style.background = workspace.background;
+          el('.cube-well').style.background = el('.flat-well').style.background = workspace.background;
           compile(); updateBreadcrumb();
         }
         const ed = patch.editor;
@@ -1205,6 +1214,7 @@ export async function mountWorkspace(
     clearInterval(poll);
     animation++;
     disposers.forEach((d) => d());
+    flatView?.dispose();
     renderer.dispose();
     root.replaceChildren();
   };

@@ -6,6 +6,7 @@ import type {Move, PuzzleAnalysis, PuzzleState} from '../domain/index.ts';
 import type {GenericPieceInfo} from '../domain/cuboid.ts';
 import {activeFocusId, filterOverlayForSelection, fadeOpacity, FADE_OPACITY, overlayVisible, type OverlayItem} from './analytics.ts';
 import {CAMERA_DISTANCE, canonicalUp, nearestCanonicalPose, stepPose, type CameraPose, type CameraStep} from './camera.ts';
+import type {FlatFrame, FlatSlot} from './flat.ts';
 import {itemsToSvg, projector} from './overlay.ts';
 import {centerUp, clampProgress, normalOf, type Pose} from './poses.ts';
 
@@ -70,6 +71,11 @@ export type PuzzleVisualSpec = {
    * selection callbacks then report the physical piece id, and the selection outline covers every mesh of the piece.
    */
   readonly physicalPiece?: (meshId: string) => {readonly id: string; readonly members: readonly string[]} | null;
+  /**
+   * Every exposed anchor of an analytics slot, independent of any camera, and the piece id focus uses for it. The flat view draws cycle
+   * arrows across the unfolded faces from these; without it the flat view shows orientation marks only.
+   */
+  readonly flatSlot?: (analysis: PuzzleAnalysis, orbit: string, slot: number) => FlatSlot | null;
 };
 
 function patchTexture(text: string): THREE.CanvasTexture {
@@ -129,6 +135,7 @@ export class PuzzleSceneRenderer {
   private animation: {start: number; duration: number; move: Move; from: PuzzleState; done: (completed: boolean) => void} | null = null;
   private pointer: {id: number; x: number; y: number; lastX: number; lastY: number; dragged: boolean} | null = null;
   private readonly cleanup: (() => void)[] = [];
+  private flatListener: ((frame: FlatFrame) => void) | null = null;
 
   constructor(spec: PuzzleVisualSpec, options: SceneRendererOptions) {
     this.spec = spec;
@@ -508,6 +515,29 @@ export class PuzzleSceneRenderer {
 
     this.renderer.render(this.scene, this.camera);
     this.drawOverlay(focus);
+    this.flatListener?.(this.flatFrame(focus));
+  }
+
+  /** The flat view draws this scene too, after every frame of cube view; null detaches it. */
+  setFlatListener(listener: ((frame: FlatFrame) => void) | null): void { this.flatListener = listener; this.invalidate(); }
+
+  private flatFrame(focus: ReadonlySet<string>): FlatFrame {
+    const analytics = this.analytics;
+    const visible = !!analytics && overlayVisible(analytics, !!this.turn, this.playing);
+    return {
+      scene: this.scene,
+      helpers: [this.stickerOutline, this.solvedOutline],
+      turning: !!this.turn,
+      stale: this.stale,
+      analytics: visible ? {
+        key: analytics.analysis,
+        cycles: analytics.analysis.cycles,
+        focus,
+        selected: this.selected,
+        marks: camera => this.spec.computeOverlay({...analytics.analysis, cycles: []}, focus, camera),
+        slot: this.spec.flatSlot ? (orbit, slot) => this.spec.flatSlot!(analytics.analysis, orbit, slot) : undefined,
+      } : null,
+    };
   }
 
   private drawOverlay(focus: ReadonlySet<string>) {
@@ -596,6 +626,7 @@ export class PuzzleSceneRenderer {
     this.endAnimation(false);
     this.disposed = true;
     if (this.frame) cancelAnimationFrame(this.frame);
+    this.flatListener = null;
     this.resizeObserver?.disconnect();
     for (const undo of this.cleanup) undo();
     for (const item of this.disposables) item.dispose();
@@ -783,6 +814,12 @@ export function createCuboidVisualSpec(config: CuboidVisualConfig): PuzzleVisual
     solvedOutlinePosition: pieceId => {
       const info = pieceById.get(pieceId);
       return info ? new THREE.Vector3(...info.coordinates) : null;
+    },
+    flatSlot: (_analysis, orbit, slot) => {
+      const info = pieceById.get(`${orbit}:${slot}`);
+      if (!info) return null;
+      const center = slotPos(orbit, slot);
+      return {id: info.id, anchors: [...info.faces].map(face => ({point: center.clone().addScaledVector(normalOf(face), 0.5), normal: normalOf(face)}))};
     },
     buildPieces(scene, track) {
       const map = new Map<string, PieceVisual>();

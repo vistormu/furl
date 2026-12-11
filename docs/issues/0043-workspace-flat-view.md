@@ -1,6 +1,6 @@
 # workspace needs an expanded flat view of all six faces below cube view
 
-status: open
+status: done
 
 in the workspace, `cube view` shows a single 3D angle at a time. users want to see all six faces at once below `cube view` so they can inspect the full state and analytics effects across the whole puzzle without rotating the camera.
 
