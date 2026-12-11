@@ -20,9 +20,19 @@ export const FLAT_FACES: Readonly<Record<FlatFace, {readonly dir: V; readonly up
 };
 export const FLAT_ORDER: readonly FlatFace[] = ['U', 'F', 'R', 'L', 'B', 'D'];
 
-/** gap between neighbouring panels and padding around the cross, in puzzle units */
+/** least gap between neighbouring panels and padding around the cross, in puzzle units */
 export const FLAT_GAP = 0.5;
 export const FLAT_PAD = 0.45;
+
+/**
+ * How far past its face a panel must be able to draw while a layer turns: a turn about one axis swings the other two together, so along
+ * axis b a piece reaches at most hypot(h_b, h_c) for the third axis c (a 3×3×3 corner mid-turn reaches 1.5·√2 ≈ 2.12, not 1.5).
+ */
+export function sweptReserve(half: V): number {
+  let reserve = 0;
+  for (let b = 0; b < 3; b++) for (let c = 0; c < 3; c++) if (c !== b) reserve = Math.max(reserve, Math.hypot(half[b]!, half[c]!) - half[b]!);
+  return reserve;
+}
 
 export type FlatPanel = {readonly face: FlatFace; readonly x: number; readonly y: number; readonly w: number; readonly h: number};
 export type FlatLayout = {
@@ -41,22 +51,25 @@ export type FlatLayout = {
  */
 export function flatLayout(half: V, width: number, maxHeight = Infinity): FlatLayout {
   const [wx, wy, wz] = half.map(h => 2 * h) as [number, number, number];
-  const units = {w: 2 * wz + 2 * wx + 3 * FLAT_GAP + 2 * FLAT_PAD, h: 2 * wz + wy + 2 * FLAT_GAP + 2 * FLAT_PAD};
+  // the gaps and the padding hold the swept bounds of any turn, reserved up front so playback never clips or relays the cross
+  const reserve = sweptReserve(half) + 0.04;
+  const GAP = Math.max(FLAT_GAP, 2 * reserve), PAD = Math.max(FLAT_PAD, reserve);
+  const units = {w: 2 * wz + 2 * wx + 3 * GAP + 2 * PAD, h: 2 * wz + wy + 2 * GAP + 2 * PAD};
   const scale = Math.max(0.01, Math.min(width / units.w, maxHeight / units.h));
   const ox = (width - units.w * scale) / 2;
-  const cols = {L: 0, F: wz + FLAT_GAP, R: wz + wx + 2 * FLAT_GAP, B: 2 * wz + wx + 3 * FLAT_GAP};
-  const rows = {top: 0, mid: wz + FLAT_GAP, bottom: wz + wy + 2 * FLAT_GAP};
+  const cols = {L: 0, F: wz + GAP, R: wz + wx + 2 * GAP, B: 2 * wz + wx + 3 * GAP};
+  const rows = {top: 0, mid: wz + GAP, bottom: wz + wy + 2 * GAP};
   const place = (face: FlatFace, col: number, row: number): FlatPanel => {
     const [a, b] = FLAT_FACES[face].span;
-    const x0 = Math.round(ox + (FLAT_PAD + col) * scale), x1 = Math.round(ox + (FLAT_PAD + col + 2 * half[a]) * scale);
-    const y0 = Math.round((FLAT_PAD + row) * scale), y1 = Math.round((FLAT_PAD + row + 2 * half[b]) * scale);
+    const x0 = Math.round(ox + (PAD + col) * scale), x1 = Math.round(ox + (PAD + col + 2 * half[a]) * scale);
+    const y0 = Math.round((PAD + row) * scale), y1 = Math.round((PAD + row + 2 * half[b]) * scale);
     return {face, x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0)};
   };
   return {
     scale,
     width,
     height: Math.ceil(units.h * scale),
-    bleed: Math.floor((FLAT_GAP * scale) / 2),
+    bleed: Math.floor((GAP * scale) / 2),
     panels: {
       U: place('U', cols.F, rows.top),
       L: place('L', cols.L, rows.mid),
@@ -114,10 +127,11 @@ type P = {x: number; y: number};
 const OFFSET = 0.27;
 const CARDINALS: readonly P[] = [{x: 0, y: -1}, {x: 1, y: 0}, {x: 0, y: 1}, {x: -1, y: 0}];
 
-/** A gentle 2D arc from `a` to `b`, bowed to the left of the direction of travel. */
+/** A gentle 2D arc from `a` to `b` (net px), bowed to the left of the direction of travel. */
 export function netArc(a: P, b: P, samples = 24): THREE.Vector3[] {
   const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
-  const bow = Math.min(0.22 * len, 60);
+  // a short hop (a block shifting by half a cubie) bows out further, so the shaft between its 11px arrowheads stays visible
+  const bow = Math.min(Math.max(0.22 * len, 32 - len), 60);
   const c = {x: (a.x + b.x) / 2 + (len ? (dy / len) * bow : 0), y: (a.y + b.y) / 2 - (len ? (dx / len) * bow : 0)};
   return Array.from({length: samples + 1}, (_, i) => {
     const t = i / samples, s = 1 - t;
@@ -143,14 +157,31 @@ export function netCycleItems(
     if (slots.some(s => !s || s.anchors.length === 0)) continue;
     const count = new Map<FlatFace, number>();
     for (const slot of slots) for (const face of new Set(slot!.anchors.map(a => faceOfNormal(a.normal)))) count.set(face, (count.get(face) ?? 0) + 1);
-    const centers = slots.map(slot => {
-      let best = slot!.anchors[0]!, bestFace = faceOfNormal(best.normal);
-      for (const anchor of slot!.anchors) {
-        const face = faceOfNormal(anchor.normal);
-        const better = count.get(face)! > count.get(bestFace)! || (count.get(face) === count.get(bestFace) && FLAT_ORDER.indexOf(face) < FLAT_ORDER.indexOf(bestFace));
-        if (better) { best = anchor; bestFace = face; }
-      }
-      return {p: netPoint(layout, bestFace, best.point), offset: (best.offset ?? OFFSET) * layout.scale};
+    // every candidate with its panel, net point and depth along its face; one that another anchor of the cycle covers straight on (same
+    // face, same spot, further out) is hidden in that panel: an exposed inner face, or a footprint lying under another
+    const candidates = slots.map(slot => slot!.anchors.map(anchor => {
+      const face = faceOfNormal(anchor.normal);
+      return {anchor, face, p: netPoint(layout, face, anchor.point), depth: anchor.point.dot(vec(FLAT_FACES[face].dir))};
+    }));
+    const all = candidates.flat();
+    const near = (a: P, b: P) => Math.hypot(a.x - b.x, a.y - b.y) < 0.15 * layout.scale;
+    const rank = (c: (typeof all)[number]) => [
+      all.some(o => o !== c && o.face === c.face && near(o.p, c.p) && o.depth > c.depth + 1e-3) ? 1 : 0,
+      -count.get(c.face)!,
+      FLAT_ORDER.indexOf(c.face),
+    ];
+    const order = (a: (typeof all)[number], b: (typeof all)[number]) => {
+      const ra = rank(a), rb = rank(b);
+      return ra[0]! - rb[0]! || ra[1]! - rb[1]! || ra[2]! - rb[2]!;
+    };
+    // each slot takes its best candidate that does not land on a point already taken (a piece turned in place, or a block whose new
+    // footprint shares a face centre with its old one, would otherwise give a zero-length arrow)
+    const taken: P[] = [];
+    const centers = candidates.map(list => {
+      const sorted = [...list].sort(order);
+      const pick = sorted.find(c => !taken.some(t => near(t, c.p))) ?? sorted[0]!;
+      taken.push(pick.p);
+      return {p: pick.p, offset: (pick.anchor.offset ?? OFFSET) * layout.scale};
     });
     const n = cycle.length, closed = !open, swap = closed && n === 2;
     let arcs: THREE.Vector3[][];
@@ -190,7 +221,8 @@ function twistOnPanel(points: readonly P[], panel: FlatPanel, scale: number): TH
   const inset = Math.min(0.5 * scale, panel.w / 2, panel.h / 2);
   const c = {x: Math.min(Math.max(mean.x, panel.x + inset), panel.x + panel.w - inset), y: Math.min(Math.max(mean.y, panel.y + inset), panel.y + panel.h - inset)};
   let area = 0;
-  for (let i = 0; i + 1 < points.length; i++) area += points[i]!.x * points[i + 1]!.y - points[i + 1]!.x * points[i]!.y;
+  // winding of the closed polygon (the open arc plus its closing chord), so the sign does not depend on where the panel sits
+  for (let i = 0; i < points.length; i++) { const a = points[i]!, b = points[(i + 1) % points.length]!; area += a.x * b.y - b.x * a.y; }
   const r = 0.28 * scale, [from, to] = area > 0 ? [-200, 50] : [230, -20];
   return Array.from({length: 31}, (_, i) => {
     const a = ((from + ((to - from) * i) / 30) * Math.PI) / 180;
@@ -270,6 +302,8 @@ export class FlatView {
   private overlayCache: {key: object; focus: string; selected: string | null; layout: FlatLayout; svg: string} | null = null;
   private width = 0;
   private disposed = false;
+  /** a redraw the resize observer asked for, run on the next frame so the observer never resizes its own target inside its callback */
+  private resizeFrame = 0;
 
   constructor(container: HTMLElement, source: FlatSource, options: {pixelRatio?: number} = {}) {
     this.container = container;
@@ -282,13 +316,20 @@ export class FlatView {
     this.overlay.dataset.furl = 'flat-overlay';
     this.overlay.setAttribute('aria-hidden', 'true');
     this.overlay.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:hidden';
-    container.append(this.canvas, this.overlay);
+    // the canvas joins the page only once its WebGL context exists: a failed allocation leaves the container untouched
     this.renderer = new THREE.WebGLRenderer({canvas: this.canvas, antialias: true, alpha: true, preserveDrawingBuffer: true});
+    container.append(this.canvas, this.overlay);
     this.renderer.setPixelRatio(options.pixelRatio ?? Math.min(globalThis.devicePixelRatio || 1, 2));
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.autoClear = false;
     if (typeof ResizeObserver !== 'undefined') {
-      this.resizeObserver = new ResizeObserver(() => { if (this.container.clientWidth !== this.width && this.last) this.draw(this.last); });
+      this.resizeObserver = new ResizeObserver(() => {
+        if (this.resizeFrame || this.disposed) return;
+        this.resizeFrame = requestAnimationFrame(() => {
+          this.resizeFrame = 0;
+          if (this.container.clientWidth !== this.width && this.last) this.draw(this.last);
+        });
+      });
       this.resizeObserver.observe(container);
     }
     source.setFlatListener(frame => this.draw(frame));
@@ -346,6 +387,7 @@ export class FlatView {
     frame.helpers.forEach((h, i) => { h.visible = shown[i]!; });
     r.setScissorTest(false);
     this.container.dataset.stale = String(frame.stale);
+    this.container.dataset.turning = String(frame.turning);
     this.canvas.style.opacity = this.overlay.style.opacity = frame.stale ? '0.38' : '';
     this.drawOverlay(frame, layout);
   }
@@ -368,6 +410,8 @@ export class FlatView {
     this.disposed = true;
     this.source.setFlatListener(null);
     this.resizeObserver?.disconnect();
+    if (this.resizeFrame) cancelAnimationFrame(this.resizeFrame);
+    this.resizeFrame = 0;
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.canvas.remove();
@@ -375,7 +419,16 @@ export class FlatView {
   }
 }
 
-/** A flat view of `renderer`'s scene in `container`, or null when that renderer cannot share its scene. */
+/**
+ * A flat view of `renderer`'s scene in `container`, or null when that renderer cannot share its scene or WebGL refuses a second context.
+ * Never throws: the flat view is an extra, cube view and the composer must keep working without it.
+ */
 export function createFlatView(container: HTMLElement, renderer: unknown): FlatView | null {
-  return isFlatSource(renderer) ? new FlatView(container, renderer) : null;
+  if (!isFlatSource(renderer)) return null;
+  try {
+    return new FlatView(container, renderer);
+  } catch {
+    container.dataset.unavailable = 'true';
+    return null;
+  }
 }

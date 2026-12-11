@@ -49,13 +49,35 @@ export {blockedMoveMessage};
 
 export type WorkspaceHooks = { setCrumb(text: string): void };
 
-/** Mounts the composer and cube view of one saved workspace into `root`; resolves to a disposer for route changes. */
+/**
+ * Mounts the composer, cube view and flat view of one saved workspace into `root`; resolves to a disposer for route changes. When mounting
+ * fails part way, the renderers it already allocated are released and `root` is emptied before the error propagates.
+ */
 export async function mountWorkspace(
   root: HTMLElement,
   storage: StorageClient,
   workspace: Workspace,
   hooks: WorkspaceHooks,
   banner: NoticeBanner,
+): Promise<() => void> {
+  const owned: (() => void)[] = [];
+  try {
+    return await mountWorkspaceParts(root, storage, workspace, hooks, banner, owned);
+  } catch (error) {
+    for (const release of owned.reverse()) try { release(); } catch { /* keep releasing the rest */ }
+    root.replaceChildren();
+    throw error;
+  }
+}
+
+async function mountWorkspaceParts(
+  root: HTMLElement,
+  storage: StorageClient,
+  workspace: Workspace,
+  hooks: WorkspaceHooks,
+  banner: NoticeBanner,
+  /** releases for what this mount allocated, run only if it fails before handing back its disposer */
+  owned: (() => void)[],
 ): Promise<() => void> {
   const puzzle = D.getPuzzle(workspace.puzzleId)!;
   let catalog = D.buildCatalog(puzzle, workspace.primitives);
@@ -241,7 +263,10 @@ export async function mountWorkspace(
     container: el(".cube-well"),
     onSelectSticker: selectSticker,
   });
+  owned.push(() => renderer.dispose());
+  // a flat view that cannot get WebGL leaves an empty well; the rest of the workspace works without it
   const flatView = createFlatView(el(".flat-well"), renderer);
+  if (flatView) owned.push(() => flatView.dispose());
   el(".cube-well").style.background = workspace.background;
   el(".flat-well").style.background = workspace.background;
   el(".cube-well").dataset.view = workspace.defaultView;

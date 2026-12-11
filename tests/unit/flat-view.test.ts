@@ -1,10 +1,10 @@
 import {describe, expect, test} from 'bun:test';
 import * as THREE from 'three';
 import * as D from '../../src/domain/index.ts';
-import {BOX_2X3X4} from '../../src/domain/boxPuzzle.ts';
+import {BOX_2X3X4, BOX_3X4X5} from '../../src/domain/boxPuzzle.ts';
 import {
   createBandaged3x3VisualSpec, createBoxVisualSpec, createMixupVisualSpec, createSuperVisualSpec, faceOfNormal, FLAT_FACES, FLAT_ORDER, flatLayout,
-  netCycleItems, netMarkItems, netPoint, panelCamera, type FlatLayout, type FlatSlot, type OverlayItem, type PuzzleVisualSpec,
+  netCycleItems, netMarkItems, sweptReserve, netPoint, panelCamera, type FlatLayout, type FlatSlot, type OverlayItem, type PuzzleVisualSpec,
 } from '../../src/renderer/index.ts';
 import {computeOverlay} from '../../src/renderer/analytics.ts';
 import {itemsToSvg} from '../../src/renderer/overlay.ts';
@@ -178,4 +178,104 @@ describe('every puzzle family gives camera-free anchors', () => {
       expect(items.length).toBe(cycles.length);
       for (const item of items) for (const arc of item.arcs) for (const p of arc) expect(Number.isFinite(p.x) && Number.isFinite(p.y)).toBe(true);
     });
+});
+
+describe('turns never clip', () => {
+  test('a 3×3×3 panel can draw a whole quarter turn: the corner reaches 1.5·√2 mid-turn', () => {
+    expect(sweptReserve([1.5, 1.5, 1.5])).toBeCloseTo(1.5 * Math.SQRT2 - 1.5, 6);
+    for (const width of [340, 840]) {
+      const layout = flatLayout([1.5, 1.5, 1.5], width, 420);
+      for (const face of FLAT_ORDER) {
+        const camera = panelCamera(layout, face);
+        expect(Math.min(camera.right, camera.top)).toBeGreaterThanOrEqual(1.5 * Math.SQRT2);
+      }
+      // bled viewports stay inside the canvas and never overlap a neighbour's face
+      const {panels, bleed} = layout;
+      expect(panels.L.x - bleed).toBeGreaterThanOrEqual(0);
+      expect(panels.U.y - bleed).toBeGreaterThanOrEqual(0);
+      expect(panels.B.x + panels.B.w + bleed).toBeLessThanOrEqual(width);
+      expect(panels.D.y + panels.D.h + bleed).toBeLessThanOrEqual(layout.height);
+      expect(panels.F.x + panels.F.w + bleed).toBeLessThanOrEqual(panels.R.x);
+      expect(panels.U.y + panels.U.h + bleed).toBeLessThanOrEqual(panels.F.y);
+    }
+  });
+  test('a 2×3×4 quarter L reserves its longer swing', () => {
+    expect(sweptReserve([1.5, 2, 1])).toBeCloseTo(Math.hypot(1, 2) - 1, 6);
+  });
+});
+
+describe('no zero-length arrows', () => {
+  const cases: [string, PuzzleVisualSpec, string][] = [
+    ['3x4x5', createBoxVisualSpec(BOX_3X4X5 as never), 'E'],
+    ['pocket-cube', createBandaged3x3VisualSpec(D.POCKET_CUBE), 'Dw'],
+  ];
+  for (const [id, spec, notation] of cases)
+    for (const width of [340, 840])
+      test(`${id} "${notation}" at ${width}px: every arrow has length and every cycle is drawn`, () => {
+        const a = analysis(id, notation);
+        const layout = flatLayout([2.5, 2.5, 2.5], width, 420);
+        const items = netCycleItems(a.cycles, slotsFor(spec, a), new Set(), layout);
+        expect(items.length).toBe(a.cycles.filter(c => c.cycle.length >= 2).length);
+        for (const item of items) for (const arc of item.arcs) expect(arc[0]!.distanceTo(arc[arc.length - 1]!)).toBeGreaterThan(0.1 * layout.scale);
+      });
+
+  test("pocket-cube D L' F' on a phone: even a half-cubie hop is long enough to show a shaft between its heads", () => {
+    const a = analysis('pocket-cube', "D L' F'");
+    const spec = createBandaged3x3VisualSpec(D.POCKET_CUBE);
+    const layout = flatLayout([1.5, 1.5, 1.5], 340, 420);
+    const items = netCycleItems(a.cycles, slotsFor(spec, a), new Set(), layout);
+    expect(items.some(i => i.kind === 'cycle' && i.arcs.length === i.cycle.length - 1)).toBe(true);
+    for (const item of items) for (const arc of item.arcs) {
+      let length = 0;
+      for (let i = 1; i < arc.length; i++) length += arc[i]!.distanceTo(arc[i - 1]!);
+      expect(length).toBeGreaterThan(24);
+    }
+  });
+
+  test('3x4x5 E: the swap of the two side middles runs L panel to R panel, not from an inner face', () => {
+    const a = analysis('3x4x5', 'E');
+    const layout = flatLayout([2.5, 2.5, 2.5], 840);
+    const spec = createBoxVisualSpec(BOX_3X4X5 as never);
+    const items = netCycleItems(a.cycles, slotsFor(spec, a), new Set(), layout);
+    const sides = items.find(i => i.kind === 'cycle' && i.ids.length === 2 && i.ids.every(id => /^ES[LR]$/.test(id)))!;
+    const arc = sides.arcs[0]!;
+    expect(new Set([facesOf(layout, arc[0]!)[0], facesOf(layout, arc[arc.length - 1]!)[0]])).toEqual(new Set(['L', 'R']));
+  });
+});
+
+describe('corner twist direction', () => {
+  // winding of a closed 2D polygon in y-down screen coordinates: positive is clockwise on screen
+  const winding = (pts: readonly {x: number; y: number}[]) => pts.reduce((s, p, i) => { const q = pts[(i + 1) % pts.length]!; return s + p.x * q.y - q.x * p.y; }, 0);
+  const seen = new Map<string, Set<number>>();
+  for (const notation of ["L U L' U'", "U L U' L'"]) test(`${notation}: each twist on the net turns the way its 3D mark turns about the corner, as seen from outside`, () => {
+    const a = analysis('3x3x3', notation);
+    const layout = flatLayout([1.5, 1.5, 1.5], 840);
+    const raw = new Map<string, THREE.Vector3[]>();
+    const marks = (camera: THREE.Vector3) => {
+      const items = computeOverlay({...(a as never as Parameters<typeof computeOverlay>[0]), cycles: [], corners: [], edges: [], centers: []}, new Set() as never, camera);
+      for (const item of items) if (item.kind === 'twist') raw.set(item.id, item.arcs[0]!);
+      return items;
+    };
+    const twists = netMarkItems(marks, layout).filter(m => m.kind === 'twist');
+    const changes = new Map(a.orientationChanges.map(e => [e.id, e.change]));
+    expect(twists.length).toBeGreaterThanOrEqual(2);
+    for (const twist of twists) {
+      if (twist.kind === 'cycle') continue;
+      const arc3 = raw.get(twist.id)!;
+      const c = arc3.reduce((m, p) => m.add(p), new THREE.Vector3()).divideScalar(arc3.length);
+      const turn = new THREE.Vector3();
+      for (let i = 0; i + 1 < arc3.length; i++) turn.add(arc3[i]!.clone().sub(c).cross(arc3[i + 1]!.clone().sub(c)));
+      // counterclockwise about the outward corner direction reads counterclockwise on screen: negative winding with y down
+      const expected = turn.dot(c) > 0 ? -1 : 1;
+      expect(Math.sign(winding(twist.arcs[0]!))).toBe(expected);
+    }
+    // and one change always reads one way
+    for (const t of twists) if (t.kind !== 'cycle') seen.set(changes.get(t.id)!, (seen.get(changes.get(t.id)!) ?? new Set()).add(Math.sign(winding(t.arcs[0]!))));
+  });
+  test('across both sequences: twist-cw and twist-ccw each always read one way, and opposite ways', () => {
+    expect([...seen.keys()].sort()).toEqual(['twist-ccw', 'twist-cw']);
+    const cw = [...seen.get('twist-cw')!], ccw = [...seen.get('twist-ccw')!];
+    expect([cw.length, ccw.length]).toEqual([1, 1]);
+    expect(cw[0]).toBe(-ccw[0]!);
+  });
 });
