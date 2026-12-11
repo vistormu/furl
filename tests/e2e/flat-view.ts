@@ -181,7 +181,7 @@ export default async function flatView(page: Page, url: string, errors: string[]
     gaps.push([f.x + f.w * t, f.y - seam / 2], [f.x + f.w * t, f.y + f.h + seam / 2]);
     gaps.push([f.x - seam / 2, f.y + f.h * t], [f.x + f.w + seam / 2, f.y + f.h * t], [p.R!.x + p.R!.w + seam / 2, f.y + f.h * t]);
   }
-  assert.ok(seam >= 2 && seam <= 4, 'a thin dark seam separates the faces');
+  assert.equal(seam, 3, 'a 3px dark seam separates the faces');
   assert.equal(p.F!.y - (p.U!.y + p.U!.h), seam, 'U sits one seam above F');
   assert.equal(p.R!.x - (p.F!.x + p.F!.w), seam, 'R sits one seam right of F');
   for (const [x, y] of gaps) assert.equal((await pixel(page, x, y))[3], 0, 'the canvas is empty in the seams at rest');

@@ -69,8 +69,8 @@ describe('flat view cross layout', () => {
     const layout = flatLayout([1.5, 1.5, 1.5], 840, Infinity), p = layout.panels;
     const faces = 4 * p.F.w, used = p.B.x + p.B.w - p.L.x;
     expect(used - faces).toBe(3 * FLAT_SEAM);
-    // a 3×3×3 face is under a fifth of a unit... of the old ~1.3-unit gap: the whole net is at most 4 faces and three thin seams wide
-    expect(used).toBeLessThan(4 * 3 * layout.scale + 4 * FLAT_SEAM);
+    // the whole net is four faces, three thin seams and under 4px of rounding wide
+    expect(used).toBeLessThan(4 * 3 * layout.scale + 3 * FLAT_SEAM + 4);
   });
 
   test('seams are drawn as thick dark rectangles hugging every panel', () => {
@@ -91,8 +91,10 @@ describe('flat view cross layout', () => {
       const h = layout === solved ? [1.5, 2, 1] : [1.5, 2, 2];
       for (const f of FLAT_ORDER) {
         const [a, b] = FLAT_FACES[f].span, panel = layout.panels[f];
-        expect(Math.abs(panel.w - 2 * h[a]! * layout.scale)).toBeLessThanOrEqual(0.5 + 1e-9);
-        expect(Math.abs(panel.h - 2 * h[b]! * layout.scale)).toBeLessThanOrEqual(0.5 + 1e-9);
+        expect(panel.w - 2 * h[a]! * layout.scale).toBeGreaterThanOrEqual(-1e-6);
+        expect(panel.w - 2 * h[a]! * layout.scale).toBeLessThan(1);
+        expect(panel.h - 2 * h[b]! * layout.scale).toBeGreaterThanOrEqual(-1e-6);
+        expect(panel.h - 2 * h[b]! * layout.scale).toBeLessThan(1);
       }
     }
   });
@@ -234,6 +236,28 @@ describe('every puzzle family gives camera-free anchors', () => {
 });
 
 describe('panels clip at their own edge', () => {
+  test('every resting bound fits inside its frustum, including 2x3x4 after L at 324px', () => {
+    const shapes: [number, number, number][] = [[1.5, 2, 1], [1.5, 2, 2], [1.5, 2, 1.75], [1.5, 1.5, 1.5], [2.13, 2.13, 2.13], [1.37, 2.01, 1.99]];
+    for (const half of shapes) for (const width of [324, 340, 840]) for (let w = width; w < width + 40; w += 3) {
+      const layout = flatLayout(half, w, 420);
+      for (const face of FLAT_ORDER) {
+        const camera = panelCamera(layout, face), [a, b] = FLAT_FACES[face].span;
+        expect(camera.right).toBeGreaterThanOrEqual(half[a]! - 1e-9);
+        expect(camera.top).toBeGreaterThanOrEqual(half[b]! - 1e-9);
+      }
+    }
+  });
+
+  test('horizontal-only growth changes the panel rectangles (the live view relays out on rects, not just scale and height)', () => {
+    // find a width where growing one axis keeps scale and height but widens a panel
+    let found = 0;
+    for (let w = 300; w <= 900; w++) {
+      const a = flatLayout([1.5, 1.5, 1.5], w, 420), b = flatLayout([1.5 + 0.004, 1.5, 1.5], w, 420);
+      if (a.scale === b.scale && a.height === b.height && a.panels.F.w !== b.panels.F.w) found++;
+    }
+    expect(found).toBeGreaterThan(0);
+  });
+
   test('every camera frames exactly its panel at the shared scale, so a swinging layer never draws into a neighbour', () => {
     for (const half of [[1.5, 1.5, 1.5], [1.5, 2, 1], [2.5, 2.5, 2.5]] as const) for (const width of [322, 340, 840]) {
       const layout = flatLayout([...half], width, 420);

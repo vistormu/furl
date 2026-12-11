@@ -45,10 +45,11 @@ export type FlatLayout = {
 export function flatLayout(half: V, width: number, maxHeight = Infinity): FlatLayout {
   const [wx, wy, wz] = half.map(h => 2 * h) as [number, number, number];
   const S = FLAT_SEAM, M = FLAT_MARGIN;
-  // 4 columns and 3 rows of panels, a seam between each and around the whole cross; 2px cover the rounding of up to 4 panel sizes
-  const fixedW = 5 * S + 2 * M + 2, fixedH = 4 * S + 2 * M + 2;
+  // 4 columns and 3 rows of panels, a seam between each and around the whole cross; panel sizes round up (a frustum never ends short of the geometry), which
+  // adds under 1px per column (4) and per row (3)
+  const fixedW = 5 * S + 2 * M + 4, fixedH = 4 * S + 2 * M + 3;
   const scale = Math.max(0.01, Math.min((width - fixedW) / (2 * wz + 2 * wx), (maxHeight - fixedH) / (2 * wz + wy)));
-  const size = (units: number) => Math.max(1, Math.round(units * scale));
+  const size = (units: number) => Math.max(1, Math.ceil(units * scale - 1e-9));
   const w = {x: size(wx), z: size(wz)}, h = {y: size(wy), z: size(wz)};
   const total = 2 * w.z + 2 * w.x + 5 * S + 2 * M;
   const ox = Math.max(0, Math.round((width - total) / 2)) + M + S;
@@ -369,7 +370,8 @@ export class FlatView {
     const width = Math.max(1, this.container.clientWidth);
     const layout = flatLayout(this.half, width, MAX_HEIGHT);
     const prev = this.layout;
-    if (prev && prev.width === layout.width && prev.height === layout.height && prev.scale === layout.scale) return;
+    if (prev && prev.width === layout.width && prev.height === layout.height && prev.scale === layout.scale
+      && FLAT_ORDER.every(f => ['x', 'y', 'w', 'h'].every(k => prev.panels[f][k as 'x'] === layout.panels[f][k as 'x']))) return;
     this.layout = layout;
     this.width = width;
     this.container.style.height = `${layout.height}px`;
