@@ -55,6 +55,8 @@ async function pixel(page: Page, x: number, y: number): Promise<[number, number,
   }, [x, y]);
 }
 const near = (c: readonly number[], hex: number) => Math.abs(c[0]! - (hex >> 16)) < 40 && Math.abs(c[1]! - ((hex >> 8) & 255)) < 40 && Math.abs(c[2]! - (hex & 255)) < 40;
+/** The seam width the flat view reports for its faces: the stroke of its seam outlines. */
+const seamWidth = (page: Page) => page.evaluate(() => Number(document.querySelector('[data-furl="flat-seams"] rect')!.getAttribute('stroke-width')));
 const centre = (r: Rect) => [r.x + r.w / 2, r.y + r.h / 2] as const;
 
 async function toEnd(page: Page) {
@@ -145,6 +147,9 @@ export default async function flatView(page: Page, url: string, errors: string[]
   assert.ok(Object.values(p).every(r => Math.abs(r.w - p.F!.w) <= 1 && Math.abs(r.h - p.F!.h) <= 1), 'shared scale: every cube face the same size');
   const well = (await flat(page).boundingBox())!;
   assert.ok(p.B!.x + p.B!.w <= well.width && p.D!.y + p.D!.h <= well.height, 'the cross fits its well');
+  assert.ok(p.F!.x - (p.L!.x + p.L!.w) <= 4 && p.F!.y - (p.U!.y + p.U!.h) <= 4, 'the faces sit tight together, a thin seam apart');
+  assert.ok(p.U!.y <= 12 && well.height - (p.D!.y + p.D!.h) <= 12, 'only a small clean margin above and below the cross');
+  assert.ok(Math.abs(p.L!.x - (well.width - (p.B!.x + p.B!.w))) <= 1, 'the cross is centred in its well');
   await noOverflow(page, `${tag} 3x3x3`);
   // solved colours: yellow top, blue front, red right, white bottom, green back, orange left
   const colours: Record<string, number> = {U: 0xf2c200, F: 0x2457d6, R: 0xd8342c, D: 0xf4f4f4, B: 0x1e9e4a, L: 0xf08a00};
@@ -163,38 +168,53 @@ export default async function flatView(page: Page, url: string, errors: string[]
   await until('U left column still yellow', () => pixel(page, u.x + step * 0.5, u.y + step * 1.5), c => near(c, 0xf2c200));
   const uRight = () => pixel(page, u.x + step * 2.5, u.y + step * 1.5);
 
-  // animated playback: at a quarter speed, sample every frame. The R layer swings past the front panel's top edge mid-turn (a 3×3×3 corner
-  // reaches 1.5·√2); the panel draws it into the reserved gap instead of clipping it, and the cross is never relaid while it turns.
+  // animated playback: at a quarter speed, sample every frame. The net is tight, so the R layer swinging past the front panel's edge is
+  // clipped at that edge: every seam pixel between faces stays empty in every frame, the cross is never relaid, and the frames do animate.
   await page.getByRole('button', {name: 'Playback speed', exact: true}).click();
   await page.getByRole('option', {name: '0.25×', exact: true}).click();
   await app.button('Reset to start').click();
   await until('reset shows solved', uRight, c => near(c, 0xf2c200));
-  const f = p.F!, s = f.w / 3;
-  const probe = {x: f.x + s * 2.5, y: f.y - 0.35 * s};
-  assert.equal((await pixel(page, probe.x, probe.y))[3], 0, 'the gap above F is empty at rest');
-  await page.evaluate(({x, y}) => {
-    const w = window as unknown as {flatFrames?: {turning?: string; alpha: number; panels?: string}[]};
+  const f = p.F!, s = f.w / 3, seam = (await seamWidth(page));
+  // one probe in the middle of each seam run (U/F, F/D, L/F, F/R, R/B) at three spots along it, and just outside the cross
+  const gaps: [number, number][] = [];
+  for (const t of [0.17, 0.5, 0.83]) {
+    gaps.push([f.x + f.w * t, f.y - seam / 2], [f.x + f.w * t, f.y + f.h + seam / 2]);
+    gaps.push([f.x - seam / 2, f.y + f.h * t], [f.x + f.w + seam / 2, f.y + f.h * t], [p.R!.x + p.R!.w + seam / 2, f.y + f.h * t]);
+  }
+  assert.equal(seam, 3, 'a 3px dark seam separates the faces');
+  assert.equal(p.F!.y - (p.U!.y + p.U!.h), seam, 'U sits one seam above F');
+  assert.equal(p.R!.x - (p.F!.x + p.F!.w), seam, 'R sits one seam right of F');
+  for (const [x, y] of gaps) assert.equal((await pixel(page, x, y))[3], 0, 'the canvas is empty in the seams at rest');
+  // the seam is drawn on the overlay, dark and thicker than a sticker line
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[data-furl="flat-seams"] rect')].map(r => [r.getAttribute('stroke'), r.getAttribute('stroke-width')])),
+    Array(6).fill(['#1a1a2e', String(seam)]), 'six dark seam outlines, one per face');
+  await page.evaluate(({gaps, inside}) => {
+    const w = window as unknown as {flatFrames?: {turning?: string; gap: number; inside: string; panels?: string}[]};
     const canvas = document.querySelector<HTMLCanvasElement>('[data-furl="flat"]')!, well = canvas.parentElement!;
     const k = canvas.width / canvas.clientWidth;
     const one = document.createElement('canvas');
     one.width = one.height = 1;
     const ctx = one.getContext('2d', {willReadFrequently: true})!;
-    w.flatFrames = [];
-    const tick = () => {
+    const read = (x: number, y: number) => {
       ctx.clearRect(0, 0, 1, 1);
       ctx.drawImage(canvas, Math.round(x * k), Math.round(y * k), 1, 1, 0, 0, 1, 1);
-      w.flatFrames!.push({turning: well.dataset.turning, alpha: ctx.getImageData(0, 0, 1, 1).data[3]!, panels: well.dataset.panels});
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    };
+    w.flatFrames = [];
+    const tick = () => {
+      w.flatFrames!.push({turning: well.dataset.turning, gap: Math.max(...gaps.map(([x, y]) => read(x!, y!)[3]!)), inside: inside.map(([x, y]) => read(x!, y!).join(',')).join('|'), panels: well.dataset.panels});
       if (w.flatFrames!.length < 600) requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
-  }, probe);
+  }, {gaps, inside: [[f.x + f.w - 2, f.y + 2], [f.x + f.w - 2, f.y + f.h / 2], [p.U!.x + p.U!.w - 2, p.U!.y + p.U!.h - 2]]});
   await app.button('Play').click();
   await until('played to the end', async () => [await app.step(), await flat(page).getAttribute('data-turning')] as const, ([step, turning]) => step === '01/01' && turning === 'false', 15000);
-  const frames = await page.evaluate(() => (window as unknown as {flatFrames: {turning?: string; alpha: number; panels?: string}[]}).flatFrames);
-  assert.ok(frames.filter(fr => fr.turning === 'true').length >= 5, 'the flat view drew the turn frame by frame');
-  assert.ok(frames.some(fr => fr.turning === 'true' && fr.alpha > 0), 'mid-turn geometry is drawn past the panel edge, not clipped');
-  assert.equal(new Set(frames.map(fr => fr.panels)).size, 1, 'the cross is not relaid during playback');
-  await until('turn settled', () => pixel(page, probe.x, probe.y), c => c[3] === 0);
+  const frames = await page.evaluate(() => (window as unknown as {flatFrames: {turning?: string; gap: number; inside: string; panels?: string}[]}).flatFrames);
+  const turning = frames.filter(fr => fr.turning === 'true');
+  assert.ok(turning.length >= 5, 'the flat view drew the turn frame by frame');
+  assert.ok(new Set(turning.map(fr => fr.inside)).size >= 3, 'the animated frames differ: the turn plays inside the panels');
+  assert.equal(Math.max(...frames.map(fr => fr.gap)), 0, 'no frame bleeds across a face border into the seams');
+  assert.equal(new Set(frames.map(fr => fr.panels)).size, 1, 'the cross stays tight and is not relaid during playback');
   await until('end shows R', uRight, c => near(c, 0x2457d6));
   await page.getByRole('button', {name: 'Playback speed', exact: true}).click();
   await page.getByRole('option', {name: '1×', exact: true}).click();

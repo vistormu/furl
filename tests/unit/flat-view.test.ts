@@ -3,8 +3,8 @@ import * as THREE from 'three';
 import * as D from '../../src/domain/index.ts';
 import {BOX_2X3X4, BOX_3X4X5} from '../../src/domain/boxPuzzle.ts';
 import {
-  createBandaged3x3VisualSpec, createBoxVisualSpec, createMixupVisualSpec, createSuperVisualSpec, faceOfNormal, FLAT_FACES, FLAT_ORDER, flatLayout,
-  netCycleItems, netMarkItems, sweptReserve, netPoint, panelCamera, type FlatLayout, type FlatSlot, type OverlayItem, type PuzzleVisualSpec,
+  createBandaged3x3VisualSpec, createBoxVisualSpec, createMixupVisualSpec, createSuperVisualSpec, faceOfNormal, FLAT_FACES, FLAT_MARGIN, FLAT_ORDER, FLAT_SEAM, flatLayout,
+  netCycleItems, netMarkItems, netPoint, panelCamera, seamsSvg, type FlatLayout, type FlatSlot, type OverlayItem, type PuzzleVisualSpec,
 } from '../../src/renderer/index.ts';
 import {computeOverlay} from '../../src/renderer/analytics.ts';
 import {itemsToSvg} from '../../src/renderer/overlay.ts';
@@ -43,6 +43,62 @@ describe('flat view cross layout', () => {
     for (const r of Object.values(p)) expect([r.x, r.y, r.w, r.h].every(Number.isInteger)).toBe(true);
   });
 
+  test('a tight net: neighbours are exactly one seam apart, the margin outside is small, panels never overlap', () => {
+    for (const [half, width, max] of [[[1, 2, 1.5], 800, Infinity], [[1.5, 1.5, 1.5], 340, 420], [[2.5, 2.5, 2.5], 322, 420], [[1.5, 2, 1], 840, 420]] as const) {
+      const layout = flatLayout(half as [number, number, number], width, max), p = layout.panels, S = FLAT_SEAM;
+      expect(layout.seam).toBe(S);
+      expect(S).toBeGreaterThan(1);
+      for (const [a, b] of [['L', 'F'], ['F', 'R'], ['R', 'B']] as const) expect(p[b].x - (p[a].x + p[a].w)).toBe(S);
+      expect(p.F.y - (p.U.y + p.U.h)).toBe(S);
+      expect(p.D.y - (p.F.y + p.F.h)).toBe(S);
+      // margin: seam plus a few px, not units of empty space
+      const side = Math.min(p.L.x, width - (p.B.x + p.B.w));
+      expect(p.U.y).toBe(FLAT_MARGIN + S);
+      expect(layout.height - (p.D.y + p.D.h)).toBe(FLAT_MARGIN + S);
+      expect(side).toBeGreaterThanOrEqual(FLAT_MARGIN + S);
+      expect(p.B.x + p.B.w + S + FLAT_MARGIN).toBeLessThanOrEqual(width);
+      expect(layout.height).toBeLessThanOrEqual(max);
+      // no two panels overlap, seams included
+      const list = Object.values(p);
+      for (const a of list) for (const b of list) if (a !== b)
+        expect(a.x + a.w + S <= b.x || b.x + b.w + S <= a.x || a.y + a.h + S <= b.y || b.y + b.h + S <= a.y).toBe(true);
+    }
+  });
+
+  test('the cross is compact: faces fill nearly the whole width (no mid-turn air between them)', () => {
+    const layout = flatLayout([1.5, 1.5, 1.5], 840, Infinity), p = layout.panels;
+    const faces = 4 * p.F.w, used = p.B.x + p.B.w - p.L.x;
+    expect(used - faces).toBe(3 * FLAT_SEAM);
+    // the whole net is four faces, three thin seams and under 4px of rounding wide
+    expect(used).toBeLessThan(4 * 3 * layout.scale + 3 * FLAT_SEAM + 4);
+  });
+
+  test('seams are drawn as thick dark rectangles hugging every panel', () => {
+    const layout = flatLayout([1.5, 1.5, 1.5], 600), svg = seamsSvg(layout);
+    expect(svg.match(/<rect /g)!.length).toBe(6);
+    expect(svg).toContain('#1a1a2e');
+    expect(svg).toContain(`stroke-width="${layout.seam}"`);
+    // the stroke is centred half a seam outside the panel: it covers only the gap, never a sticker
+    const f = layout.panels.F;
+    expect(svg).toContain(`x="${f.x - layout.seam / 2}" y="${f.y - layout.seam / 2}" width="${f.w + layout.seam}" height="${f.h + layout.seam}"`);
+  });
+
+  test('a shape-shifted state grows its panels to the actual geometry, keeping true aspect ratios', () => {
+    const solved = flatLayout([1.5, 2, 1], 840, 420), shifted = flatLayout([1.5, 2, 2], 840, 420);
+    // a quarter L turn of a 2×3×4 pushes a layer out along z: U and D (x by z) get deeper, F (x by y) keeps its shape
+    expect(shifted.panels.U.h / shifted.panels.U.w).toBeGreaterThan(solved.panels.U.h / solved.panels.U.w + 0.3);
+    for (const layout of [solved, shifted]) {
+      const h = layout === solved ? [1.5, 2, 1] : [1.5, 2, 2];
+      for (const f of FLAT_ORDER) {
+        const [a, b] = FLAT_FACES[f].span, panel = layout.panels[f];
+        expect(panel.w - 2 * h[a]! * layout.scale).toBeGreaterThanOrEqual(-1e-6);
+        expect(panel.w - 2 * h[a]! * layout.scale).toBeLessThan(1);
+        expect(panel.h - 2 * h[b]! * layout.scale).toBeGreaterThanOrEqual(-1e-6);
+        expect(panel.h - 2 * h[b]! * layout.scale).toBeLessThan(1);
+      }
+    }
+  });
+
   test('a height cap shrinks the scale and centres the cross', () => {
     const free = flatLayout([1.5, 1.5, 1.5], 840), capped = flatLayout([1.5, 1.5, 1.5], 840, 300);
     expect(capped.scale).toBeLessThan(free.scale);
@@ -54,7 +110,6 @@ describe('flat view cross layout', () => {
   test('fits a phone column', () => {
     const layout = flatLayout([1.5, 1.5, 1.5], 340);
     expect(layout.panels.B.x + layout.panels.B.w).toBeLessThanOrEqual(340);
-    expect(layout.bleed).toBeGreaterThan(0);
   });
 });
 
@@ -72,10 +127,10 @@ describe('orthographic panel cameras', () => {
       const f = FLAT_FACES[face];
       expect(camera.position.clone().normalize().toArray().map(Math.round)).toEqual([...f.dir]);
       const panel = layout.panels[face];
-      // a point on the face projects to the same pixel through the camera (inside the bled viewport) and through netPoint
+      // a point on the face projects to the same pixel through the camera (over exactly its panel) and through netPoint
       const p = v(...f.dir).multiplyScalar(1.5).add(v(...f.right).multiplyScalar(0.7)).add(v(...f.up).multiplyScalar(-0.4));
       const ndc = p.clone().project(camera);
-      const vx = panel.x - layout.bleed, vy = panel.y - layout.bleed, vw = panel.w + 2 * layout.bleed, vh = panel.h + 2 * layout.bleed;
+      const vx = panel.x, vy = panel.y, vw = panel.w, vh = panel.h;
       const viaCamera = {x: vx + (ndc.x * 0.5 + 0.5) * vw, y: vy + (-ndc.y * 0.5 + 0.5) * vh};
       const viaNet = netPoint(layout, face, p);
       expect(Math.abs(viaCamera.x - viaNet.x)).toBeLessThan(0.01);
@@ -180,57 +235,53 @@ describe('every puzzle family gives camera-free anchors', () => {
     });
 });
 
-describe('turns never clip', () => {
-  test('a 3×3×3 panel can draw a whole quarter turn: the corner reaches 1.5·√2 mid-turn', () => {
-    expect(sweptReserve([1.5, 1.5, 1.5])).toBeCloseTo(1.5 * Math.SQRT2 - 1.5, 6);
-    for (const width of [340, 840]) {
-      const layout = flatLayout([1.5, 1.5, 1.5], width, 420);
+describe('panels clip at their own edge', () => {
+  test('every resting bound fits inside its frustum, including 2x3x4 after L at 324px', () => {
+    const shapes: [number, number, number][] = [[1.5, 2, 1], [1.5, 2, 2], [1.5, 2, 1.75], [1.5, 1.5, 1.5], [2.13, 2.13, 2.13], [1.37, 2.01, 1.99]];
+    for (const half of shapes) for (const width of [324, 340, 840]) for (let w = width; w < width + 40; w += 3) {
+      const layout = flatLayout(half, w, 420);
       for (const face of FLAT_ORDER) {
-        const camera = panelCamera(layout, face);
-        expect(Math.min(camera.right, camera.top)).toBeGreaterThanOrEqual(1.5 * Math.SQRT2);
+        const camera = panelCamera(layout, face), [a, b] = FLAT_FACES[face].span;
+        expect(camera.right).toBeGreaterThanOrEqual(half[a]! - 1e-9);
+        expect(camera.top).toBeGreaterThanOrEqual(half[b]! - 1e-9);
       }
-      // bled viewports stay inside the canvas and never overlap a neighbour's face
-      const {panels, bleed} = layout;
-      expect(panels.L.x - bleed).toBeGreaterThanOrEqual(0);
-      expect(panels.U.y - bleed).toBeGreaterThanOrEqual(0);
-      expect(panels.B.x + panels.B.w + bleed).toBeLessThanOrEqual(width);
-      expect(panels.D.y + panels.D.h + bleed).toBeLessThanOrEqual(layout.height);
-      expect(panels.F.x + panels.F.w + bleed).toBeLessThanOrEqual(panels.R.x);
-      expect(panels.U.y + panels.U.h + bleed).toBeLessThanOrEqual(panels.F.y);
     }
-  });
-  // after pixel snapping, every panel's bled frustum still holds the swept bound, and bled viewports stay inside the canvas and off
-  // their neighbours' faces
-  const holds = (half: [number, number, number], width: number, maxHeight = 420) => {
-    const layout = flatLayout(half, width, maxHeight);
-    // along axis b a turn about the third axis swings a piece out to hypot(h_b, h_c)
-    const reach = (b: number) => Math.max(...[0, 1, 2].filter(c => c !== b).map(c => Math.hypot(half[b]!, half[c]!)));
-    for (const face of FLAT_ORDER) {
-      const camera = panelCamera(layout, face);
-      const [a, b] = FLAT_FACES[face].span;
-      expect(camera.right).toBeGreaterThanOrEqual(reach(a) - 1e-9);
-      expect(camera.top).toBeGreaterThanOrEqual(reach(b) - 1e-9);
-    }
-    const {panels: p, bleed} = layout;
-    expect(p.L.x - bleed).toBeGreaterThanOrEqual(0);
-    expect(p.U.y - bleed).toBeGreaterThanOrEqual(0);
-    expect(p.B.x + p.B.w + bleed).toBeLessThanOrEqual(width);
-    expect(p.D.y + p.D.h + bleed).toBeLessThanOrEqual(layout.height);
-    for (const [left, right] of [['L', 'F'], ['F', 'R'], ['R', 'B']] as const) expect(p[left].x + p[left].w + bleed).toBeLessThanOrEqual(p[right].x - bleed);
-    expect(p.U.y + p.U.h + bleed).toBeLessThanOrEqual(p.F.y - bleed);
-    expect(p.F.y + p.F.h + bleed).toBeLessThanOrEqual(p.D.y - bleed);
-  };
-  test('9×9×9 in a 322px phone well: a turn reaching 4.5·√2 ≈ 6.36 never clips after pixel rounding', () => {
-    expect(Math.hypot(4.5, 4.5)).toBeCloseTo(6.364, 3);
-    holds([4.5, 4.5, 4.5], 322);
-  });
-  test('every catalogue shape at every width from 200 to 900px', () => {
-    const shapes: [number, number, number][] = [[1, 1, 1], [1.5, 1.5, 1.5], [2, 2, 2], [4.5, 4.5, 4.5], [1.5, 1, 1.5], [1, 1.5, 1], [1.5, 2, 1.5], [1.5, 2, 1], [1.5, 2.5, 2], [2.13, 2.13, 2.13]];
-    for (const half of shapes) for (let width = 200; width <= 900; width += 7) holds(half, width);
   });
 
-  test('a 2×3×4 quarter L reserves its longer swing', () => {
-    expect(sweptReserve([1.5, 2, 1])).toBeCloseTo(Math.hypot(1, 2) - 1, 6);
+  test('horizontal-only growth changes the panel rectangles (the live view relays out on rects, not just scale and height)', () => {
+    // find a width where growing one axis keeps scale and height but widens a panel
+    let found = 0;
+    for (let w = 300; w <= 900; w++) {
+      const a = flatLayout([1.5, 1.5, 1.5], w, 420), b = flatLayout([1.5 + 0.004, 1.5, 1.5], w, 420);
+      if (a.scale === b.scale && a.height === b.height && a.panels.F.w !== b.panels.F.w) found++;
+    }
+    expect(found).toBeGreaterThan(0);
+  });
+
+  test('every camera frames exactly its panel at the shared scale, so a swinging layer never draws into a neighbour', () => {
+    for (const half of [[1.5, 1.5, 1.5], [1.5, 2, 1], [2.5, 2.5, 2.5]] as const) for (const width of [322, 340, 840]) {
+      const layout = flatLayout([...half], width, 420);
+      for (const face of FLAT_ORDER) {
+        const camera = panelCamera(layout, face), panel = layout.panels[face];
+        expect(camera.right * 2 * layout.scale).toBeCloseTo(panel.w, 6);
+        expect(camera.top * 2 * layout.scale).toBeCloseTo(panel.h, 6);
+      }
+      // canvas bounds hold the whole cross
+      expect(layout.panels.L.x).toBeGreaterThanOrEqual(0);
+      expect(layout.panels.B.x + layout.panels.B.w).toBeLessThanOrEqual(width);
+      expect(layout.panels.D.y + layout.panels.D.h).toBeLessThanOrEqual(layout.height);
+    }
+  });
+
+  test('every catalogue shape at every width from 200 to 900px stays inside its canvas', () => {
+    const shapes: [number, number, number][] = [[1, 1, 1], [1.5, 1.5, 1.5], [2, 2, 2], [4.5, 4.5, 4.5], [1.5, 1, 1.5], [1, 1.5, 1], [1.5, 2, 1.5], [1.5, 2, 1], [1.5, 2.5, 2], [2.13, 2.13, 2.13]];
+    for (const half of shapes) for (let width = 200; width <= 900; width += 7) {
+      const layout = flatLayout(half, width, 420), p = layout.panels;
+      expect(p.L.x).toBeGreaterThanOrEqual(0);
+      expect(p.B.x + p.B.w + layout.seam).toBeLessThanOrEqual(width);
+      expect(p.D.y + p.D.h + layout.seam).toBeLessThanOrEqual(layout.height);
+      expect(layout.height).toBeLessThanOrEqual(420);
+    }
   });
 });
 
