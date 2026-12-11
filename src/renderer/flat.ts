@@ -20,19 +20,11 @@ export const FLAT_FACES: Readonly<Record<FlatFace, {readonly dir: V; readonly up
 };
 export const FLAT_ORDER: readonly FlatFace[] = ['U', 'F', 'R', 'L', 'B', 'D'];
 
-/** least gap between neighbouring panels and padding around the cross, in puzzle units */
-export const FLAT_GAP = 0.5;
-export const FLAT_PAD = 0.45;
-
-/**
- * How far past its face a panel must be able to draw while a layer turns: a turn about one axis swings the other two together, so along
- * axis b a piece reaches at most hypot(h_b, h_c) for the third axis c (a 3×3×3 corner mid-turn reaches 1.5·√2 ≈ 2.12, not 1.5).
- */
-export function sweptReserve(half: V): number {
-  let reserve = 0;
-  for (let b = 0; b < 3; b++) for (let c = 0; c < 3; c++) if (c !== b) reserve = Math.max(reserve, Math.hypot(half[b]!, half[c]!) - half[b]!);
-  return reserve;
-}
+/** the dark seam between neighbouring panels (and around the cross), in px: thicker than the sticker grid lines inside a face */
+export const FLAT_SEAM = 3;
+/** clear space outside the outer seam, in px */
+export const FLAT_MARGIN = 6;
+export const FLAT_SEAM_COLOR = '#1a1a2e';
 
 export type FlatPanel = {readonly face: FlatFace; readonly x: number; readonly y: number; readonly w: number; readonly h: number};
 export type FlatLayout = {
@@ -41,52 +33,51 @@ export type FlatLayout = {
   readonly width: number;
   readonly height: number;
   readonly panels: Readonly<Record<FlatFace, FlatPanel>>;
-  /** how far (px) a panel may draw past its edge into the gap: a layer caught mid-turn or a shape that sticks out */
-  readonly bleed: number;
+  /** width (px) of the dark seam drawn just outside each panel; neighbouring panels are exactly one seam apart */
+  readonly seam: number;
 };
 
 /**
- * The cross for a puzzle reaching `half` along x, y and z, fitted to `width` (and at most `maxHeight`) pixels and centred horizontally.
- * Panel edges are snapped to whole pixels so sticker edges stay crisp.
+ * The classic compact cross for a puzzle reaching `half` along x, y and z, fitted to `width` (and at most `maxHeight`) pixels and centred
+ * horizontally. Neighbouring panels sit one seam apart, with no room reserved for a layer caught mid-turn: each panel clips at its own edge.
+ * Panel edges are whole pixels so sticker edges stay crisp.
  */
-/** whole pixels added to each side of every gap and pad, beyond the reserve in units */
-const EXTRA = 3;
-
 export function flatLayout(half: V, width: number, maxHeight = Infinity): FlatLayout {
   const [wx, wy, wz] = half.map(h => 2 * h) as [number, number, number];
-  // the gaps and the padding hold the swept bounds of any turn, reserved up front so playback never clips or relays the cross. On top of
-  // the reserve in units, every gap and pad carries EXTRA px per side: snapping panel edges to whole pixels moves an edge by up to half a
-  // pixel, and the bleed is rounded up, so the reserve must survive both at any width.
-  const reserve = sweptReserve(half) + 0.04;
-  const rGap = Math.max(reserve, FLAT_GAP / 2), rPad = Math.max(reserve, FLAT_PAD);
-  const base = {w: 2 * wz + 2 * wx + 6 * rGap + 2 * rPad, h: 2 * wz + wy + 4 * rGap + 2 * rPad};
-  const scale = Math.max(0.01, Math.min((width - 8 * EXTRA) / base.w, (maxHeight - 6 * EXTRA) / base.h));
-  const GAP = 2 * rGap + (2 * EXTRA) / scale, PAD = rPad + EXTRA / scale;
-  const units = {w: 2 * wz + 2 * wx + 3 * GAP + 2 * PAD, h: 2 * wz + wy + 2 * GAP + 2 * PAD};
-  const ox = (width - units.w * scale) / 2;
-  const cols = {L: 0, F: wz + GAP, R: wz + wx + 2 * GAP, B: 2 * wz + wx + 3 * GAP};
-  const rows = {top: 0, mid: wz + GAP, bottom: wz + wy + 2 * GAP};
-  const place = (face: FlatFace, col: number, row: number): FlatPanel => {
-    const [a, b] = FLAT_FACES[face].span;
-    const x0 = Math.round(ox + (PAD + col) * scale), x1 = Math.round(ox + (PAD + col + 2 * half[a]) * scale);
-    const y0 = Math.round((PAD + row) * scale), y1 = Math.round((PAD + row + 2 * half[b]) * scale);
-    return {face, x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0)};
-  };
+  const S = FLAT_SEAM, M = FLAT_MARGIN;
+  // 4 columns and 3 rows of panels, a seam between each and around the whole cross; 2px cover the rounding of up to 4 panel sizes
+  const fixedW = 5 * S + 2 * M + 2, fixedH = 4 * S + 2 * M + 2;
+  const scale = Math.max(0.01, Math.min((width - fixedW) / (2 * wz + 2 * wx), (maxHeight - fixedH) / (2 * wz + wy)));
+  const size = (units: number) => Math.max(1, Math.round(units * scale));
+  const w = {x: size(wx), z: size(wz)}, h = {y: size(wy), z: size(wz)};
+  const total = 2 * w.z + 2 * w.x + 5 * S + 2 * M;
+  const ox = Math.max(0, Math.round((width - total) / 2)) + M + S;
+  const cols = {L: ox, F: ox + w.z + S, R: ox + w.z + w.x + 2 * S, B: ox + 2 * w.z + w.x + 3 * S};
+  const rows = {top: M + S, mid: M + 2 * S + h.z, bottom: M + 3 * S + h.z + h.y};
+  const panel = (face: FlatFace, x: number, y: number, pw: number, ph: number): FlatPanel => ({face, x, y, w: pw, h: ph});
   return {
     scale,
     width,
-    height: Math.ceil(units.h * scale - 1e-6),
-    // at least the swept reserve plus the half pixel an edge may have lost to rounding; at most half a gap
-    bleed: Math.ceil(reserve * scale + 1),
+    height: rows.bottom + h.z + S + M,
+    seam: S,
     panels: {
-      U: place('U', cols.F, rows.top),
-      L: place('L', cols.L, rows.mid),
-      F: place('F', cols.F, rows.mid),
-      R: place('R', cols.R, rows.mid),
-      B: place('B', cols.B, rows.mid),
-      D: place('D', cols.F, rows.bottom),
+      U: panel('U', cols.F, rows.top, w.x, h.z),
+      L: panel('L', cols.L, rows.mid, w.z, h.y),
+      F: panel('F', cols.F, rows.mid, w.x, h.y),
+      R: panel('R', cols.R, rows.mid, w.z, h.y),
+      B: panel('B', cols.B, rows.mid, w.x, h.y),
+      D: panel('D', cols.F, rows.bottom, w.x, h.z),
     },
   };
+}
+
+/** The seams as SVG: one rectangle just outside each panel, so shared edges draw the same line once and nothing covers a sticker. */
+export function seamsSvg(layout: FlatLayout): string {
+  const s = layout.seam;
+  return FLAT_ORDER.map(face => {
+    const p = layout.panels[face];
+    return `<rect x="${p.x - s / 2}" y="${p.y - s / 2}" width="${p.w + s}" height="${p.h + s}" fill="none" stroke="${FLAT_SEAM_COLOR}" stroke-width="${s}" shape-rendering="crispEdges"/>`;
+  }).join('');
 }
 
 const vec = (v: V) => new THREE.Vector3(v[0], v[1], v[2]);
@@ -110,10 +101,10 @@ export function netPoint(layout: FlatLayout, face: FlatFace, point: THREE.Vector
   };
 }
 
-/** The orthographic camera of one panel, extended by `bleed` px on every side so overhangs can draw into the gap. */
+/** The orthographic camera of one panel: its rectangle exactly, so nothing draws into a neighbour. */
 export function panelCamera(layout: FlatLayout, face: FlatFace, distance = 20): THREE.OrthographicCamera {
   const panel = layout.panels[face], f = FLAT_FACES[face];
-  const hx = (panel.w / 2 + layout.bleed) / layout.scale, hy = (panel.h / 2 + layout.bleed) / layout.scale;
+  const hx = panel.w / 2 / layout.scale, hy = panel.h / 2 / layout.scale;
   const camera = new THREE.OrthographicCamera(-hx, hx, hy, -hy, 0.1, distance * 2);
   camera.position.copy(vec(f.dir)).multiplyScalar(distance);
   camera.up.copy(vec(f.up));
@@ -311,6 +302,7 @@ const MAX_HEIGHT = 420;
 export class FlatView {
   readonly canvas: HTMLCanvasElement;
   readonly overlay: SVGSVGElement;
+  private readonly seams: SVGSVGElement;
   private readonly container: HTMLElement;
   private readonly source: FlatSource;
   private readonly renderer: THREE.WebGLRenderer;
@@ -333,13 +325,17 @@ export class FlatView {
     this.canvas = document.createElement('canvas');
     this.canvas.dataset.furl = 'flat';
     this.canvas.style.cssText = 'display:block;width:100%;height:100%;pointer-events:none';
+    this.seams = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    this.seams.dataset.furl = 'flat-seams';
+    this.seams.setAttribute('aria-hidden', 'true');
+    this.seams.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:hidden';
     this.overlay = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     this.overlay.dataset.furl = 'flat-overlay';
     this.overlay.setAttribute('aria-hidden', 'true');
     this.overlay.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:hidden';
     // the canvas joins the page only once its WebGL context exists: a failed allocation leaves the container untouched
     this.renderer = new THREE.WebGLRenderer({canvas: this.canvas, antialias: true, alpha: true, preserveDrawingBuffer: true});
-    container.append(this.canvas, this.overlay);
+    container.append(this.canvas, this.seams, this.overlay);
     this.renderer.setPixelRatio(options.pixelRatio ?? Math.min(globalThis.devicePixelRatio || 1, 2));
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.autoClear = false;
@@ -381,6 +377,8 @@ export class FlatView {
     this.container.dataset.panels = JSON.stringify(layout.panels);
     this.renderer.setSize(layout.width, layout.height, false);
     this.overlay.setAttribute('viewBox', `0 0 ${layout.width} ${layout.height}`);
+    this.seams.setAttribute('viewBox', `0 0 ${layout.width} ${layout.height}`);
+    this.seams.innerHTML = seamsSvg(layout);
     this.cameras = new Map(FLAT_ORDER.map(face => [face, panelCamera(layout, face)]));
     this.overlayCache = null;
   }
@@ -398,10 +396,9 @@ export class FlatView {
     const shown = frame.helpers.map(h => h.visible);
     for (const h of frame.helpers) h.visible = false;
     for (const face of FLAT_ORDER) {
-      const p = layout.panels[face], b = layout.bleed;
-      const x = p.x - b, w = p.w + 2 * b, h = p.h + 2 * b, y = layout.height - (p.y - b) - h;
-      r.setViewport(x, y, w, h);
-      r.setScissor(x, y, w, h);
+      const p = layout.panels[face], y = layout.height - p.y - p.h;
+      r.setViewport(p.x, y, p.w, p.h);
+      r.setScissor(p.x, y, p.w, p.h);
       r.clearDepth();
       r.render(frame.scene, this.cameras.get(face)!);
     }
@@ -409,7 +406,7 @@ export class FlatView {
     r.setScissorTest(false);
     this.container.dataset.stale = String(frame.stale);
     this.container.dataset.turning = String(frame.turning);
-    this.canvas.style.opacity = this.overlay.style.opacity = frame.stale ? '0.38' : '';
+    this.canvas.style.opacity = this.seams.style.opacity = this.overlay.style.opacity = frame.stale ? '0.38' : '';
     this.drawOverlay(frame, layout);
   }
 
@@ -436,6 +433,7 @@ export class FlatView {
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.canvas.remove();
+    this.seams.remove();
     this.overlay.remove();
   }
 }
