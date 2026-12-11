@@ -13,7 +13,11 @@ export type {MirrorPlane};
 /** Authoritative state of any orbit-based puzzle (or opaque record of orbits). */
 export type PuzzleState = Readonly<Record<string, OrbitState>>;
 
-export type PuzzleCycle = {readonly orbit: string; readonly cycle: readonly number[]};
+/**
+ * A directed cycle of slots: the piece from slot a_i ends in a_(i+1). `open` marks a path instead: its last slot is no piece's home (a
+ * changed shape or a bandaged footprint), so it does not wrap back and moves `cycle.length - 1` pieces.
+ */
+export type PuzzleCycle = {readonly orbit: string; readonly cycle: readonly number[]; readonly open?: true};
 export type PuzzlePieceEffect = {
   readonly id: string;
   readonly orbit: string;

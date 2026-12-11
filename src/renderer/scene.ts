@@ -59,6 +59,8 @@ export type PuzzleVisualSpec = {
   };
   readonly computePoses: (state: PuzzleState, turn?: {readonly move: Move; readonly progress: number}) => Map<string, Pose>;
   readonly solvedOutlinePosition: (pieceId: string) => THREE.Vector3 | null;
+  /** optional size of the solved outline box (a fused block's whole footprint); absent or null means one unit cubie */
+  readonly solvedOutlineSize?: (pieceId: string) => THREE.Vector3 | null;
   readonly parseSticker: (id: string) => {piece: string; face: string} | null;
   readonly focusSet: (analysis: PuzzleAnalysis | null, pieceId: string | null) => ReadonlySet<string>;
   readonly computeOverlay: (analysis: PuzzleAnalysis, focus: ReadonlySet<string>, camera: THREE.Vector3) => OverlayItem[];
@@ -479,7 +481,13 @@ export class PuzzleSceneRenderer {
     }
     const solvedPos = this.selected ? this.spec.solvedOutlinePosition(this.selected) : null;
     this.solvedOutline.visible = !!solvedPos;
-    if (solvedPos) this.solvedOutline.position.copy(solvedPos);
+    if (solvedPos) {
+      this.solvedOutline.position.copy(solvedPos);
+      // the outline geometry is a 1.06 box: keep its 0.03 margin around a larger footprint
+      const size = this.spec.solvedOutlineSize?.(this.selected!);
+      if (size) this.solvedOutline.scale.set((size.x + 0.06) / 1.06, (size.y + 0.06) / 1.06, (size.z + 0.06) / 1.06);
+      else this.solvedOutline.scale.set(1, 1, 1);
+    }
 
     const picked = this.selectedSticker ? this.spec.parseSticker(this.selectedSticker) : null;
     const plane = picked ? this.pieces.get(picked.piece)?.stickers.get(picked.face) : undefined;

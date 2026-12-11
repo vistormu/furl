@@ -2,7 +2,9 @@
 // recovers a blocked inverse, plays back, picks stickers and draws analytics.
 import {strict as assert} from 'node:assert';
 import type {Page} from 'playwright';
+import * as THREE from 'three';
 import * as D from '../../src/domain/index.ts';
+import {canonicalUp, nearestCanonicalPose, stepPose} from '../../src/renderer/camera.ts';
 import {App, NAV, ready, until} from './kit.mts';
 
 const puzzle = D.getPuzzle('pocket-cube')!;
@@ -91,19 +93,19 @@ export default async function pocketCube(page: Page, url: string, errors: string
   await until('selection cleared', () => app.page.getByTestId('piece-swatches').getAttribute('data-sticker-id'), id => id === null);
 
   // D moves four physical pieces (one corner, the 2×2×1 D block and two 1×1×2 blocks), not nine cubies: one arrow each, none wrapping back.
-  // From the UFR corner most of the D layer is hidden, so the view is turned until the D face shows.
+  // From the UFR corner most of the D layer is hidden, so the view is stepped down (presses counted with the renderer's own d-pad step)
+  // until the camera is below the cube and the D face shows.
   await app.type('D');
   await app.waitExpansion('D');
   await app.analyticsAtEnd();
+  const start = new THREE.Vector3(...D.getView(puzzle, puzzle.defaultView).direction);
+  let pose = nearestCanonicalPose(start, canonicalUp(start));
+  let presses = 0;
+  while (pose.direction.y > -0.5) { pose = stepPose(pose.direction, pose.up, 'down'); presses++; }
+  assert.ok(presses > 0 && presses <= 4, `the D face is a few d-pad steps away (${presses})`);
+  for (let i = 0; i < presses; i++) await app.button('Rotate view down').click();
   const arrows = () => app.overlay.locator('g[data-kind="cycle"]').evaluateAll(els => els.map(e => `${e.getAttribute('data-orbit')}:${e.getAttribute('data-arcs')}`));
-  let shown: string[] = [];
-  for (let step = 0; step < 6; step++) {
-    await app.page.waitForTimeout(400);
-    shown = await arrows();
-    assert.ok(shown.length <= 4, `at most one arrow per moving piece (${shown.join(' ')})`);
-    if (shown.length === 4) break;
-    await app.button('Rotate view down').click();
-  }
+  const shown = await until('four block-level arrows', arrows, a => a.length === 4);
   assert.deepEqual(shown, ['PIECES:1', 'PIECES:1', 'PIECES:1', 'PIECES:1'], 'D draws four single-step arrows once the D face shows');
   await app.setAnalytics(false);
   await app.page.waitForTimeout(100);

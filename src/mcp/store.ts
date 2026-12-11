@@ -64,11 +64,12 @@ export class PrivateStore {
    const r=this.run(p,start,sequence);
    if(r.error)return {index,sequence,ok:false,error:r.error};
    const an=p.analyzeEffect(r.state!);
-   const lengths=new Map<string,number[]>();for(const c of an.cycles)lengths.set(c.orbit,[...(lengths.get(c.orbit)??[]),c.cycle.length]);
+   // a closed cycle moves cycle.length pieces; an open path (its last slot is no piece's home) moves one fewer and is reported apart
+   const group=(open:boolean)=>{const m=new Map<string,number[]>();for(const c of an.cycles)if(!!c.open===open)m.set(c.orbit,[...(m.get(c.orbit)??[]),c.cycle.length-(open?1:0)]);return [...m].map(([orbit,l])=>({orbit,lengths:l.sort((x,y)=>y-x)}));};
    const count=(prefix:string[])=>an.orientationChanges.filter(e=>prefix.some(x=>e.change.startsWith(x))).length;
    return {index,sequence,ok:true,turns:r.turns,solved:an.identity,movedPieces:an.affected.length,
-    cycles:[...lengths].map(([orbit,l])=>({orbit,lengths:l.sort((x,y)=>y-x)})),
-    twists:count(['twist']),flips:count(['flip']),centerRotations:count(['quarter','half'])};
+    cycles:group(false),paths:group(true),
+    twists:count(['twist']),flips:count(['flip']),centerRotations:count(['quarter','half']),blockRotations:count(['rotate'])};
   }).filter(r=>(!f.okOnly||r.ok)&&(!f.solvedOnly||r.solved===true)&&(f.maxMovedPieces===undefined||(r.ok&&r.movedPieces!<=f.maxMovedPieces)));
   return {total:a.sequences.length,matched:results.length,results};
  }

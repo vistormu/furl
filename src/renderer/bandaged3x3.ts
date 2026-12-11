@@ -107,24 +107,30 @@ export function footprintAnchor(footprint: readonly PieceId[], camera: THREE.Vec
   return best;
 }
 
-/** One arrow per moving piece: a closed cycle wraps around; a path ending in a footprint that is no piece's home stops there. */
+/**
+ * One arrow per moving piece: a closed cycle wraps around; a path ending in a footprint that is no piece's home stops there. Each arrow is
+ * kept or dropped on its own: it needs both its footprints facing the camera and an arc clear of the cube, so a hidden slot only hides the
+ * arrows that touch it.
+ */
 function cycleItem(puzzle: Bandaged3x3Puzzle, cycle: readonly number[], footprints: readonly (readonly PieceId[])[], focus: ReadonlySet<string>, camera: THREE.Vector3): OverlayItem | null {
   const count = puzzle.pieces.length;
   const closed = cycle[cycle.length - 1]! < count;
   const centers = cycle.map(slot => (footprints[slot] ? footprintAnchor(footprints[slot]!, camera) : null));
-  if (centers.some(c => c === null)) return null;
   const n = cycle.length;
   const swap = closed && n === 2;
   const ids = cycle.filter(slot => slot < count).map(slot => puzzle.pieces[slot]!.id as never);
-  let arcs: THREE.Vector3[][];
-  if (swap) arcs = [boxArcPath(centers[0]!, centers[1]!, HALF)];
-  else {
-    const anchors = centers.map((center, i) => {
-      const {u, t} = stickerAxes(center!.normal);
+  const clear = (arc: THREE.Vector3[]) => arc.every(point => !isBoxOccluded(point, camera, HALF));
+  let arcs: THREE.Vector3[][] = [];
+  if (swap) {
+    if (centers[0] && centers[1]) arcs = [boxArcPath(centers[0], centers[1], HALF)].filter(clear);
+  } else {
+    const ends = centers.map((center, i) => {
+      if (!center) return null;
+      const {u, t} = stickerAxes(center.normal);
       const cardinals = [u, t, u.clone().negate(), t.clone().negate()];
-      const pick = (target: Anchor, not?: THREE.Vector3) => {
-        const v = target.point.clone().sub(center!.point);
-        v.addScaledVector(center!.normal, -v.dot(center!.normal));
+      const pick = (target: Anchor | null, not?: THREE.Vector3) => {
+        const v = target ? target.point.clone().sub(center.point) : u.clone();
+        v.addScaledVector(center.normal, -v.dot(center.normal));
         if (v.lengthSq() < 1e-9) v.copy(u);
         let best = cardinals[0]!, score = -Infinity;
         for (const c of cardinals) {
@@ -137,12 +143,17 @@ function cycleItem(puzzle: Bandaged3x3Puzzle, cycle: readonly number[], footprin
       const hasNext = closed || i < n - 1, hasPrev = closed || i > 0;
       const outDir = hasNext ? pick(centers[(i + 1) % n]!) : undefined;
       const inDir = hasPrev ? pick(centers[(i - 1 + n) % n]!, outDir) : undefined;
-      const at = (dir: THREE.Vector3 | undefined) => ({point: center!.point.clone().addScaledVector(dir ?? u, ANCHOR_OFFSET), normal: center!.normal});
+      const at = (dir: THREE.Vector3 | undefined) => ({point: center.point.clone().addScaledVector(dir ?? u, ANCHOR_OFFSET), normal: center.normal});
       return {out: at(outDir), into: at(inDir)};
     });
-    arcs = Array.from({length: closed ? n : n - 1}, (_, i) => boxArcPath(anchors[i]!.out, anchors[(i + 1) % n]!.into, HALF));
+    for (let i = 0; i < (closed ? n : n - 1); i++) {
+      const from = ends[i], to = ends[(i + 1) % n];
+      if (!from || !to) continue;
+      const arc = boxArcPath(from.out, to.into, HALF);
+      if (clear(arc)) arcs.push(arc);
+    }
   }
-  if (arcs.some(arc => arc.some(point => isBoxOccluded(point, camera, HALF)))) return null;
+  if (arcs.length === 0) return null;
   return {kind: 'cycle', orbit: 'PIECES' as never, cycle, ids, focused: ids.some(id => focus.has(id)), arcs, doubleHeaded: swap};
 }
 
@@ -199,6 +210,13 @@ function orientationItem(piece: BandagedPiece, effect: PuzzlePieceEffect, focuse
   return {kind: 'rotation', id, focused, arcs, doubleHeaded: false};
 }
 
+/** The solved bounding box of a piece: a block's outline covers its whole home footprint. */
+export function homeBox(piece: BandagedPiece): {center: THREE.Vector3; size: THREE.Vector3} {
+  const box = new THREE.Box3();
+  for (const m of piece.members) box.expandByPoint(new THREE.Vector3(...m.coordinates));
+  return {center: box.getCenter(new THREE.Vector3()), size: box.getSize(new THREE.Vector3()).addScalar(1)};
+}
+
 export function createBandaged3x3VisualSpec(puzzle: Bandaged3x3Puzzle): PuzzleVisualSpec {
   const base = createCuboidVisualSpec({
     pieces: PIECES_3X3,
@@ -215,6 +233,14 @@ export function createBandaged3x3VisualSpec(puzzle: Bandaged3x3Puzzle): PuzzleVi
   const memberIds = (piece: BandagedPiece) => piece.members.map(m => m.id as string);
   return {
     ...base,
+    solvedOutlinePosition(id) {
+      const piece = puzzle.pieceOf.get(id as PieceId);
+      return piece ? homeBox(piece).center : base.solvedOutlinePosition(id);
+    },
+    solvedOutlineSize(id) {
+      const piece = puzzle.pieceOf.get(id as PieceId);
+      return piece ? homeBox(piece).size : null;
+    },
     physicalPiece(id) {
       const piece = puzzle.pieceOf.get(id as PieceId);
       return piece ? {id: piece.id, members: memberIds(piece)} : null;
@@ -238,6 +264,7 @@ export function createBandaged3x3VisualSpec(puzzle: Bandaged3x3Puzzle): PuzzleVi
         if (item) items.push(item);
       }
       for (const effect of analysis.orientationChanges) {
+        if (effect.moved) continue; // a moved piece shows its arrow; marks are for pieces turned in place
         const piece = puzzle.pieces[effect.index];
         if (!piece || piece.id !== effect.id) continue;
         const item = orientationItem(piece, effect, focus.has(piece.id), camera);

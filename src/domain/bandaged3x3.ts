@@ -285,11 +285,13 @@ function analyzePieces(pieces: readonly BandagedPiece[], state: CubeState3x3): B
     const moved = slot !== piece.index;
     if (!moved && isIdentity(rotation)) continue;
     const orientation = singleton ? now[0]!.orientation : ROTATION_INDEX.get(matKey(rotation))!;
-    const change = moved ? 'moved' : singleton ? SINGLETON_CHANGE[piece.members[0]!.orbit]![orientation]! : BLOCK_CHANGE[matTrace(rotation)]!;
+    // singletons keep the 3×3×3 orientation and its name, moved or not; a block's pose is a rotation, named only when it turned in place
+    const change = singleton ? SINGLETON_CHANGE[piece.members[0]!.orbit]![orientation]! : moved ? 'moved' : BLOCK_CHANGE[matTrace(rotation)]!;
     const effect: PuzzlePieceEffect = {id: piece.id, orbit: BANDAGED_ORBIT, kind: piece.kind, index: piece.index, slot, moved, orientation, change};
     affected.push(effect);
     if (moved) next.set(piece.index, slot);
-    else orientationChanges.push(effect);
+    // as in the plain 3×3×3: every singleton whose orientation changed, plus every block turned in place
+    if (singleton ? orientation !== 0 : !moved) orientationChanges.push(effect);
   }
   // as in `boxPuzzle.ts`: open paths first (they start at a home footprint nothing landed on exactly), then the closed cycles
   const cycles: PuzzleCycle[] = [];
@@ -298,7 +300,8 @@ function analyzePieces(pieces: readonly BandagedPiece[], state: CubeState3x3): B
   const follow = (start: number) => {
     const path: number[] = [];
     for (let at: number | undefined = start; at !== undefined && !seen.has(at); at = next.get(at)) { seen.add(at); path.push(at); }
-    if (path.length >= 2) cycles.push({orbit: BANDAGED_ORBIT, cycle: path});
+    if (path.length < 2) return;
+    cycles.push(path[path.length - 1]! >= pieces.length ? {orbit: BANDAGED_ORBIT, cycle: path, open: true} : {orbit: BANDAGED_ORBIT, cycle: path});
   };
   const starts = [...next.keys()].sort((a, b) => a - b);
   for (const start of starts) if (!landed.has(start)) follow(start);

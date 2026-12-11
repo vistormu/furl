@@ -357,7 +357,8 @@ export function createBoxPuzzle(mechanism: BoxMechanismSpec, options: BoxPuzzleO
     const follow = (start: number) => {
       const path: number[] = [];
       for (let at: number | undefined = start; at !== undefined && !seen.has(at); at = next.get(at)) { seen.add(at); path.push(at); }
-      if (path.length >= 2) cycles.push({orbit: BOX_ORBIT, cycle: path});
+      if (path.length < 2) return;
+      cycles.push(path[path.length - 1]! >= n ? {orbit: BOX_ORBIT, cycle: path, open: true} : {orbit: BOX_ORBIT, cycle: path});
     };
     for (const start of [...next.keys()].sort((a, b) => a - b)) if (!landed.has(start)) follow(start);
     for (const start of [...next.keys()].sort((a, b) => a - b)) follow(start);

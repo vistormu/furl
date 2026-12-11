@@ -6,7 +6,7 @@ import {inputs,outputs} from '../../src/mcp/contract.ts';
 // Freeze wire schemas independently of the runtime and generated domain artifacts.
 test('version 1 field schemas',()=>{
  const schemas=Object.entries(inputs).map(([name,schema])=>({name,input:z.toJSONSchema(schema),output:z.toJSONSchema(outputs[name as keyof typeof inputs])}));
- expect(Bun.hash(JSON.stringify(schemas)).toString()).toMatchInlineSnapshot(`"8438027843139971286"`);
+ expect(Bun.hash(JSON.stringify(schemas)).toString()).toMatchInlineSnapshot(`"16365071223047436386"`);
 });
 test('real stdio discovery, lifecycle, errors, retries and isolation',async()=>{
  const clients:Client[]=[];
@@ -142,6 +142,21 @@ test('evaluate_sequences from a puzzle with setup, filters, caps and per-candida
  expect(run({puzzle:'3x3x3',sequences:Array(257).fill('R')}).error.code).toBe('invalid_input');
  expect(store.sessions.size).toBe(0);expect(store.receipts.size).toBe(0);
 });
+test('evaluate_sequences reports open paths apart from closed cycles on the pocket cube',async()=>{
+ const {PrivateStore}=await import('../../src/mcp/store.ts');
+ const store=new PrivateStore();
+ const r=(store.call('evaluate_sequences',{puzzle:'pocket-cube',sequences:['D','x','D D D D']}) as any).result;
+ // D moves four physical pieces, each onto cubies that are no piece's home: four one-piece paths and no cycle
+ expect(r.results[0]).toMatchObject({ok:true,movedPieces:4,cycles:[],paths:[{orbit:'PIECES',lengths:[1,1,1,1]}],twists:0,flips:0,blockRotations:0});
+ // x: the F centre takes the U centre's place while the U centre goes where no piece was: a two-piece path, never a 3-cycle
+ const x=r.results[1];
+ expect(x.paths[0].lengths).toContain(2);
+ expect(x.cycles.every((c:any)=>c.lengths.every((n:number)=>n>=2))).toBe(true);
+ const moved=[...x.cycles,...x.paths].flatMap((c:any)=>c.lengths).reduce((a:number,b:number)=>a+b,0);
+ expect(moved).toBe(x.movedPieces-1); // the R centre turns in place, everything else moves once
+ expect(r.results[2]).toMatchObject({solved:true,movedPieces:0,cycles:[],paths:[]});
+});
+
 test('evaluate_sequences on a private session never mutates it',async()=>{
  const {PrivateStore}=await import('../../src/mcp/store.ts');
  let now=0;const store=new PrivateStore(()=>now);
