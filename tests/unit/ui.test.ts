@@ -77,16 +77,23 @@ describe("workspace helpers", () => {
     expect(entrySource(entry).locals?.[0]?.name).toBe("a");
   });
   test("makes display names usable as aliases", () => {
-    expect(referenceAlias("3×3 setup")).toBe("sequence_3_3_setup");
+    expect(referenceAlias("1a")).toBe("1a");
+    expect(referenceAlias("2-gen")).toBe("2-gen");
+    expect(referenceAlias("1")).toBe("1");
+    expect(referenceAlias("3×3 setup")).toBe("3_3_setup");
     expect(referenceAlias("sune-left")).toBe("sune-left");
+    expect(referenceAlias("")).toBe("sequence_");
+    expect(referenceAlias("!!!")).toBe("sequence____");
   });
   test("resolves library entries by exact name or sanitized alias", () => {
     const spaced: Entry = { ...entry, id: "spaced", name: "T perm" };
     const kebab: Entry = { ...entry, id: "kebab", name: "sune-left" };
-    expect(findLibraryEntryByAlias([entry, spaced, kebab], "Setup")).toEqual(entry);
-    expect(findLibraryEntryByAlias([entry, spaced, kebab], "T_perm")).toEqual(spaced);
-    expect(findLibraryEntryByAlias([entry, spaced, kebab], "sune-left")).toEqual(kebab);
-    expect(findLibraryEntryByAlias([entry, spaced, kebab], "Set")).toBeUndefined();
+    const digit: Entry = { ...entry, id: "digit", name: "1a" };
+    expect(findLibraryEntryByAlias([entry, spaced, kebab, digit], "Setup")).toEqual(entry);
+    expect(findLibraryEntryByAlias([entry, spaced, kebab, digit], "T_perm")).toEqual(spaced);
+    expect(findLibraryEntryByAlias([entry, spaced, kebab, digit], "sune-left")).toEqual(kebab);
+    expect(findLibraryEntryByAlias([entry, spaced, kebab, digit], "1a")).toEqual(digit);
+    expect(findLibraryEntryByAlias([entry, spaced, kebab, digit], "Set")).toBeUndefined();
   });
   test("escapes user text", () => {
     expect(escapeHtml("<a>&")).toBe("&lt;a&gt;&amp;");

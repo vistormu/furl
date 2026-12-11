@@ -6,7 +6,7 @@ export type Receipt={version:1;operationId:string;status:'accepted';revision:num
 export type RecordValue={id:string;puzzle:string;revision:number;operationId:string;deviceId:string;deleted:boolean;entry:Entry|null};
 export type Snapshot={version:1;revision:number;records:RecordValue[]};
 export type Draft={version:1;entry:Entry};
-const identifier=/^[\p{L}_][\p{L}\p{Nd}_-]*$/u;
+const identifier=/^[\p{L}\p{Nd}_-]+$/u;
 export function uuid(value:unknown):asserts value is string{if(typeof value!=='string'||!(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/).test(value))throw new Error('invalid UUID');}
 /**
  * A library is a puzzle id (the shared library) or `<puzzleId>:<workspaceUuid>` (one workspace's own library). New writes must

@@ -101,6 +101,8 @@ def lex_step(mode: LexMode, rune: Rune, tail: Runes, tokens: Tokens) -> LexState
     case IdleLex{} Rune{c, MarkRune{mark}, start, end}: Scanning{tail, IdleLex{}, Tokens{MarkToken{mark, start, end}, tokens}}
     case IdleLex{} Rune{c, kind, start, end}: LexError{Diagnostic{BadCharacter{}, start, end, False{}}}
     case AwaitName{start} Rune{c, LetterRune{}, at, end}: Scanning{tail, NameLex{Char.show(c), start, end}, tokens}
+    case AwaitName{start} Rune{c, NameDigitRune{}, at, end}: Scanning{tail, NameLex{Char.show(c), start, end}, tokens}
+    case AwaitName{start} Rune{c, DigitRune{n}, at, end}: Scanning{tail, NameLex{Char.show(c), start, end}, tokens}
     case AwaitName{start} Rune{c, kind, at, end}: LexError{Diagnostic{ExpectedName{}, start, end, False{}}}
     case NameLex{text, start, previous} Rune{c, LetterRune{}, at, end}: Scanning{tail, NameLex{SCon{c, text}, start, end}, tokens}
     case NameLex{text, start, previous} Rune{c, NameDigitRune{}, at, end}: Scanning{tail, NameLex{SCon{c, text}, start, end}, tokens}

@@ -41,7 +41,7 @@ variables live only inside their sequence definition. each definition has one bi
 
 `$name` refers to a binding in that composition, which may be a local expression or an explicitly selected saved sequence. a linked binding retains the library entry's stable identity independently of its displayed name. typing an unresolved reference offers the agreed local-definition or library-selection actions, without silently matching library names.
 
-names are case-sensitive, begin with a letter or underscore, and continue with letters, digits, underscores or hyphens. letters may be unicode. duplicate names in one binding scope are rejected. display names of saved library entries need not follow this identifier grammar because references use explicit aliases and stored identities.
+names are case-sensitive and consist of one or more letters, digits, underscores or hyphens in any position (including leading digits, e.g. `$1a`, `$2-gen`, `$1`), stopping at whitespace and syntax delimiters (`'`, `(`, `)`, `[`, `]`, `,`, `:`, `#`, `=`). letters and digits may be unicode. duplicate names in one binding scope are rejected. display names of saved library entries need not follow this identifier grammar because references use explicit aliases and stored identities.
 
 ordinary text copying preserves `$name` as text. after pasting into another sequence definition, it uses that definition's binding or remains unresolved. text copying does not carry the source sequence's binding table or library identities.
 

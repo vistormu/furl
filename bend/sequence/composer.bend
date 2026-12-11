@@ -109,6 +109,8 @@ def parse_name(cells: Cells, text: String, name_start: Nat, name_end: Nat, line_
 def parse_after_dollar(cells: Cells, dollar_start: Nat, line_start: Nat, line_end: Nat) -> MaybeDefinition:
   match cells:
     case Cells{Cell{X.Rune{c, k, start, end}, NameStartChar{}}, tail}: parse_name(tail, Char.show(c), dollar_start, end, line_start, line_end)
+    case Cells{Cell{X.Rune{c, k, start, end}, NameDigitChar{}}, tail}: parse_name(tail, Char.show(c), dollar_start, end, line_start, line_end)
+    case Cells{Cell{X.Rune{c, k, start, end}, DashChar{}}, tail}: parse_name(tail, Char.show(c), dollar_start, end, line_start, line_end)
     case other: NotDefinition{}
 
 def parse_dollar(cells: Cells, line_start: Nat, line_end: Nat) -> MaybeDefinition:

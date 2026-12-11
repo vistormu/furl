@@ -49,7 +49,7 @@ export function entrySource(entry: Entry): SequenceSource {
 }
 export function referenceAlias(name: string): string {
   const clean = name.replace(/[^\p{L}\p{Nd}_-]/gu, "_");
-  return /^[\p{L}_]/u.test(clean) ? clean : `sequence_${clean}`;
+  return /[\p{L}\p{Nd}_-]/u.test(name) ? clean : `sequence_${clean}`;
 }
 export const escapeHtml = (text: string) =>
   text.replace(

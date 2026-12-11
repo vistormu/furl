@@ -4,7 +4,7 @@ import ./lower.bend as N
 import ./resolve.bend as R
 
 # Binding-name grammar and one-scope duplicate detection. The platform adapter classifies characters;
-# the grammar (letter or underscore first, then letters, digits and underscores) lives here.
+# the grammar (one or more letters, digits, underscores or hyphens) lives here.
 def valid_tail(runes: X.Runes) -> Bool:
   match runes:
     case X.NoRunes{}: True{}
@@ -16,6 +16,8 @@ def valid_tail(runes: X.Runes) -> Bool:
 def valid_name(runes: X.Runes) -> Bool:
   match runes:
     case X.Runes{X.Rune{c, X.LetterRune{}, start, end}, tail}: valid_tail(tail)
+    case X.Runes{X.Rune{c, X.NameDigitRune{}, start, end}, tail}: valid_tail(tail)
+    case X.Runes{X.Rune{c, X.DigitRune{digit}, start, end}, tail}: valid_tail(tail)
     case other: False{}
 
 type Binder is Data:

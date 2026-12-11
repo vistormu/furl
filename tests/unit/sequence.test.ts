@@ -74,7 +74,7 @@ describe('inversion', () => {
 
 describe('diagnostics use half-open UTF-16 ranges', () => {
   const cases: [string, SequenceErrorCode, number, number, boolean][] = [
-    ['$', 'expected-name', 0, 1, true], ['$3', 'expected-name', 0, 2, false], ['(R', 'missing-close', 2, 2, true],
+    ['$', 'expected-name', 0, 1, true], ['$!', 'expected-name', 0, 2, false], ['(R', 'missing-close', 2, 2, true],
     ['[R,', 'missing-close', 3, 3, true], ['[R,]', 'missing-operand', 3, 4, false], ['[R]', 'missing-separator', 2, 3, false],
     ['R)', 'wrong-close', 1, 2, false], ['(R]', 'wrong-close', 2, 3, false], ['[R,U,F]', 'missing-separator', 4, 5, false],
     ['(R)-1', 'bad-character', 3, 4, false], ['(R)1.5', 'bad-character', 4, 5, false], ['Q', 'unknown-primitive', 0, 1, false],
@@ -104,16 +104,30 @@ describe('diagnostics use half-open UTF-16 ranges', () => {
 });
 
 describe('unicode identifiers', () => {
-  test.each(['setup', 'A2', '_temp', 'sune-left', 'a-1-b', 'α', '变量٣', '𐐀a', 'Ünï'])('%s', name => {
+  test.each(['setup', 'A2', '_temp', 'sune-left', 'a-1-b', '1a', '2-gen', '1', '-leading', '٣a', 'α', '变量٣', '𐐀a', 'Ünï'])('%s', name => {
     expect(text(`$${name} = R\n$${name} U`)).toBe('R U');
   });
   test('kebab-case names work in definitions, references, and highlighting while negative counts stay rejected', () => {
     expect(text("$sune-left = R U R' U'\n$sune-left F $sune-left'")).toBe("R U R' U' F U R U' R'");
     expect(firstError('(R U)-1').code).toBe('bad-character');
-    expect(firstError('$-leading = R').code).toBe('expected-name');
     const input = '$sune-left = R U\n$sune-left';
     expect(tokenizeForHighlight(input).map(t => `${t.kind}:${input.slice(t.start, t.end)}`)).toEqual([
       'definition:$sune-left', 'assign:=', 'move:R', 'move:U', 'reference:$sune-left',
+    ]);
+  });
+  test('digit-leading names work in local definitions, library references, and highlighting', () => {
+    expect(text('$1a = R U\n$1a')).toBe('R U');
+    expect(text("$1a = R U\n$2b = F\n$1a $1a' ($1a)3 [$1a, $2b]")).toBe("R U U' R' R U R U R U R U F U' R' F'");
+    const library = [source('lib-1a', 'R U'), source('lib-2b', 'F')];
+    const links = [{alias: '1a', target: 'lib-1a'}, {alias: '2b', target: 'lib-2b'}];
+    expect(formatMoves(ok(compileSequence({id: 'top', expression: "$1a $1a' ($1a)3 [$1a, $2b]", links}, library))))
+      .toBe("R U U' R' R U R U R U R U F U' R' F'");
+    const input = "$1a = R U\n$1a $1a' ($1a)3 [$1a, $2b]";
+    expect(tokenizeForHighlight(input).map(t => `${t.kind}:${input.slice(t.start, t.end)}`)).toEqual([
+      'definition:$1a', 'assign:=', 'move:R', 'move:U',
+      'reference:$1a', 'reference:$1a', "inverse:'",
+      'group:(', 'reference:$1a', 'group:)', 'count:3',
+      'group:[', 'reference:$1a', 'separator:,', 'reference:$2b', 'group:]',
     ]);
   });
   test('names are case sensitive', () => {
@@ -125,9 +139,9 @@ describe('unicode identifiers', () => {
     expect(firstError('$a = R\n$a3').code).toBe('unresolved-name');
     expect(text('$a3 = R\n$a3')).toBe('R');
   });
-  test('names must start with a letter or underscore', () => {
-    expect(firstError('$1a = R').code).toBe('expected-name');
-    expect(firstError('$٣a = R').code).toBe('expected-name');
+  test('non-identifier characters after $ are rejected', () => {
+    expect(firstError('$!a = R').code).toBe('expected-name');
+    expect(firstError('$ = R').code).toBe('expected-name');
   });
   test('non-ASCII digits are never repetition counts', () => {
     expect(firstError('(R)٣').code).toBe('bad-character');
@@ -176,7 +190,7 @@ describe('composer text', () => {
   });
   test('lines that only look like definitions are errors in the sequence', () => {
     expect(firstError('R = U').code).toBe('bad-character');
-    expect(firstError('$1x = R').code).toBe('expected-name');
+    expect(firstError('$!x = R').code).toBe('expected-name');
   });
   test('highlight tokens project the text without failing', () => {
     const input = "$a = (R U2)3'\n[$a, Qx]é";
@@ -242,7 +256,7 @@ describe('scoped bindings', () => {
     expect(formatMoves(ok(compileLibrary(library, 'two')))).toBe('U R');
   });
   test('invalid binding names are rejected', () => {
-    expect(errors(compileLibrary([source('a', 'R', [['1x', 'R']])], 'a'))[0]!.code).toBe('invalid-name');
+    expect(errors(compileLibrary([source('a', 'R', [['', 'R']])], 'a'))[0]!.code).toBe('invalid-name');
     expect(errors(compileLibrary([source('a', 'R', [], [['x y', 'a']])], 'a'))[0]!.code).toBe('invalid-name');
   });
   test('missing library targets are typed errors', () => {

@@ -134,7 +134,7 @@ export function mountGuideEditor(options: GuideEditorOptions): GuideEditor {
       choices.set(local.name, {label: local.name, expression: local.expression});
     }
     const library = options.library();
-    const identifier = /^[\p{L}_][\p{L}\p{Nd}_-]*$/u;
+    const identifier = /^[\p{L}\p{Nd}_-]+$/u;
     for (const entry of library) {
       if (!entry.name) continue;
       const name = identifier.test(entry.name) ? entry.name : D.slugifyName(entry.name);
