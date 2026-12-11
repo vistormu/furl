@@ -1,6 +1,6 @@
 # 2x3x4 and 3x4x5 big faces are blue and green instead of red and orange
 
-status: open
+status: done
 
 the 2×3×4 (`2x3x4`) and 3×4×5 (`3x4x5`) shape-shifting cuboids currently inherit `CUBOID_STICKER_COLORS` (`F=blue, B=green, R=red, L=orange`), which puts blue and green on the big faces (`F/B`: 3×4 on 2×3×4, 4×5 on 3×4×5) and red and orange on the medium faces (`L/R`: 2×4 on 2×3×4, 3×5 on 3×4×5). on the physical puzzles, the big faces are red and orange.
 

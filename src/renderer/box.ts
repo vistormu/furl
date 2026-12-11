@@ -6,7 +6,7 @@
 // bodies of the shown state, not against a fixed bounding box: an anchor sits on a face of the occupant that is really exposed, an arc is lifted
 // clear of every body, and an arrow is dropped when a sample of it lies behind a body (the same approach as `mixup3x3.ts`).
 import * as THREE from 'three';
-import {CUBOID_STICKER_COLORS} from '../domain/cuboid.ts';
+import {BOX_STICKER_COLORS} from '../domain/boxPuzzle.ts';
 import type {BoxPuzzleImpl} from '../domain/boxPuzzle.ts';
 import {registerPuzzleRenderer, type PuzzleAnalysis, type PuzzleRendererOptions, type PuzzleState} from '../domain/puzzles.ts';
 import type {Move} from '../domain/sequence-types.ts';
@@ -214,7 +214,7 @@ export function createBoxVisualSpec(puzzle: BoxPuzzleImpl): PuzzleVisualSpec {
         const normal = normalOf(face);
         const [width, height] = [[sz, sy], [sx, sz], [sx, sy]][[normal.x, normal.y, normal.z].findIndex(c => Math.abs(c) > 0.5)]!.map(s => s - 2 * STICKER_INSET) as [number, number];
         const reach = Math.abs(normal.x) * sx / 2 + Math.abs(normal.y) * sy / 2 + Math.abs(normal.z) * sz / 2;
-        const plane = new THREE.Mesh(track(new THREE.PlaneGeometry(width, height)), material(new THREE.MeshBasicMaterial({color: CUBOID_STICKER_COLORS[face] ?? 0xcccccc, side: THREE.FrontSide})));
+        const plane = new THREE.Mesh(track(new THREE.PlaneGeometry(width, height)), material(new THREE.MeshBasicMaterial({color: BOX_STICKER_COLORS[face] ?? 0xcccccc, side: THREE.FrontSide})));
         plane.position.copy(normal).multiplyScalar(reach + STICKER_LIFT);
         plane.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
         plane.userData.outlineScale = Math.min(width, height) / 0.94;

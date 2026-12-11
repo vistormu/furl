@@ -183,3 +183,12 @@ describe('3×4×5 view mapping, simplification and renderer', () => {
     expect(items.length).toBeGreaterThan(0);
   });
 });
+
+test("sticker metadata uses the physical box face colors", () => {
+  const expected: Record<string, string> = {U: "#f2c200", D: "#f4f4f4", F: "#d8342c", B: "#f08a00", R: "#1e9e4a", L: "#2457d6"};
+  for (const [face, color] of Object.entries(expected)) {
+    const pieces = P.pieces.filter(piece => piece.faces.includes(face));
+    expect(pieces.length).toBeGreaterThan(0);
+    for (const piece of pieces) expect(P.definition.describeSticker(piece.id + "/" + face)?.colorHex).toBe(color);
+  }
+});

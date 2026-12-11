@@ -21,9 +21,14 @@ import {turnCount} from './rigid.ts';
 import type {Move} from './sequence-types.ts';
 import {createLegalSimplifier} from './simplify-legal.ts';
 import {createMirrorPlanes, createViewMapper} from './symmetry.ts';
-import {CUBOID_STICKER_COLORS, hexColor} from './cuboid.ts';
+import {hexColor} from './cuboid.ts';
 
 export {MECHANISM_2X3X4, MECHANISM_3X4X5};
+
+/** Physical box colors: red/orange big faces, blue/green medium faces. */
+export const BOX_STICKER_COLORS: Readonly<Record<string, number>> = Object.freeze({
+  U: 0xf2c200, D: 0xf4f4f4, F: 0xd8342c, B: 0xf08a00, R: 0x1e9e4a, L: 0x2457d6,
+});
 
 const EPS = 1e-9;
 const clean = (v: number) => v + 0; // turns -0 into 0
@@ -384,7 +389,7 @@ export function createBoxPuzzle(mechanism: BoxMechanismSpec, options: BoxPuzzleO
     const pieceId = stickerId.slice(0, at), face = stickerId.slice(at + 1);
     const piece = pieceById.get(pieceId);
     if (!piece || face.length !== 1 || !piece.faces.includes(face)) return null;
-    return {id: stickerId, pieceId, face, colorHex: hexColor(CUBOID_STICKER_COLORS[face] ?? 0xcccccc), ariaLabel: `${face} sticker of the ${pieceId} piece`};
+    return {id: stickerId, pieceId, face, colorHex: hexColor(BOX_STICKER_COLORS[face] ?? 0xcccccc), ariaLabel: `${face} sticker of the ${pieceId} piece`};
   };
 
   // ---- definition ----
