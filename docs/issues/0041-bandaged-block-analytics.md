@@ -1,6 +1,6 @@
 # bandaged 3x3x3 analytics show plain 3x3x3 cubies instead of fused blocks
 
-status: open
+status: done
 
 when analytics is enabled on a bandaged 3×3×3 (such as `pocket-cube`), `analyzeEffect` delegates to the plain 3×3×3 analyzer and draws separate arrows, orientation glyphs, and focus/dimming per individual cubie (e.g. 4 arrows for a `2×2×1` block and 2 arrows for a `1×1×2` block) instead of treating each fused block as one physical piece.
 

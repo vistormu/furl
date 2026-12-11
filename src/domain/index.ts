@@ -62,7 +62,7 @@ export {CUBOID_2X2X2, CUBOID_2X2X3, CUBOID_3X3X4, CUBOID_4X4X4, CUBOID_5X5X5, CU
 export {BOX_2X3X4, BOX_3X4X5, BOX_ORBIT, createBoxPuzzle, IllegalBoxMoveError, ROTATIONS as BOX_ROTATIONS, type BoxPuzzleImpl} from './boxPuzzle.ts';
 export {MECHANISM_2X3X4, MECHANISM_3X4X5} from './boxPieceContract.ts';
 export {
-  BANDAGED_3X3_FAMILIES, blockSymmetries, cornerFrontViews, createBandaged3x3, IllegalBandagedMoveError, registerBandaged3x3, resolveCubie, validateBlocks,
-  type Bandaged3x3Family, type Bandaged3x3Puzzle, type Bandaged3x3Spec, type Bandaged3x3TurnData, type CubeSymmetry,
+  BANDAGED_3X3_FAMILIES, BANDAGED_ORBIT, BANDAGED_ROTATIONS, blockKind, blockSymmetries, physicalPieces, cornerFrontViews, createBandaged3x3, IllegalBandagedMoveError, registerBandaged3x3, resolveCubie, validateBlocks,
+  type Bandaged3x3Analysis, type Bandaged3x3Family, type Bandaged3x3Puzzle, type BandagedPiece, type Bandaged3x3Spec, type Bandaged3x3TurnData, type CubeSymmetry,
 } from './bandaged3x3.ts';
 export {BANDAGED_3X3_CATALOG, POCKET_CUBE} from './bandagedCatalog.ts';

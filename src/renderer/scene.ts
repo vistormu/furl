@@ -63,6 +63,11 @@ export type PuzzleVisualSpec = {
   readonly focusSet: (analysis: PuzzleAnalysis | null, pieceId: string | null) => ReadonlySet<string>;
   readonly computeOverlay: (analysis: PuzzleAnalysis, focus: ReadonlySet<string>, camera: THREE.Vector3) => OverlayItem[];
   readonly viewHalf?: number;
+  /**
+   * Optional grouping of meshes into physical pieces (a bandaged block): the piece a mesh belongs to and all its meshes. Hover and
+   * selection callbacks then report the physical piece id, and the selection outline covers every mesh of the piece.
+   */
+  readonly physicalPiece?: (meshId: string) => {readonly id: string; readonly members: readonly string[]} | null;
 };
 
 function patchTexture(text: string): THREE.CanvasTexture {
@@ -456,6 +461,7 @@ export class PuzzleSceneRenderer {
     if (this.disposed) return;
     this.syncScene();
     const focus = this.getFocusSet();
+    const outlined = this.selected ? new Set(this.spec.physicalPiece?.(this.selected)?.members ?? [this.selected]) : new Set<string>();
     for (const view of this.pieces.values()) {
       const opacity = focus.size === 0 || focus.has(view.id) ? 1 : FADE_OPACITY;
       for (const material of view.materials) {
@@ -469,7 +475,7 @@ export class PuzzleSceneRenderer {
         material.blendSrc = material.blendSrcAlpha = THREE.OneFactor;
         material.blendDst = material.blendDstAlpha = THREE.ZeroFactor;
       }
-      view.outline.visible = view.id === this.selected;
+      view.outline.visible = outlined.has(view.id);
     }
     const solvedPos = this.selected ? this.spec.solvedOutlinePosition(this.selected) : null;
     this.solvedOutline.visible = !!solvedPos;
@@ -512,10 +518,15 @@ export class PuzzleSceneRenderer {
     this.cleanup.push(() => target.removeEventListener(type, handler));
   }
 
+  /** The id callbacks report for a mesh: its physical piece when the spec groups meshes, else the mesh id. */
+  private physicalId(id: string | null): string | null {
+    return id && this.spec.physicalPiece ? this.spec.physicalPiece(id)?.id ?? id : id;
+  }
+
   private setHover(id: string | null) {
     if (this.hovered === id) return;
     this.hovered = id;
-    this.options.onHoverPiece?.(id);
+    this.options.onHoverPiece?.(this.physicalId(id));
     this.invalidate();
   }
 
@@ -552,7 +563,7 @@ export class PuzzleSceneRenderer {
     const hit = this.pickSticker(e.clientX, e.clientY);
     this.setSelectedSticker(hit === this.selectedSticker ? null : hit);
     this.options.onSelectSticker?.(this.selectedSticker);
-    this.options.onSelectPiece?.(this.selected);
+    this.options.onSelectPiece?.(this.physicalId(this.selected));
   }
 
   resetInteraction(): void {

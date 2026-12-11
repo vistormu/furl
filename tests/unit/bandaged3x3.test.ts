@@ -1,7 +1,7 @@
 import {describe, expect, test} from 'bun:test';
 import * as THREE from 'three';
 import {
-  applyMove, BANDAGED_3X3_CATALOG, BANDAGED_3X3_FAMILIES, compileLibrary, composerSource, createBandaged3x3, CUBE_3X3_FAMILIES, defaultCatalog,
+  analyzeEffect, applyMove, BANDAGED_3X3_CATALOG, BANDAGED_ROTATIONS, blockKind, BANDAGED_3X3_FAMILIES, compileLibrary, composerSource, createBandaged3x3, CUBE_3X3_FAMILIES, defaultCatalog,
   getPuzzle, IllegalBandagedMoveError, mirrorMoves, PIECES_3X3, POCKET_CUBE, PUZZLES, resolveCubie, resolveWorkspaceMoves, SOLVED_3X3, validateBlocks, validateMoves,
   type CubeState3x3, type Move, type PuzzleState,
 } from '../../src/domain/index.ts';
@@ -275,5 +275,200 @@ describe('renderer fusion', () => {
     const end = spec.computePoses(SOLVED_3X3, {move: turn('D'), progress: 1});
     const state = applyMove(SOLVED_3X3, turn('D')) as CubeState3x3;
     expect(end.get(resolveCubie('DF').id)!.position.toArray().map(Math.round)).toEqual([...whereIs(state, resolveCubie('DF').id)]);
+  });
+});
+
+describe('block-level analytics', () => {
+  const N = POCKET_CUBE.pieces.length;
+  const fused = new Set(POCKET_CUBE.blocks.flat().map(p => p.id as string));
+  const analyze = (text: string) => POCKET_CUBE.analyze(play(text));
+  const pieceIds = (text: string) => analyze(text).affected.map(e => e.id).sort();
+  /** arrows drawn for a cycle list: a closed cycle has one per slot, an open path one fewer */
+  const arrows = (cycles: readonly {cycle: readonly number[]}[], n = N) => cycles.reduce((sum, {cycle}) => sum + (cycle[cycle.length - 1]! < n ? cycle.length : cycle.length - 1), 0);
+  const coords = (ids: readonly string[]) => ids.map(id => PIECES_3X3.find(p => p.id === id)!.coordinates.join(','));
+  const rotate = (m: readonly (readonly number[])[], v: readonly number[]) => m.map(r => r[0]! * v[0]! + r[1]! * v[1]! + r[2]! * v[2]! + 0);
+
+  /** The cycles, footprints and effects of an analysis agree with the state they came from. */
+  function checkConsistent(state: PuzzleState, puzzle = POCKET_CUBE) {
+    const a = puzzle.analyze(state);
+    const n = puzzle.pieces.length;
+    const moved = a.affected.filter(e => e.moved);
+    expect(new Set(a.affected.map(e => e.id)).size).toBe(a.affected.length);
+    const used = a.cycles.flatMap(c => c.cycle);
+    expect(new Set(used).size).toBe(used.length); // no slot in two cycles or twice in one
+    expect(arrows(a.cycles, n)).toBe(moved.length); // one arrow per moving physical piece
+    for (const {cycle, orbit} of a.cycles) {
+      expect(orbit).toBe('PIECES');
+      cycle.slice(0, -1).forEach(slot => expect(slot).toBeLessThan(n)); // only a path's last slot can be extra
+    }
+    for (const e of a.affected) {
+      const piece = puzzle.pieces[e.index]!;
+      expect(e.id).toBe(piece.id);
+      if (!e.moved) { expect(e.slot).toBe(e.index); expect(a.orientationChanges).toContainEqual(e); continue; }
+      // the piece covers exactly the footprint its slot names, and its rotation carries each member there
+      const now = piece.members.map(m => whereIs(state, m.id).join(','));
+      expect(coords(a.footprints[e.slot]!).sort()).toEqual([...now].sort());
+      if (piece.block !== undefined) expect(piece.members.map(m => rotate(BANDAGED_ROTATIONS[e.orientation]!, m.coordinates).join(','))).toEqual(now);
+    }
+    expect(a.orientationChanges.every(e => !e.moved && e.orientation !== 0)).toBe(true);
+    expect(a.identity).toBe(a.affected.length === 0);
+    return a;
+  }
+
+  test('partitions the pocket cube into 14 physical pieces shared by id, kind and members', () => {
+    expect(N).toBe(14);
+    const kinds = POCKET_CUBE.pieces.map(p => p.kind);
+    expect(kinds.filter(k => k === '2×2×1').length).toBe(3);
+    expect(kinds.filter(k => k === '1×1×2').length).toBe(3);
+    expect(kinds.filter(k => ['corner', 'edge', 'center'].includes(k)).length).toBe(8);
+    POCKET_CUBE.pieces.forEach((p, i) => expect(p.index).toBe(i));
+    expect(POCKET_CUBE.pieceOf.size).toBe(26);
+    for (const cubie of PIECES_3X3) expect(POCKET_CUBE.pieceOf.get(cubie.id)!.members).toContain(cubie);
+    expect(POCKET_CUBE.pieceOf.get(resolveCubie('DF').id)!.id).toBe('BLOCK:0');
+    expect(POCKET_CUBE.pieceOf.get(resolveCubie('UFR').id)!.id).toBe(resolveCubie('UFR').id);
+    expect(blockKind(validateBlocks([['U', 'UF', 'UB']])[0]!)).toBe('1×1×3');
+    expect(blockKind(validateBlocks([['U', 'UF', 'UR', 'UB', 'UL', 'UFR', 'URB', 'UBL', 'ULF']])[0]!)).toBe('3×3×1');
+    expect(P.analyzeEffect).toBe(POCKET_CUBE.analyze);
+  });
+
+  test('solved is the identity with nothing affected', () => {
+    const a = POCKET_CUBE.analyze(SOLVED_3X3);
+    expect(a.identity).toBe(true);
+    expect(a.affected).toEqual([]);
+    expect(a.cycles).toEqual([]);
+    expect(a.orientationChanges).toEqual([]);
+  });
+
+  test('D moves exactly four physical pieces, each on an open path', () => {
+    const a = checkConsistent(play('D'));
+    expect(a.affected.length).toBe(4);
+    expect(pieceIds('D')).toEqual(['BLOCK:0', 'BLOCK:3', 'BLOCK:4', resolveCubie('DBL').id].sort());
+    expect(a.affected.map(e => e.kind).sort()).toEqual(['1×1×2', '1×1×2', '2×2×1', 'corner']);
+    for (const e of a.affected) expect(fused.has(e.id)).toBe(false); // no plain cubie leaks out of a block
+    // D carries every piece onto cubies other pieces held: each is one arrow into a footprint that is no piece's home
+    expect(a.cycles.length).toBe(4);
+    for (const {cycle} of a.cycles) { expect(cycle.length).toBe(2); expect(cycle[0]).toBeLessThan(N); expect(cycle[1]).toBeGreaterThanOrEqual(N); }
+    const quarter = a.affected.find(e => e.id === 'BLOCK:0')!;
+    expect(coords(a.footprints[quarter.slot]!).sort()).toEqual(coords(['D', 'DR', 'DB', 'DBR'].map(f => resolveCubie(f).id)).sort());
+  });
+
+  test("D L' F' lists every affected block once with valid paths", () => {
+    const a = checkConsistent(play("D L' F'"));
+    for (const e of a.affected) expect(fused.has(e.id)).toBe(false);
+    expect(a.affected.length).toBeLessThan(14);
+    const ids = a.cycles.flatMap(c => c.cycle.filter(s => s < N).map(s => POCKET_CUBE.pieces[s]!.id));
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  test('random legal sequences give consistent block analyses', () => {
+    for (let seed = 1; seed <= 60; seed++) checkConsistent(P.applyMoves(SOLVED_3X3, randomLegal(1 + (seed % 25), seed)));
+    for (const text of [P.heroSequence, P.thumbnailSequence, 'x', 'y2', "z'", 'Uw', 'Fw', "Rw'"]) checkConsistent(play(text));
+  });
+
+  test('blocks that trade home footprints close a cycle', () => {
+    const ring = createBandaged3x3({id: 'ring', name: 'ring', thumbnailSequence: '', heroSequence: '', blocks: [['UF', 'UFR'], ['UR', 'URB'], ['UB', 'UBL'], ['UL', 'ULF']]});
+    const run = (moves: Move[]) => ring.analyze(ring.definition.applyMoves(SOLVED_3X3, moves));
+    const u = checkConsistent(ring.definition.applyMoves(SOLVED_3X3, [turn('U')]), ring);
+    expect(u.affected.map(e => e.id).filter(id => id.startsWith('BLOCK')).length).toBe(4);
+    const blockCycle = u.cycles.find(c => c.cycle.length === 4 && c.cycle.every(s => s < 4))!;
+    expect(blockCycle).toBeDefined(); // a closed 4-cycle of the four 1×1×2 blocks, no extra slot
+    expect(u.footprints.length).toBe(ring.pieces.length);
+    const u2 = run([turn('U', 2)]);
+    expect(u2.cycles.filter(c => c.cycle.length === 2 && c.cycle.every(s => s < 4)).length).toBe(2);
+    expect(run([turn('U', 4)]).identity).toBe(true);
+  });
+
+  test('a piece turned in place is an orientation change, not a move', () => {
+    // a singleton centre: Uw turns the U centre in place
+    const uw = checkConsistent(play('Uw'));
+    const centre = uw.orientationChanges.find(e => e.id === resolveCubie('U').id)!;
+    expect(centre).toMatchObject({moved: false, kind: 'center'});
+    const plain = analyzeEffect(play('Uw') as CubeState3x3).orientationChanges.find(e => e.id === resolveCubie('U').id)!;
+    expect([centre.orientation, centre.change]).toEqual([plain.orientation, plain.change]);
+    // blocks rotated onto their own footprint
+    const bar = createBandaged3x3({id: 'bar', name: 'bar', thumbnailSequence: '', heroSequence: '', blocks: [['UF', 'U', 'UB']]});
+    const half = bar.analyze(bar.definition.applyMoves(SOLVED_3X3, [turn('U', 2)]));
+    expect(half.orientationChanges.filter(e => e.id === 'BLOCK:0')).toMatchObject([{moved: false, change: 'rotate-180', kind: '1×1×3'}]);
+    expect(half.cycles.some(c => c.cycle.includes(0))).toBe(false);
+    const plus = createBandaged3x3({id: 'plus', name: 'plus', thumbnailSequence: '', heroSequence: '', blocks: [['U', 'UF', 'UR', 'UB', 'UL']]});
+    const quarter = checkConsistent(plus.definition.applyMoves(SOLVED_3X3, [turn('U')]), plus);
+    expect(quarter.orientationChanges.filter(e => e.id === 'BLOCK:0')).toMatchObject([{moved: false, change: 'rotate-90'}]);
+  });
+
+  test('without blocks the analysis is the plain 3×3×3 one', () => {
+    const plain = createBandaged3x3({id: 'plain', name: 'plain', thumbnailSequence: '', heroSequence: '', blocks: []});
+    const next = rng(7);
+    for (let i = 0; i < 40; i++) {
+      const moves: Move[] = Array.from({length: 1 + (i % 12)}, () => ({family: Math.floor(next() * 18), amount: 1 + Math.floor(next() * 3), reversed: next() < 0.5}));
+      const state = plain.definition.applyMoves(SOLVED_3X3, moves);
+      const a = checkConsistent(state, plain), b = analyzeEffect(state as CubeState3x3);
+      const view = (e: {id: string; moved: boolean; orientation: number; change: string}) => `${e.id} ${e.moved} ${e.orientation} ${e.change === 'moved' ? '' : e.change}`;
+      expect(a.orientationChanges.map(view).sort()).toEqual(b.orientationChanges.filter(e => !e.moved).map(view).sort()); // only in-place turns get a mark
+      expect(a.affected.map(e => e.id).sort()).toEqual(b.affected.map(e => e.id).sort());
+      // the same cycles, written in piece ids and started at their smallest id
+      const norm = (ids: string[]) => { const k = ids.indexOf([...ids].sort()[0]!); return [...ids.slice(k), ...ids.slice(0, k)].join(' '); };
+      expect(a.cycles.map(c => norm(c.cycle.map(s => plain.pieces[s]!.id))).sort()).toEqual(b.cycles.map(c => norm(c.cycle.map(s => `${c.orbit}:${s}`))).sort());
+    }
+  });
+});
+
+describe('block-level renderer analytics', () => {
+  const spec = createBandaged3x3VisualSpec(POCKET_CUBE);
+  const below = new THREE.Vector3(0.3, -10, 0.2);
+
+  test('draws one arrow per moving physical piece', () => {
+    const items = spec.computeOverlay(POCKET_CUBE.analyze(play('D')), new Set(), below);
+    const cycles = items.filter(i => i.kind === 'cycle');
+    expect(cycles.length).toBe(4);
+    for (const item of cycles) {
+      expect(item.kind === 'cycle' && (item.orbit as string)).toBe('PIECES');
+      expect(item.arcs.length).toBe(1); // an open path draws its one step and does not wrap back
+      expect(item.doubleHeaded).toBe(false);
+    }
+    // from the UFR corner the D layer is mostly hidden: never more arrows than pieces
+    expect(spec.computeOverlay(POCKET_CUBE.analyze(play('D')), new Set(), new THREE.Vector3(10, 10, 10)).length).toBeLessThanOrEqual(4);
+  });
+
+  test('a closed block cycle wraps around and in-place turns get one mark each', () => {
+    const ring = createBandaged3x3({id: 'ring2', name: 'ring', thumbnailSequence: '', heroSequence: '', blocks: [['UF', 'UFR'], ['UR', 'URB'], ['UB', 'UBL'], ['UL', 'ULF']]});
+    const ringSpec = createBandaged3x3VisualSpec(ring);
+    const above = new THREE.Vector3(0.2, 10, 0.3);
+    const u = ringSpec.computeOverlay(ring.analyze(ring.definition.applyMoves(SOLVED_3X3, [turn('U')])), new Set(), above);
+    const blockCycle = u.find(i => i.kind === 'cycle' && i.cycle.length === 4 && i.cycle.every(s => s < 4))!;
+    expect(blockCycle.arcs.length).toBe(4);
+    const plus = createBandaged3x3({id: 'plus2', name: 'plus', thumbnailSequence: '', heroSequence: '', blocks: [['U', 'UF', 'UR', 'UB', 'UL']]});
+    const marks = createBandaged3x3VisualSpec(plus).computeOverlay(plus.analyze(plus.definition.applyMoves(SOLVED_3X3, [turn('U')])), new Set(), above);
+    expect(marks.filter(i => i.kind === 'rotation').map(i => i.kind !== 'cycle' && (i.id as string))).toEqual(['BLOCK:0']);
+    expect(marks.find(i => i.kind === 'rotation')!.arcs.length).toBe(1); // a quarter turn about U, drawn with its direction
+    // same footprint centroid and turn as the plain U centre under U, so the same mark, clockwise from above
+    const plain = createBandaged3x3({id: 'plain2', name: 'plain', thumbnailSequence: '', heroSequence: '', blocks: []});
+    const centre = createBandaged3x3VisualSpec(plain).computeOverlay(plain.analyze(plain.definition.applyMoves(SOLVED_3X3, [turn('U')])), new Set(), above)
+      .find(i => i.kind === 'rotation')!;
+    const round = (arcs: readonly THREE.Vector3[][]) => arcs.map(arc => arc.map(p => p.toArray().map(v => v.toFixed(2)).join(',')));
+    expect(round(marks.find(i => i.kind === 'rotation')!.arcs)).toEqual(round(centre.arcs));
+    const uw = spec.computeOverlay(POCKET_CUBE.analyze(play('Uw')), new Set(), new THREE.Vector3(10, 10, 10));
+    expect(uw.filter(i => i.kind === 'rotation').map(i => i.kind !== 'cycle' && i.id)).toEqual([resolveCubie('U').id]);
+  });
+
+  test('focus takes a block whole, with the blocks of its cycle', () => {
+    const df = resolveCubie('DF').id;
+    const members = POCKET_CUBE.blocks[0]!.map(p => p.id as string);
+    expect(spec.physicalPiece!(df)).toEqual({id: 'BLOCK:0', members});
+    expect(spec.physicalPiece!(resolveCubie('UFR').id)).toEqual({id: resolveCubie('UFR').id, members: [resolveCubie('UFR').id]});
+    const a = POCKET_CUBE.analyze(play('D'));
+    const focus = spec.focusSet(a, df);
+    expect([...focus].sort()).toEqual(['BLOCK:0', ...members].sort());
+    expect(focus.has(resolveCubie('DB').id)).toBe(false);
+    const items = spec.computeOverlay(a, focus, below).filter(i => i.kind === 'cycle');
+    expect(items.filter(i => i.focused).length).toBe(1);
+    // a closed cycle focuses every block on it
+    const hero = POCKET_CUBE.analyze(play(P.heroSequence));
+    const cycle = hero.cycles.find(c => c.cycle[c.cycle.length - 1]! < POCKET_CUBE.pieces.length && c.cycle.some(s => POCKET_CUBE.pieces[s]!.block !== undefined));
+    if (cycle) {
+      const first = POCKET_CUBE.pieces[cycle.cycle[0]!]!;
+      const set = spec.focusSet(hero, first.members[0]!.id);
+      for (const s of cycle.cycle) for (const m of POCKET_CUBE.pieces[s]!.members) expect(set.has(m.id)).toBe(true);
+    }
+    expect(spec.focusSet(a, null).size).toBe(0);
   });
 });

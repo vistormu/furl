@@ -1,15 +1,15 @@
 // Generic bandaged 3×3×3: a plain 3×3×3 whose outer cubies are glued into rigid blocks.
 //
-// A preset lists its multi-cubie blocks; every other cubie is a 1×1×1 singleton. State, turns and analysis are the exact 3×3×3 ones
-// (`puzzle3x3.ts`, run in bend); bandaging only adds legality: a turn is legal when no block has cubies both inside and outside the
-// turned layers, judged from where each block's cubies sit now. Whole-cube rotations are always legal. View-relative moves and mirror
+// A preset lists its multi-cubie blocks; every other cubie is a 1×1×1 singleton. State and turns are the exact 3×3×3 ones
+// (`puzzle3x3.ts`, run in bend); bandaging adds legality: a turn is legal when no block has cubies both inside and outside the
+// turned layers, judged from where each block's cubies sit now. Analytics count physical pieces (each block, each remaining cubie), not cubies. Whole-cube rotations are always legal. View-relative moves and mirror
 // planes conjugate only through the cube symmetries that map the block partition onto itself. Pure domain code: no Three.js; the
 // renderer attaches with `registerBandaged3x3Renderer` from `src/renderer/bandaged3x3.ts`.
-import {CUBE_3X3X3, registerPuzzle, type LegalMove, type MoveCheck, type Primitive, type PuzzleCategory, type PuzzleDefinition, type PuzzleRenderer, type PuzzleRendererOptions, type PuzzleState, type PuzzleView} from './puzzles.ts';
+import {CUBE_3X3X3, registerPuzzle, type LegalMove, type MoveCheck, type Primitive, type PuzzleAnalysis, type PuzzleCategory, type PuzzleCycle, type PuzzleDefinition, type PuzzlePieceEffect, type PuzzleRenderer, type PuzzleRendererOptions, type PuzzleState, type PuzzleView} from './puzzles.ts';
 import {CUBE_3X3_FAMILIES} from './catalog.ts';
 import {CUBOID_STICKER_COLORS, CUBOID_VIEWS, makeStickerDescriber} from './cuboid.ts';
-import {analyzeEffect, applyMove, applyMoves, ORBITS, PIECE_BY_ID, PIECES_3X3, SOLVED_3X3, type CubeState3x3, type PieceId, type PieceInfo} from './puzzle3x3.ts';
-import {dot, FACE_NORMALS, inLayers, turnCount, type Vec3} from './rigid.ts';
+import {applyMove, applyMoves, ORBITS, PIECE_BY_ID, PIECES_3X3, SOLVED_3X3, type CubeState3x3, type PieceId, type PieceInfo} from './puzzle3x3.ts';
+import {cross, dot, FACE_NORMALS, FACE_UPS, inLayers, rotateVec, turnCount, type Vec3} from './rigid.ts';
 import type {Move} from './sequence-types.ts';
 import {createLegalSimplifier, orbitStatesEqual, type SimplifyFamily} from './simplify-legal.ts';
 import {createMirrorPlanes, createViewMapper, ORTHOGONAL_MIRROR_PLANES, type Frame, type MirrorPlaneCandidate, type SymmetryFamily} from './symmetry.ts';
@@ -164,6 +164,148 @@ function mirrorCandidates(symmetries: readonly CubeSymmetry[]): MirrorPlaneCandi
   return result.sort((a, b) => rank(a).localeCompare(rank(b)));
 }
 
+// ---- physical pieces: every multi-cubie block, then every remaining cubie as a singleton ----
+
+export const BANDAGED_ORBIT = 'PIECES';
+
+/** One physical piece of a bandaged 3×3×3: a fused block or a single cubie. Its index is its home slot in `analyzeEffect` cycles. */
+export type BandagedPiece = {
+  readonly index: number;
+  /** `BLOCK:<block index>` for a fused block, the cubie id (`CORNERS:4`) for a singleton */
+  readonly id: string;
+  /** `corner` / `edge` / `center` for a singleton, the block's bounding box (`2×2×1`, `1×1×2`) for a fused block */
+  readonly kind: string;
+  readonly members: readonly PieceInfo[];
+  /** spec block index, or undefined for a singleton */
+  readonly block: number | undefined;
+};
+
+/**
+ * Bounding-box name of a block: a repeated extent first, then the odd one out (`2×2×1` slab, `1×1×2` bar); with three different extents,
+ * largest first.
+ */
+export function blockKind(members: readonly PieceInfo[]): string {
+  const extents = [0, 1, 2].map(a => Math.max(...members.map(p => p.coordinates[a]!)) - Math.min(...members.map(p => p.coordinates[a]!)) + 1);
+  const sorted = [...extents].sort((a, b) => b - a);
+  const [a, b, c] = sorted as [number, number, number];
+  const ordered = a === b ? [a, b, c] : b === c ? [b, c, a] : sorted;
+  return ordered.join('×');
+}
+
+export function physicalPieces(blocks: readonly (readonly PieceInfo[])[]): readonly BandagedPiece[] {
+  const fused = new Set(blocks.flat().map(p => p.id));
+  const list: BandagedPiece[] = blocks.map((members, block) => Object.freeze({index: block, id: `BLOCK:${block}`, kind: blockKind(members), members, block}));
+  for (const cubie of PIECES_3X3)
+    if (!fused.has(cubie.id)) list.push(Object.freeze({index: list.length, id: cubie.id, kind: cubie.kind, members: Object.freeze([cubie]), block: undefined}));
+  return Object.freeze(list);
+}
+
+// ---- cubie poses: the exact rotation of every cubie, as an integer matrix (same frames as `restingPoses` in the renderer) ----
+
+export type Mat3 = readonly [Vec3, Vec3, Vec3];
+const vec = (v: Vec3): Vec3 => [Math.round(v[0]) + 0, Math.round(v[1]) + 0, Math.round(v[2]) + 0];
+/** The rotation taking the frame (a, b, a×b) onto (ta, tb, ta×tb). */
+const frameRotation = (a: Vec3, b: Vec3, ta: Vec3, tb: Vec3): Mat3 => {
+  const c = cross(a, b), tc = cross(ta, tb);
+  return [0, 1, 2].map(i => [0, 1, 2].map(j => ta[i]! * a[j]! + tb[i]! * b[j]! + tc[i]! * c[j]! + 0)) as unknown as Mat3;
+};
+const matTrace = (m: Mat3) => m[0][0] + m[1][1] + m[2][2];
+const isIdentity = (m: Mat3) => matTrace(m) === 3;
+const matKey = (m: Mat3) => m.map(r => r.join(',')).join(';');
+/**
+ * Every proper rotation of the cube as an integer matrix (index 0 is the identity), by closing the quarter turns. A moved or turned
+ * block's `orientation` in `analyzeEffect` is its index here.
+ */
+export const BANDAGED_ROTATIONS: readonly Mat3[] = (() => {
+  const identity: Mat3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  const quarters: Mat3[] = [[[1, 0, 0], [0, 0, -1], [0, 1, 0]], [[0, 0, 1], [0, 1, 0], [-1, 0, 0]], [[0, -1, 0], [1, 0, 0], [0, 0, 1]]];
+  const mul = (a: Mat3, b: Mat3): Mat3 => [0, 1, 2].map(i => [0, 1, 2].map(j => a[i]![0] * b[0]![j]! + a[i]![1] * b[1]![j]! + a[i]![2] * b[2]![j]! + 0)) as unknown as Mat3;
+  const list = [identity];
+  const index = new Map([[matKey(identity), 0]]);
+  for (let i = 0; i < list.length; i++)
+    for (const q of quarters) {
+      const m = mul(q, list[i]!);
+      if (!index.has(matKey(m))) { index.set(matKey(m), list.length); list.push(m); }
+    }
+  return Object.freeze(list);
+})();
+const ROTATION_INDEX: ReadonlyMap<string, number> = new Map(BANDAGED_ROTATIONS.map((m, i) => [matKey(m), i]));
+
+/** Rotation of the cubie now in slot `at` of `orbit` (piece `id`, orientation `orientation`). */
+function cubieRotation(orbit: string, id: number, at: number, orientation: number): Mat3 {
+  const src = PIECE_BY_ID.get(`${orbit}:${id}` as PieceId)!.faces;
+  const dst = PIECE_BY_ID.get(`${orbit}:${at}` as PieceId)!.faces;
+  if (src.length === 1) {
+    const ta = FACE_NORMALS[dst]!;
+    let tb = FACE_UPS[dst]!;
+    for (let k = 0; k < orientation; k++) tb = vec(rotateVec(tb, ta, -Math.PI / 2));
+    return frameRotation(FACE_NORMALS[src]!, FACE_UPS[src]!, ta, tb);
+  }
+  const width = dst.length;
+  const offset = (width - (orientation % width)) % width;
+  return frameRotation(FACE_NORMALS[src[0]!]!, FACE_NORMALS[src[1]!]!, FACE_NORMALS[dst[offset]!]!, FACE_NORMALS[dst[(offset + 1) % width]!]!);
+}
+
+const SINGLETON_CHANGE: Readonly<Record<string, readonly string[]>> = {
+  CORNERS: ['none', 'twist-cw', 'twist-ccw'],
+  EDGES: ['none', 'flip'],
+  CENTERS: ['none', 'quarter-cw', 'half', 'quarter-ccw'],
+};
+/** A block's in-place turn, named by its angle: a proper rotation's trace is 1 + 2 cos θ. */
+const BLOCK_CHANGE: Readonly<Record<number, string>> = {1: 'rotate-90', [-1]: 'rotate-180', 0: 'rotate-120'};
+
+/**
+ * The block-level analysis of a bandaged 3×3×3 state. `cycles` run over physical-piece slots (orbit `PIECES`): slot i < pieces.length is
+ * piece i's home footprint, a larger slot is a footprint that is no piece's home (it ends an open path). `footprints[slot]` lists the
+ * cubie slots that slot covers.
+ */
+export type Bandaged3x3Analysis = PuzzleAnalysis & {readonly footprints: readonly (readonly PieceId[])[]};
+
+const footprintKey = (ids: readonly string[]) => [...ids].sort().join('|');
+
+function analyzePieces(pieces: readonly BandagedPiece[], state: CubeState3x3): Bandaged3x3Analysis {
+  const where = new Map<PieceId, {slot: PieceId; rotation: Mat3; orientation: number}>();
+  for (const orbit of ORBITS) {
+    const data = state[orbit];
+    data.pieces.forEach((id, at) => where.set(`${orbit}:${id}` as PieceId, {
+      slot: `${orbit}:${at}` as PieceId, rotation: cubieRotation(orbit, id, at, data.orientation[at]!), orientation: data.orientation[at]!,
+    }));
+  }
+  const homeSlot = new Map(pieces.map(p => [footprintKey(p.members.map(m => m.id)), p.index]));
+  const footprints: PieceId[][] = pieces.map(p => p.members.map(m => m.id));
+  const affected: PuzzlePieceEffect[] = [];
+  const orientationChanges: PuzzlePieceEffect[] = [];
+  const next = new Map<number, number>(); // home slot -> slot the piece from it now covers
+  for (const piece of pieces) {
+    const now = piece.members.map(m => where.get(m.id)!);
+    const rotation = now[0]!.rotation;
+    const singleton = piece.block === undefined;
+    let slot = homeSlot.get(footprintKey(now.map(n => n.slot)));
+    if (slot === undefined) { slot = footprints.length; footprints.push(now.map(n => n.slot)); }
+    const moved = slot !== piece.index;
+    if (!moved && isIdentity(rotation)) continue;
+    const orientation = singleton ? now[0]!.orientation : ROTATION_INDEX.get(matKey(rotation))!;
+    const change = moved ? 'moved' : singleton ? SINGLETON_CHANGE[piece.members[0]!.orbit]![orientation]! : BLOCK_CHANGE[matTrace(rotation)]!;
+    const effect: PuzzlePieceEffect = {id: piece.id, orbit: BANDAGED_ORBIT, kind: piece.kind, index: piece.index, slot, moved, orientation, change};
+    affected.push(effect);
+    if (moved) next.set(piece.index, slot);
+    else orientationChanges.push(effect);
+  }
+  // as in `boxPuzzle.ts`: open paths first (they start at a home footprint nothing landed on exactly), then the closed cycles
+  const cycles: PuzzleCycle[] = [];
+  const seen = new Set<number>();
+  const landed = new Set(next.values());
+  const follow = (start: number) => {
+    const path: number[] = [];
+    for (let at: number | undefined = start; at !== undefined && !seen.has(at); at = next.get(at)) { seen.add(at); path.push(at); }
+    if (path.length >= 2) cycles.push({orbit: BANDAGED_ORBIT, cycle: path});
+  };
+  const starts = [...next.keys()].sort((a, b) => a - b);
+  for (const start of starts) if (!landed.has(start)) follow(start);
+  for (const start of starts) follow(start);
+  return {identity: affected.length === 0, cycles, affected, orientationChanges, footprints};
+}
+
 // ---- the puzzle ----
 
 export type Bandaged3x3TurnData = {readonly axis: Vec3; readonly layers: readonly number[]; readonly sign: 1 | -1; readonly stepAngle: number};
@@ -174,6 +316,12 @@ export type Bandaged3x3Puzzle = {
   readonly blocks: readonly (readonly PieceInfo[])[];
   /** block index of every cubie in a multi-cubie block */
   readonly blockOf: ReadonlyMap<PieceId, number>;
+  /** the physical pieces: the blocks in spec order, then the singleton cubies in 3×3×3 order; index = home slot in analytics cycles */
+  readonly pieces: readonly BandagedPiece[];
+  /** the physical piece every one of the 26 cubies belongs to */
+  readonly pieceOf: ReadonlyMap<PieceId, BandagedPiece>;
+  /** block-level effect of a state; the same object `definition.analyzeEffect` returns */
+  readonly analyze: (state: PuzzleState) => Bandaged3x3Analysis;
   readonly symmetries: readonly CubeSymmetry[];
   readonly applyMove: (state: PuzzleState, move: Move) => PuzzleState;
   readonly turnData: (family: number) => Bandaged3x3TurnData | undefined;
@@ -217,6 +365,9 @@ export function createBandaged3x3(spec: Bandaged3x3Spec): Bandaged3x3Puzzle {
   const defaultView = spec.defaultView ?? (views.some(v => v.id === 'iso-ufr') ? 'iso-ufr' : views[0]!.id);
   const blockOf = new Map<PieceId, number>();
   blocks.forEach((members, index) => members.forEach(p => blockOf.set(p.id, index)));
+  const pieces = physicalPieces(blocks);
+  const pieceOf = new Map<PieceId, BandagedPiece>(pieces.flatMap(p => p.members.map(m => [m.id, p] as const)));
+  const analyze = (state: PuzzleState) => analyzePieces(pieces, state as CubeState3x3);
   const labels = blocks.map(members => `{${members.map(p => p.faces).join(' ')}}`);
 
   const checkMove = (state: PuzzleState, move: Move): MoveCheck => {
@@ -274,7 +425,7 @@ export function createBandaged3x3(spec: Bandaged3x3Spec): Bandaged3x3Puzzle {
     applyMoves: applyChecked,
     applyMovesUnchecked: (state, moves) => (moves.length === 0 ? state : applyMoves(state as CubeState3x3, moves)),
     checkMove,
-    analyzeEffect: state => analyzeEffect(state as CubeState3x3),
+    analyzeEffect: analyze,
     simplifyMoves: moves => simplifier.simplify(moves),
     familyOrder: () => 4,
     describeSticker: makeStickerDescriber(PIECE_BY_ID, CUBOID_STICKER_COLORS),
@@ -293,6 +444,9 @@ export function createBandaged3x3(spec: Bandaged3x3Spec): Bandaged3x3Puzzle {
     definition,
     blocks,
     blockOf,
+    pieces,
+    pieceOf,
+    analyze,
     symmetries,
     applyMove: applyOne,
     turnData: (family: number) => {
