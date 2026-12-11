@@ -100,6 +100,9 @@ export function mixupPieceShape(info: GenericPieceInfo): PieceShape {
   return {center: n1.clone().add(n2).multiplyScalar(mid), size, stickers};
 }
 
+/** A 45° middle-slice turn swings the slice's corners to H·√2 along the two axes across its own, and m, e and s together reach it along all three. */
+const MIXUP_REACH = MIXUP_H * Math.SQRT2;
+
 export function createMixupVisualSpec(): PuzzleVisualSpec {
   const info = (orbit: MixupOrbit, slot: number) => mixupSlotInfo(orbit, slot);
   const origin = () => new THREE.Vector3();
@@ -425,6 +428,7 @@ export function createMixupVisualSpec(): PuzzleVisualSpec {
     solvedState: () => SOLVED_MIXUP,
     applyMove: applyMoveMixup,
     viewHalf: 2.75,
+    maxHalf: [MIXUP_REACH, MIXUP_REACH, MIXUP_REACH],
     parseSticker,
     // where the piece's own home slot sits: the middle of its box
     solvedOutlinePosition: pieceId => {
