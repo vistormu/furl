@@ -11,6 +11,7 @@ import type {BoxPuzzleImpl} from '../domain/boxPuzzle.ts';
 import {registerPuzzleRenderer, type PuzzleAnalysis, type PuzzleRendererOptions, type PuzzleState} from '../domain/puzzles.ts';
 import type {Move} from '../domain/sequence-types.ts';
 import type {OverlayItem} from './analytics.ts';
+import type {FlatSlot} from './flat.ts';
 import {clampProgress, normalOf, type Pose} from './poses.ts';
 import {boxArcPath, facing, PuzzleSceneRenderer, type PieceVisual, type PuzzleVisualSpec} from './scene.ts';
 
@@ -120,13 +121,20 @@ export function createBoxVisualSpec(puzzle: BoxPuzzleImpl): PuzzleVisualSpec {
    * on the outward face of its solved cell. Null when no such face can be seen.
    */
   const slotAnchor = (slot: number, camera: THREE.Vector3, shape: Shape): Anchor | null => {
+    let best: Anchor | null = null, bestScore = 1e-6;
+    for (const anchor of slotAnchors(slot, shape)) {
+      const score = facing(anchor.normal, anchor.point, camera);
+      if (score > bestScore) { best = anchor; bestScore = score; }
+    }
+    return best;
+  };
+
+  /** Every exposed face of a cell slot (of its occupant, or of the home piece for a cell it has left), camera-free. */
+  const slotAnchors = (slot: number, shape: Shape): Anchor[] => {
     const occupant = shape.at.get(slot);
     const centre = v3(cells[slot]!);
-    let best: Anchor | null = null, bestScore = 1e-6;
-    const consider = (normal: THREE.Vector3, point: THREE.Vector3) => {
-      const score = facing(normal, point, camera);
-      if (score > bestScore) { best = {point, normal, axes: planeAxes(normal), offset: ANCHOR_OFFSET}; bestScore = score; }
-    };
+    const anchors: Anchor[] = [];
+    const consider = (normal: THREE.Vector3, point: THREE.Vector3) => anchors.push({point, normal, axes: planeAxes(normal), offset: ANCHOR_OFFSET});
     if (occupant !== undefined) {
       const body = shape.bodies[occupant]!;
       for (const n of WORLD_NORMALS) {
@@ -138,8 +146,11 @@ export function createBoxVisualSpec(puzzle: BoxPuzzleImpl): PuzzleVisualSpec {
     } else if (slot < count) {
       for (const face of pieces[slot]!.faces) consider(normalOf(face), centre.clone().addScaledVector(normalOf(face), 0.5 + ANCHOR_LIFT));
     }
-    return best;
+    return anchors;
   };
+
+  const flatSlot = (analysis: PuzzleAnalysis, slot: number): FlatSlot | null =>
+    cells[slot] ? {id: slot < count ? pieces[slot]!.id : null, anchors: slotAnchors(slot, shapeOf(analysis))} : null;
 
   const cycleItem = (cycle: readonly number[], focus: ReadonlySet<string>, camera: THREE.Vector3, shape: Shape): OverlayItem | null => {
     // a cycle of solved cells closes; a path of moved pieces ends in a cell the solved shape does not have and its last step does not exist
@@ -266,6 +277,7 @@ export function createBoxVisualSpec(puzzle: BoxPuzzleImpl): PuzzleVisualSpec {
       return set;
     },
     computeOverlay,
+    flatSlot: (analysis, _orbit, slot) => flatSlot(analysis, slot),
   };
 }
 

@@ -14,6 +14,7 @@ import {CUBOID_STICKER_COLORS} from '../domain/cuboid.ts';
 import {PIECE_BY_ID, PIECES_3X3, SOLVED_3X3, type PieceId, type PieceInfo} from '../domain/puzzle3x3.ts';
 import {registerPuzzleRenderer, type PuzzleAnalysis, type PuzzlePieceEffect} from '../domain/puzzles.ts';
 import {stickerAxes, type OverlayItem} from './analytics.ts';
+import type {FlatAnchor} from './flat.ts';
 import {toTurnDef} from './cuboid.ts';
 import {centerUp, normalOf} from './poses.ts';
 import {boxArcPath, createCuboidVisualSpec, facing, isBoxOccluded, PuzzleSceneRenderer, sweep, type PieceVisual, type PuzzleVisualSpec} from './scene.ts';
@@ -96,15 +97,23 @@ const footprintsOf = (puzzle: Bandaged3x3Puzzle, analysis: PuzzleAnalysis): read
  */
 export function footprintAnchor(footprint: readonly PieceId[], camera: THREE.Vector3): Anchor | null {
   let best: Anchor | null = null, bestScore = 1e-6;
+  for (const anchor of footprintAnchors(footprint)) {
+    const score = facing(anchor.normal, anchor.point, camera);
+    if (score > bestScore) { best = anchor; bestScore = score; }
+  }
+  return best;
+}
+
+/** Every face a footprint reaches, each with the centroid of its cubies' outer squares there (camera-free, for the flat view). */
+export function footprintAnchors(footprint: readonly PieceId[]): FlatAnchor[] {
+  const anchors: FlatAnchor[] = [];
   for (const face of FACES) {
     const cubies = footprint.filter(id => PIECE_BY_ID.get(id)!.faces.includes(face));
     if (cubies.length === 0) continue;
     const normal = normalOf(face);
-    const point = cubies.reduce((sum, id) => sum.add(cubiePosition(id)), new THREE.Vector3()).divideScalar(cubies.length).addScaledVector(normal, 0.5);
-    const score = facing(normal, point, camera);
-    if (score > bestScore) { best = {point, normal}; bestScore = score; }
+    anchors.push({point: cubies.reduce((sum, id) => sum.add(cubiePosition(id)), new THREE.Vector3()).divideScalar(cubies.length).addScaledVector(normal, 0.5), normal});
   }
-  return best;
+  return anchors;
 }
 
 /**
@@ -271,6 +280,11 @@ export function createBandaged3x3VisualSpec(puzzle: Bandaged3x3Puzzle): PuzzleVi
         if (item) items.push(item);
       }
       return items;
+    },
+    flatSlot(analysis, _orbit, slot) {
+      const footprint = footprintsOf(puzzle, analysis)[slot];
+      if (!footprint) return null;
+      return {id: slot < puzzle.pieces.length ? puzzle.pieces[slot]!.id : null, anchors: footprintAnchors(footprint)};
     },
     buildPieces(scene, track) {
       const built = base.buildPieces(scene, track);

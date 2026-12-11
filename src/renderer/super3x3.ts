@@ -12,6 +12,7 @@ import type {Move, PuzzleState} from '../domain/index.ts';
 import {centerUp, clampProgress, normalOf, type Pose} from './poses.ts';
 import {boxArcPath, createCuboidVisualSpec, facing, isBoxOccluded, sweep, type PieceVisual, type PuzzleVisualSpec} from './scene.ts';
 import type {OverlayItem} from './analytics.ts';
+import type {FlatSlot} from './flat.ts';
 
 /** Radius of the circular cut on the U and D faces, in cubie units. */
 export const CIRCLE_RADIUS = 1.0;
@@ -233,6 +234,28 @@ export function createSuperVisualSpec(): PuzzleVisualSpec {
     return best;
   };
 
+  /** Camera-free anchors of an inner slot for the flat view: the wedge/petal sticker on U/D when it has one, else its outer faces. */
+  const innerFlatSlot = (orbit: SuperOrbit, slot: number): FlatSlot => {
+    const info = slotInfo(orbit, slot);
+    const [cx, cy, cz] = info.coordinates as [number, number, number];
+    const center = new THREE.Vector3(cx, cy, cz);
+    const circleFace = info.faces[0]!;
+    const id = `${orbit}:${slot}`;
+    if ((circleFace === 'U' || circleFace === 'D') && (info.kind === 'corner' || slot < SPLIT_EDGE_COUNT)) {
+      const n = normalOf(circleFace);
+      const [px, pz] = innerCentroid(cx, cz);
+      return {id, anchors: [{point: center.clone().addScaledVector(n, 0.5).add(new THREE.Vector3(px, 0, pz)), normal: n, offset: 0.11}]};
+    }
+    return {id, anchors: [...info.faces].map(face => {
+      const n = normalOf(face);
+      const point = center.clone().addScaledVector(n, 0.5);
+      const inward = new THREE.Vector3(-cx, -cy, -cz);
+      inward.addScaledVector(n, -inward.dot(n));
+      if (inward.lengthSq() > 1e-9) point.addScaledVector(inward.normalize(), 0.2);
+      return {point, normal: n, offset: 0.11};
+    })};
+  };
+
   const innerCycle = (orbit: SuperOrbit, cycle: readonly number[], focus: ReadonlySet<string>, camera: THREE.Vector3): OverlayItem | null => {
     const anchors = cycle.map(slot => innerAnchor(orbit, slot, camera));
     if (anchors.some(a => a === null)) return null;
@@ -408,5 +431,6 @@ export function createSuperVisualSpec(): PuzzleVisualSpec {
     buildPieces,
     computePoses,
     computeOverlay,
+    flatSlot: (analysis, orbit, slot) => (isInnerOrbit(orbit) ? innerFlatSlot(orbit as SuperOrbit, slot) : base.flatSlot!(analysis, orbit, slot)),
   };
 }

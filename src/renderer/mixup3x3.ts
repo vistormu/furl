@@ -13,6 +13,7 @@ import {
   PIECES_MIXUP, ridgeDirection, SOLVED_MIXUP, turnedSlots, type MixupOrbit,
 } from '../domain/puzzleMixup3x3.ts';
 import type {OverlayItem} from './analytics.ts';
+import type {FlatSlot} from './flat.ts';
 import {clampProgress, normalOf, type Pose} from './poses.ts';
 import {boxArcPath, facing, sweep, type PieceVisual, type PuzzleVisualSpec} from './scene.ts';
 
@@ -236,6 +237,22 @@ export function createMixupVisualSpec(): PuzzleVisualSpec {
     return seen ? {point: crease, normal, axes: [v3(frame.tangent), v3(frame.bitangent)], offset: MIDDLE_OFFSET} : null;
   };
 
+  /** Camera-free anchors of a slot for the flat view: every corner sticker, a centre slot's face (or ridge crest), an edge slot's crease on both faces. */
+  const flatSlot = (orbit: MixupOrbit, slot: number, shape: Shape): FlatSlot => {
+    const id = `${orbit}:${slot}`;
+    if (orbit === 'CORNERS')
+      return {id, anchors: mixupPieceShape(info(orbit, slot)).stickers.map(s => ({point: s.position.clone().addScaledVector(s.normal, -STICKER_LIFT), normal: s.normal, offset: CORNER_OFFSET}))};
+    const frame = MIDDLE_FRAMES[slot]!;
+    const normal = v3(frame.normal);
+    if (slot < CENTER_COUNT) {
+      const ridge = shape.occupant('MIDDLES', slot).index >= CENTER_COUNT;
+      return {id, anchors: [{point: normal.clone().multiplyScalar(MIXUP_H + (ridge ? MIXUP_C : 0) + ANCHOR_LIFT), normal, offset: MIDDLE_OFFSET}]};
+    }
+    const bevel = shape.occupant('MIDDLES', slot).index < CENTER_COUNT;
+    const crease = normal.clone().multiplyScalar(bevel ? MIXUP_H + ANCHOR_LIFT : MIXUP_H * Math.SQRT2);
+    return {id, anchors: [...info(orbit, slot).faces].map(face => ({point: crease, normal: normalOf(face), offset: MIDDLE_OFFSET}))};
+  };
+
   const cycleItem = (orbit: MixupOrbit, cycle: readonly number[], focus: ReadonlySet<string>, camera: THREE.Vector3, shape: Shape): OverlayItem | null => {
     const centers = cycle.map(slot => slotAnchor(orbit, slot, camera, shape));
     if (centers.some(c => c === null)) return null;
@@ -426,5 +443,6 @@ export function createMixupVisualSpec(): PuzzleVisualSpec {
       return set;
     },
     computeOverlay,
+    flatSlot: (analysis, orbit, slot) => flatSlot(orbit as MixupOrbit, slot, shapeOf(analysis)),
   };
 }

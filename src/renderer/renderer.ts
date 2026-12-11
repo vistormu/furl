@@ -3,8 +3,9 @@ import * as THREE from 'three';
 import {applyMove, PIECES_3X3, SOLVED_3X3, type CubeState3x3, type Move, type PieceId} from '../domain/index.ts';
 import {activeFocusId, filterOverlayForSelection, computeOverlay, overlayVisible, fadeOpacity, focusSet, type AnalyticsOverlayState} from './analytics.ts';
 import {CAMERA_DISTANCE, canonicalUp, nearestCanonicalPose, stepPose, type CameraPose, type CameraStep} from './camera.ts';
+import type {FlatFrame, FlatSlot} from './flat.ts';
 import {itemsToSvg, projector} from './overlay.ts';
-import {centerUp, clampProgress, computePiecePoses, normalOf, slotPosition, type TurnPose} from './poses.ts';
+import {centerUp, clampProgress, computePiecePoses, normalOf, slotLabel, slotPosition, type TurnPose} from './poses.ts';
 import {parseSticker, stickerId, type StickerId} from './stickers.ts';
 
 /** Sticker colors: yellow up, blue front, red right, white down, green back, orange left. */
@@ -101,6 +102,7 @@ export class CubeRenderer {
   private animation: {start: number; duration: number; move: Move; from: CubeState3x3; done: (completed: boolean) => void} | null = null;
   private pointer: {id: number; x: number; y: number; lastX: number; lastY: number; dragged: boolean} | null = null;
   private readonly cleanup: (() => void)[] = [];
+  private flatListener: ((frame: FlatFrame) => void) | null = null;
 
   constructor(options: CubeRendererOptions) {
     this.options = options;
@@ -493,6 +495,35 @@ export class CubeRenderer {
     }
     this.renderer.render(this.scene, this.camera);
     this.drawOverlay(focus);
+    this.flatListener?.(this.flatFrame(focus));
+  }
+
+  /** The flat view draws this scene too, after every frame of cube view; null detaches it. */
+  setFlatListener(listener: ((frame: FlatFrame) => void) | null): void { this.flatListener = listener; this.invalidate(); }
+
+  private flatFrame(focus: ReadonlySet<PieceId>): FlatFrame {
+    const analytics = this.analytics;
+    const visible = !!analytics && overlayVisible(analytics, !!this.turn, this.playing);
+    const slot = (orbit: string, index: number): FlatSlot | null => {
+      const id = `${orbit}:${index}` as PieceId;
+      if (!PIECES_3X3.some(p => p.id === id)) return null;
+      const center = slotPosition(orbit as never, index);
+      return {id, anchors: [...slotLabel(orbit as never, index)].map(face => ({point: center.clone().addScaledVector(normalOf(face), 0.5), normal: normalOf(face)}))};
+    };
+    return {
+      scene: this.scene,
+      helpers: [this.stickerOutline, this.solvedOutline],
+      turning: !!this.turn,
+      stale: this.stale,
+      analytics: visible ? {
+        key: analytics.analysis,
+        cycles: analytics.analysis.cycles,
+        focus,
+        selected: this.selected,
+        marks: camera => computeOverlay({...analytics.analysis, cycles: [], corners: [], edges: [], centers: []}, focus, camera),
+        slot,
+      } : null,
+    };
   }
 
   private drawOverlay(focus: ReadonlySet<PieceId>) {
@@ -581,6 +612,7 @@ export class CubeRenderer {
     this.endAnimation(false);
     this.disposed = true;
     if (this.frame) cancelAnimationFrame(this.frame);
+    this.flatListener = null;
     this.resizeObserver?.disconnect();
     for (const undo of this.cleanup) undo();
     for (const item of this.disposables) item.dispose();

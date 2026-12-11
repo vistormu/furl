@@ -70,3 +70,4 @@ export {CIRCLE_RADIUS, createSuperVisualSpec, insetPolygon, splitSquare} from '.
 export {CENTER_DEPTH, createMixupVisualSpec, MIXUP_C, MIXUP_H, MIXUP_OUTER, mixupPieceShape, type PieceShape, type StickerShape} from './mixup3x3.ts';
 export {createBoxVisualSpec, registerBoxPuzzleRenderer} from './box.ts';
 export {blockNeighbours, createBandaged3x3VisualSpec, fusedEdgePositions, fusedStickerGeometry, registerBandaged3x3Renderer} from './bandaged3x3.ts';
+export {createFlatView, FLAT_FACES, FLAT_ORDER, flatLayout, FlatView, faceOfNormal, netCycleItems, netMarkItems, netPoint, panelCamera, sweptReserve, type FlatFrame, type FlatLayout, type FlatSlot, type FlatSource} from './flat.ts';
