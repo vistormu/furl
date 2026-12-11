@@ -66,6 +66,8 @@ export type PuzzleVisualSpec = {
   readonly focusSet: (analysis: PuzzleAnalysis | null, pieceId: string | null) => ReadonlySet<string>;
   readonly computeOverlay: (analysis: PuzzleAnalysis, focus: ReadonlySet<string>, camera: THREE.Vector3) => OverlayItem[];
   readonly viewHalf?: number;
+  /** Optional furthest half-extent of the puzzle along x, y and z over all its resting states, for a puzzle that shape-shifts beyond its solved bounds: the flat view is sized for it up front. */
+  readonly maxHalf?: readonly [number, number, number];
   /**
    * Optional grouping of meshes into physical pieces (a bandaged block): the piece a mesh belongs to and all its meshes. Hover and
    * selection callbacks then report the physical piece id, and the selection outline covers every mesh of the piece.
@@ -529,6 +531,7 @@ export class PuzzleSceneRenderer {
       helpers: [this.stickerOutline, this.solvedOutline],
       turning: !!this.turn,
       stale: this.stale,
+      maxHalf: this.spec.maxHalf,
       analytics: visible ? {
         key: analytics.analysis,
         cycles: analytics.analysis.cycles,

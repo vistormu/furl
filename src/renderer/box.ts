@@ -41,6 +41,16 @@ export function createBoxVisualSpec(puzzle: BoxPuzzleImpl): PuzzleVisualSpec {
   const count = pieces.length;
   const half = [0, 1, 2].map(a => Math.max(...cells.map(c => Math.abs(c[a]!))) + 0.5) as [number, number, number];
   const solvedHalf = [0, 1, 2].map(a => Math.max(...pieces.map(p => Math.abs(p.home[a]!))) + 0.5) as [number, number, number];
+  // a quarter turn about an axis swaps the other two, so each of them reaches as far as the longer (pieces are unit cubes: a body's half-size is half a cell)
+  const maxHalf = [...solvedHalf] as [number, number, number];
+  for (const f of families) {
+    if (f.order !== 4) continue;
+    const [b, c] = [0, 1, 2].filter(a => a !== f.axisIndex) as [number, number];
+    const reach = Math.max(puzzle.mechanism.dims[b]!, puzzle.mechanism.dims[c]!) / 2;
+    maxHalf[b] = Math.max(maxHalf[b]!, reach);
+    maxHalf[c] = Math.max(maxHalf[c]!, reach);
+  }
+  const shifts = maxHalf.some((m, a) => m > solvedHalf[a]! + 1e-9);
   const rotationOf = (index: number) => rotationQuaternion(rotations[index]!);
 
   // ---- poses: the exact position and rotation of every piece ----
@@ -257,6 +267,7 @@ export function createBoxVisualSpec(puzzle: BoxPuzzleImpl): PuzzleVisualSpec {
     solvedState: () => puzzle.solved,
     applyMove: puzzle.applyMove,
     viewHalf: Math.max(...solvedHalf) * 1.7,
+    maxHalf: shifts ? maxHalf : undefined,
     parseSticker: id => {
       const meta = puzzle.definition.describeSticker(id);
       return meta ? {piece: meta.pieceId, face: meta.face} : null;

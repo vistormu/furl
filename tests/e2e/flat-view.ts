@@ -345,9 +345,9 @@ export default async function flatView(page: Page, url: string, errors: string[]
   await app.type('L');
   await app.waitExpansion('L');
   await toEnd(page);
-  // the turned layer now reaches further along z: the U panel (x by z) gets deeper relative to its width
-  await until('panels grew for the overhang', async () => (await panels(page)).U!.h / (await panels(page)).U!.w, r => r > solved.U!.h / solved.U!.w + 0.05);
+  // the net is sized for the furthest reach from the start: the turned layer sticks out inside the same panels, nothing shrinks or jumps
   const grown = await panels(page);
+  assert.deepEqual(grown, solved, '2x3x4 panels and scale are identical before and after L');
   // the rendered shape: on U the turned left layer sticks out past the rest at the top, the top right corner of the panel stays empty
   await until('overhang drawn on U', () => pixel(page, grown.U!.x + 3, grown.U!.y + 3), c => c[3] > 200);
   assert.equal((await pixel(page, grown.U!.x + grown.U!.w - 3, grown.U!.y + 3))[3], 0, 'no geometry beside the overhang');
@@ -369,9 +369,12 @@ export default async function flatView(page: Page, url: string, errors: string[]
 
   // ---- mixup: a 45° slice ----
   app = await open(page, url, 'mixup-3x3x3');
+  await until('mixup laid out', () => flat(page).getAttribute('data-panels'), Boolean);
+  const mixupSolved = await panels(page);
   await app.type("m'");
   await app.waitExpansion("m'");
   await toEnd(page);
+  assert.deepEqual(await panels(page), mixupSolved, 'mixup panels and scale are identical before and after m\'');
   await analytics(app, true);
   await until('mixup arrows on the net', () => flatItems(page, 'g[data-kind="cycle"]'), n => n >= 1);
   await noOverflow(page, `${tag} mixup`);

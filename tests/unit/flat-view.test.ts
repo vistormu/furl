@@ -379,3 +379,53 @@ describe('corner twist direction', () => {
     expect(cw[0]).toBe(-ccw[0]!);
   });
 });
+
+describe('shape-shifting puzzles declare the bounds they reach, so the net is sized once', () => {
+  /** the furthest any piece body reaches along each axis in `state`, measured on the real meshes */
+  const reachOf = (spec: PuzzleVisualSpec) => {
+    const scene = new THREE.Scene();
+    const {pieces} = spec.buildPieces(scene, item => item);
+    return (state: ReturnType<PuzzleVisualSpec['solvedState']>) => {
+      for (const [id, pose] of spec.computePoses(state)) {
+        const group = pieces.get(id)!.group;
+        group.position.copy(pose.position);
+        group.quaternion.copy(pose.quaternion);
+        group.updateMatrixWorld(true);
+      }
+      const box = new THREE.Box3();
+      scene.traverse(o => { if ((o as THREE.Mesh).isMesh && o.userData.id !== undefined) box.expandByObject(o); });
+      return [0, 1, 2].map(a => Math.max(-box.min.getComponent(a), box.max.getComponent(a)));
+    };
+  };
+
+  const cases: [string, PuzzleVisualSpec, number, readonly number[]][] = [
+    ['2x3x4', createBoxVisualSpec(BOX_2X3X4 as never), BOX_2X3X4.families.length, [1.5, 2, 2]],
+    ['3x4x5', createBoxVisualSpec(BOX_3X4X5 as never), BOX_3X4X5.families.length, [2, 2.5, 2.5]],
+    ['mixup-3x3x3', createMixupVisualSpec(), 15, [1.5 * Math.SQRT2, 1.5 * Math.SQRT2, 1.5 * Math.SQRT2]],
+  ];
+  for (const [id, spec, families, expected] of cases)
+    test(`${id}: maxHalf is the exact reach of the resting states, reached within two turns`, () => {
+      for (let a = 0; a < 3; a++) expect(spec.maxHalf![a]!).toBeCloseTo(expected[a]!, 9);
+      const reach = reachOf(spec);
+      const best = [0, 0, 0];
+      let frontier = [spec.solvedState()];
+      expect(reach(frontier[0]!).every((r, a) => r <= spec.maxHalf![a]! + 1e-9)).toBe(true);
+      for (let depth = 0; depth < 2; depth++) {
+        const next = [];
+        for (const state of frontier) for (let family = 0; family < families; family++) for (const reversed of [false, true]) {
+          let moved;
+          try { moved = spec.applyMove(state, {family, amount: 1, reversed}); } catch { continue; } // a blocked turn
+          reach(moved).forEach((r, a) => { best[a] = Math.max(best[a]!, r); });
+          next.push(moved);
+        }
+        frontier = next;
+      }
+      // never beyond the declared bound, and every axis is reached
+      for (let a = 0; a < 3; a++) { expect(best[a]!).toBeLessThanOrEqual(spec.maxHalf![a]! + 1e-9); expect(best[a]!).toBeCloseTo(spec.maxHalf![a]!, 9); }
+    });
+
+  test('rigid cuboids declare nothing: their solved bounds are their only bounds', () => {
+    expect(createBandaged3x3VisualSpec(D.POCKET_CUBE).maxHalf).toBeUndefined();
+    expect(createSuperVisualSpec().maxHalf).toBeUndefined();
+  });
+});

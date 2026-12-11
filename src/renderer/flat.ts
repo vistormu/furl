@@ -285,6 +285,8 @@ export type FlatFrame = {
   readonly helpers: readonly THREE.Object3D[];
   readonly turning: boolean;
   readonly stale: boolean;
+  /** the furthest the puzzle can reach along each axis in any resting state, when that exceeds the solved shape (a shape-shifting puzzle): the net is sized for it from the first frame */
+  readonly maxHalf?: V;
   /** null unless the analytics overlay is showing in cube view */
   readonly analytics: null | {
     readonly cycles: readonly Cycle[];
@@ -304,6 +306,9 @@ export const isFlatSource = (value: unknown): value is FlatSource =>
 
 /** Largest height of the cross; on wide columns it is centred instead of growing further. */
 const MAX_HEIGHT = 420;
+
+/** a reach rounded up to 1e-4, the same way for measured and declared bounds, so a declared bound never loses to the measurement of the same shape */
+const quantize = (reach: number) => Math.ceil(reach * 1e4 - 1e-6) / 1e4;
 
 export class FlatView {
   readonly canvas: HTMLCanvasElement;
@@ -366,7 +371,7 @@ export class FlatView {
     scene.traverse(o => { if ((o as THREE.Mesh).isMesh && o.userData.id !== undefined) box.expandByObject(o); });
     if (box.isEmpty()) return;
     for (let a = 0; a < 3; a++) {
-      const reach = Math.ceil(Math.max(-box.min.getComponent(a), box.max.getComponent(a)) * 1e4 - 1e-6) / 1e4;
+      const reach = quantize(Math.max(-box.min.getComponent(a), box.max.getComponent(a)));
       if (reach > this.half[a]! + 1e-9) this.half[a] = reach;
     }
   }
@@ -393,6 +398,7 @@ export class FlatView {
   private draw(frame: FlatFrame) {
     if (this.disposed) return;
     this.last = frame;
+    if (frame.maxHalf) for (let a = 0; a < 3; a++) this.half[a] = Math.max(this.half[a]!, quantize(frame.maxHalf[a]!));
     if (!frame.turning || this.half[0] === 0) this.grow(frame.scene);
     this.relayout();
     const layout = this.layout!;
