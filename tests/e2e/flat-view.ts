@@ -147,7 +147,7 @@ export default async function flatView(page: Page, url: string, errors: string[]
   assert.ok(Object.values(p).every(r => Math.abs(r.w - p.F!.w) <= 1 && Math.abs(r.h - p.F!.h) <= 1), 'shared scale: every cube face the same size');
   const well = (await flat(page).boundingBox())!;
   assert.ok(p.B!.x + p.B!.w <= well.width && p.D!.y + p.D!.h <= well.height, 'the cross fits its well');
-  assert.ok(p.F!.x - (p.L!.x + p.L!.w) <= 4 && p.F!.y - (p.U!.y + p.U!.h) <= 4, 'the faces sit tight together, a thin seam apart');
+  assert.ok(p.F!.x - (p.L!.x + p.L!.w) <= 2 && p.F!.y - (p.U!.y + p.U!.h) <= 2, 'the faces sit tight together, a 1px gap apart');
   assert.ok(p.U!.y <= 12 && well.height - (p.D!.y + p.D!.h) <= 12, 'only a small clean margin above and below the cross');
   assert.ok(Math.abs(p.L!.x - (well.width - (p.B!.x + p.B!.w))) <= 1, 'the cross is centred in its well');
   await noOverflow(page, `${tag} 3x3x3`);
@@ -174,20 +174,22 @@ export default async function flatView(page: Page, url: string, errors: string[]
   await page.getByRole('option', {name: '0.25×', exact: true}).click();
   await app.button('Reset to start').click();
   await until('reset shows solved', uRight, c => near(c, 0xf2c200));
-  const f = p.F!, s = f.w / 3, seam = (await seamWidth(page));
-  // one probe in the middle of each seam run (U/F, F/D, L/F, F/R, R/B) at three spots along it, and just outside the cross
+  const f = p.F!, s = f.w / 3, seam = (await seamWidth(page)), gap = 1;
+  // one probe in the middle of each gap run (U/F, F/D, L/F, F/R, R/B) at three spots along it, and just outside the cross
   const gaps: [number, number][] = [];
   for (const t of [0.17, 0.5, 0.83]) {
-    gaps.push([f.x + f.w * t, f.y - seam / 2], [f.x + f.w * t, f.y + f.h + seam / 2]);
-    gaps.push([f.x - seam / 2, f.y + f.h * t], [f.x + f.w + seam / 2, f.y + f.h * t], [p.R!.x + p.R!.w + seam / 2, f.y + f.h * t]);
+    gaps.push([f.x + f.w * t, f.y - gap], [f.x + f.w * t, f.y + f.h]);
+    gaps.push([f.x - gap, f.y + f.h * t], [f.x + f.w, f.y + f.h * t], [p.R!.x + p.R!.w, f.y + f.h * t]);
   }
   assert.equal(seam, 3, 'a 3px dark seam separates the faces');
-  assert.equal(p.F!.y - (p.U!.y + p.U!.h), seam, 'U sits one seam above F');
-  assert.equal(p.R!.x - (p.F!.x + p.F!.w), seam, 'R sits one seam right of F');
-  for (const [x, y] of gaps) assert.equal((await pixel(page, x, y))[3], 0, 'the canvas is empty in the seams at rest');
-  // the seam is drawn on the overlay, dark and thicker than a sticker line
+  assert.equal(p.F!.y - (p.U!.y + p.U!.h), gap, 'U sits one 1px gap above F; the seam overlaps the faces\' own outer strokes');
+  assert.equal(p.R!.x - (p.F!.x + p.F!.w), gap, 'R sits one 1px gap right of F');
+  for (const [x, y] of gaps) assert.equal((await pixel(page, x, y))[3], 0, 'the canvas is empty in the gaps at rest');
+  // the seam is drawn on the overlay, dark, centred on the gap and thicker than a sticker line
   assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[data-furl="flat-seams"] rect')].map(r => [r.getAttribute('stroke'), r.getAttribute('stroke-width')])),
     Array(6).fill(['#1a1a2e', String(seam)]), 'six dark seam outlines, one per face');
+  assert.deepEqual(await page.evaluate(() => { const r = document.querySelectorAll('[data-furl="flat-seams"] rect')[1]!; return ['x', 'y', 'width', 'height'].map(k => Number(r.getAttribute(k))); }),
+    [f.x - gap / 2, f.y - gap / 2, f.w + gap, f.h + gap], 'the F seam outline is centred on the gap around the panel');
   await page.evaluate(({gaps, inside}) => {
     const w = window as unknown as {flatFrames?: {turning?: string; gap: number; inside: string; panels?: string}[]};
     const canvas = document.querySelector<HTMLCanvasElement>('[data-furl="flat"]')!, well = canvas.parentElement!;

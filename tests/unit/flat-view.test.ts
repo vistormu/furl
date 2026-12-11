@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import * as D from '../../src/domain/index.ts';
 import {BOX_2X3X4, BOX_3X4X5} from '../../src/domain/boxPuzzle.ts';
 import {
-  createBandaged3x3VisualSpec, createBoxVisualSpec, createMixupVisualSpec, createSuperVisualSpec, faceOfNormal, FLAT_FACES, FLAT_MARGIN, FLAT_ORDER, FLAT_SEAM, flatLayout,
+  createBandaged3x3VisualSpec, createBoxVisualSpec, createMixupVisualSpec, createSuperVisualSpec, faceOfNormal, FLAT_FACES, FLAT_MARGIN, FLAT_ORDER, FLAT_PANEL_GAP, FLAT_SEAM, flatLayout,
   netCycleItems, netMarkItems, netPoint, panelCamera, seamsSvg, type FlatLayout, type FlatSlot, type OverlayItem, type PuzzleVisualSpec,
 } from '../../src/renderer/index.ts';
 import {computeOverlay} from '../../src/renderer/analytics.ts';
@@ -43,11 +43,12 @@ describe('flat view cross layout', () => {
     for (const r of Object.values(p)) expect([r.x, r.y, r.w, r.h].every(Number.isInteger)).toBe(true);
   });
 
-  test('a tight net: neighbours are exactly one seam apart, the margin outside is small, panels never overlap', () => {
+  test('a tight net: neighbours are exactly one gap apart, the margin outside is small, panels never overlap', () => {
     for (const [half, width, max] of [[[1, 2, 1.5], 800, Infinity], [[1.5, 1.5, 1.5], 340, 420], [[2.5, 2.5, 2.5], 322, 420], [[1.5, 2, 1], 840, 420]] as const) {
-      const layout = flatLayout(half as [number, number, number], width, max), p = layout.panels, S = FLAT_SEAM;
-      expect(layout.seam).toBe(S);
-      expect(S).toBeGreaterThan(1);
+      const layout = flatLayout(half as [number, number, number], width, max), p = layout.panels, S = FLAT_PANEL_GAP;
+      expect(layout.gap).toBe(S);
+      expect(layout.seam).toBe(FLAT_SEAM);
+      expect(FLAT_SEAM).toBeGreaterThan(S);
       for (const [a, b] of [['L', 'F'], ['F', 'R'], ['R', 'B']] as const) expect(p[b].x - (p[a].x + p[a].w)).toBe(S);
       expect(p.F.y - (p.U.y + p.U.h)).toBe(S);
       expect(p.D.y - (p.F.y + p.F.h)).toBe(S);
@@ -68,9 +69,9 @@ describe('flat view cross layout', () => {
   test('the cross is compact: faces fill nearly the whole width (no mid-turn air between them)', () => {
     const layout = flatLayout([1.5, 1.5, 1.5], 840, Infinity), p = layout.panels;
     const faces = 4 * p.F.w, used = p.B.x + p.B.w - p.L.x;
-    expect(used - faces).toBe(3 * FLAT_SEAM);
+    expect(used - faces).toBe(3 * FLAT_PANEL_GAP);
     // the whole net is four faces, three thin seams and under 4px of rounding wide
-    expect(used).toBeLessThan(4 * 3 * layout.scale + 3 * FLAT_SEAM + 4);
+    expect(used).toBeLessThan(4 * 3 * layout.scale + 3 * FLAT_PANEL_GAP + 4);
   });
 
   test('seams are drawn as thick dark rectangles hugging every panel', () => {
@@ -78,9 +79,10 @@ describe('flat view cross layout', () => {
     expect(svg.match(/<rect /g)!.length).toBe(6);
     expect(svg).toContain('#1a1a2e');
     expect(svg).toContain(`stroke-width="${layout.seam}"`);
-    // the stroke is centred half a seam outside the panel: it covers only the gap, never a sticker
-    const f = layout.panels.F;
-    expect(svg).toContain(`x="${f.x - layout.seam / 2}" y="${f.y - layout.seam / 2}" width="${f.w + layout.seam}" height="${f.h + layout.seam}"`);
+    // the stroke is centred on the gap: it covers the gap plus 1px of each neighbour's own dark outer stroke (seam 3 = gap 1 + 2 x 1)
+    expect(layout.seam).toBe(layout.gap + 2);
+    const f = layout.panels.F, o = layout.gap / 2;
+    expect(svg).toContain(`x="${f.x - o}" y="${f.y - o}" width="${f.w + 2 * o}" height="${f.h + 2 * o}"`);
   });
 
   test('a shape-shifted state grows its panels to the actual geometry, keeping true aspect ratios', () => {
