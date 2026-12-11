@@ -8,7 +8,16 @@ import {strict as assert} from 'node:assert';
 import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 import type {Page} from 'playwright';
+import * as D from '../../src/domain/index.ts';
 import {App, NAV, ready, until} from './kit.mts';
+
+/** The analysis cube view draws for `notation` on `puzzle` from solved, through the default workspace setup. */
+function analysisOf(id: string, notation: string): D.PuzzleAnalysis {
+  const puzzle = D.getPuzzle(id)!;
+  const result = D.compileLibrary([D.composerSource('t', notation)], 't', {catalog: D.defaultCatalog(puzzle)});
+  assert.ok(result.ok);
+  return D.analyzeMovesEffect(puzzle, D.resolveWorkspaceMoves(puzzle, puzzle.defaultPrimitives, puzzle.defaultView, result.moves));
+}
 
 type Rect = {x: number; y: number; w: number; h: number};
 const shots = process.env.FURL_FLAT_SHOTS;
@@ -97,6 +106,21 @@ async function noOverflow(page: Page, what: string) {
 }
 
 export default async function flatView(page: Page, url: string, errors: string[]) {
+  // track live ResizeObserver targets, so a remount can check the old wells are no longer observed
+  await page.addInitScript(() => {
+    const Native = window.ResizeObserver;
+    const live = new Map<ResizeObserver, Set<Element>>();
+    window.ResizeObserver = class extends Native {
+      observe(target: Element, options?: ResizeObserverOptions) {
+        if (!live.has(this)) live.set(this, new Set());
+        live.get(this)!.add(target);
+        super.observe(target, options);
+      }
+      unobserve(target: Element) { live.get(this)?.delete(target); super.unobserve(target); }
+      disconnect() { live.delete(this); super.disconnect(); }
+    };
+    (window as unknown as {observed: (el: Element) => boolean}).observed = el => [...live.values()].some(set => set.has(el));
+  });
   const desktop = page.viewportSize()!.width >= 700;
   const tag = desktop ? 'desktop' : 'phone';
 
@@ -263,9 +287,21 @@ export default async function flatView(page: Page, url: string, errors: string[]
   await toEnd(page);
   await analytics(app, true);
   await until('pocket cube arrows on the net', () => flatItems(page, 'g[data-kind="cycle"]'), n => n >= 1);
-  // open paths: a block moved to a footprint no piece calls home gets one arrow fewer than its path has stops
-  assert.ok(await page.evaluate(() => [...document.querySelectorAll<SVGGElement>('[data-furl="flat-overlay"] g[data-kind="cycle"]')]
-    .some(g => Number(g.dataset.arcs) === g.dataset.cycle!.split(',').length - 1)), 'an open path is drawn');
+  // open paths: every block moved to a footprint no piece calls home is drawn as exactly the path the analysis gives, with one arrow
+  // fewer than its stops, single heads and an origin dot (not as a closed swap with heads at both ends)
+  const expectedPaths = analysisOf('pocket-cube', "D L' F'").cycles.filter(c => c.cycle.length >= 2);
+  assert.ok(expectedPaths.some(c => c.open && c.cycle.length === 2), 'the sequence has a two-stop open path');
+  await until('every pocket path on the net', () => flatItems(page, 'g[data-kind="cycle"]'), n => n === expectedPaths.length);
+  const drawn = await page.evaluate(() => [...document.querySelectorAll<SVGGElement>('[data-furl="flat-overlay"] g[data-kind="cycle"]')].map(g => ({
+    cycle: g.dataset.cycle!, arcs: Number(g.dataset.arcs), heads: g.querySelectorAll('polygon').length / 2, dots: g.querySelectorAll('circle').length / 2,
+  })));
+  assert.deepEqual(drawn.map(g => g.cycle).sort(), expectedPaths.map(c => c.cycle.join(',')).sort(), 'the net draws exactly the analysed paths');
+  for (const c of expectedPaths) {
+    const g = drawn.find(d => d.cycle === c.cycle.join(','))!;
+    if (c.open) assert.deepEqual([g.arcs, g.heads, g.dots], [c.cycle.length - 1, c.cycle.length - 1, c.cycle.length - 1], `open path ${g.cycle}: n-1 single-headed arrows, each with an origin dot`);
+    else if (c.cycle.length === 2) assert.deepEqual([g.arcs, g.heads, g.dots], [1, 2, 0], `swap ${g.cycle}: one double-headed arrow`);
+    else assert.deepEqual([g.arcs, g.heads, g.dots], [c.cycle.length, c.cycle.length, c.cycle.length], `cycle ${g.cycle} closes`);
+  }
   await arrowsHaveLength(page, 'pocket-cube');
   await noOverflow(page, `${tag} pocket-cube`);
   await shoot(page, `${tag}-pocket-analytics`);
@@ -320,14 +356,32 @@ export default async function flatView(page: Page, url: string, errors: string[]
   await shoot(page, `${tag}-mixup-m`);
 
   // ---- in-app navigation remounts the view: one flat canvas each time, drawn, the old one released ----
+  type Held = {flat: HTMLCanvasElement; flatWell: Element; cube: HTMLCanvasElement; cubeWell: Element; gl: (WebGLRenderingContext | null)[]};
   for (let i = 0; i < 4; i++) {
+    // keep hold of this mount's canvases, contexts and wells, then leave through the app's own navigation
+    await page.evaluate(() => {
+      const flat = document.querySelector<HTMLCanvasElement>('[data-furl="flat"]')!, cube = document.querySelector<HTMLCanvasElement>('[data-furl="cube"]')!;
+      const context = (c: HTMLCanvasElement) => (c.getContext('webgl2') ?? c.getContext('webgl')) as WebGLRenderingContext | null;
+      (window as unknown as {held: Held}).held = {flat, flatWell: flat.parentElement!, cube, cubeWell: cube.parentElement!, gl: [context(flat), context(cube)]};
+    });
     await page.locator('a[data-tab="collection"]').click();
     await page.locator('.box.collection .tile').first().waitFor();
     assert.equal(await page.locator('[data-furl="flat"]').count(), 0, 'leaving the workspace removes the flat view');
+    const released = await until('old renderers released', () => page.evaluate(() => {
+      const w = window as unknown as {held: Held; observed: (el: Element) => boolean};
+      return {
+        lost: w.held.gl.map(gl => gl?.isContextLost() ?? false),
+        observed: [w.observed(w.held.flatWell), w.observed(w.held.cubeWell)],
+        attached: [w.held.flat.isConnected, w.held.cube.isConnected],
+      };
+    }), r => r.lost.every(Boolean) && !r.observed.some(Boolean));
+    assert.deepEqual(released, {lost: [true, true], observed: [false, false], attached: [false, false]}, 'flat and cube WebGL contexts lost, wells no longer observed');
     await page.locator('.box.collection .tile').nth(i % 3).click();
     await page.locator('.sequences').waitFor();
     await ready(page);
     assert.equal(await page.locator('[data-furl="flat"]').count(), 1, 'one flat view per mount');
+    assert.ok(await page.evaluate(() => (window as unknown as {observed: (el: Element) => boolean}).observed(document.querySelector('[data-testid="flat-well"]')!)),
+      'the tracker sees the new mount observe its well (so the release check above is not vacuous)');
     await until('remounted flat view drawn', async () => {
       const raw = await flat(page).getAttribute('data-panels');
       if (!raw) return 0;

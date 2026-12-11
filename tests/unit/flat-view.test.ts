@@ -199,6 +199,36 @@ describe('turns never clip', () => {
       expect(panels.U.y + panels.U.h + bleed).toBeLessThanOrEqual(panels.F.y);
     }
   });
+  // after pixel snapping, every panel's bled frustum still holds the swept bound, and bled viewports stay inside the canvas and off
+  // their neighbours' faces
+  const holds = (half: [number, number, number], width: number, maxHeight = 420) => {
+    const layout = flatLayout(half, width, maxHeight);
+    // along axis b a turn about the third axis swings a piece out to hypot(h_b, h_c)
+    const reach = (b: number) => Math.max(...[0, 1, 2].filter(c => c !== b).map(c => Math.hypot(half[b]!, half[c]!)));
+    for (const face of FLAT_ORDER) {
+      const camera = panelCamera(layout, face);
+      const [a, b] = FLAT_FACES[face].span;
+      expect(camera.right).toBeGreaterThanOrEqual(reach(a) - 1e-9);
+      expect(camera.top).toBeGreaterThanOrEqual(reach(b) - 1e-9);
+    }
+    const {panels: p, bleed} = layout;
+    expect(p.L.x - bleed).toBeGreaterThanOrEqual(0);
+    expect(p.U.y - bleed).toBeGreaterThanOrEqual(0);
+    expect(p.B.x + p.B.w + bleed).toBeLessThanOrEqual(width);
+    expect(p.D.y + p.D.h + bleed).toBeLessThanOrEqual(layout.height);
+    for (const [left, right] of [['L', 'F'], ['F', 'R'], ['R', 'B']] as const) expect(p[left].x + p[left].w + bleed).toBeLessThanOrEqual(p[right].x - bleed);
+    expect(p.U.y + p.U.h + bleed).toBeLessThanOrEqual(p.F.y - bleed);
+    expect(p.F.y + p.F.h + bleed).toBeLessThanOrEqual(p.D.y - bleed);
+  };
+  test('9×9×9 in a 322px phone well: a turn reaching 4.5·√2 ≈ 6.36 never clips after pixel rounding', () => {
+    expect(Math.hypot(4.5, 4.5)).toBeCloseTo(6.364, 3);
+    holds([4.5, 4.5, 4.5], 322);
+  });
+  test('every catalogue shape at every width from 200 to 900px', () => {
+    const shapes: [number, number, number][] = [[1, 1, 1], [1.5, 1.5, 1.5], [2, 2, 2], [4.5, 4.5, 4.5], [1.5, 1, 1.5], [1, 1.5, 1], [1.5, 2, 1.5], [1.5, 2, 1], [1.5, 2.5, 2], [2.13, 2.13, 2.13]];
+    for (const half of shapes) for (let width = 200; width <= 900; width += 7) holds(half, width);
+  });
+
   test('a 2×3×4 quarter L reserves its longer swing', () => {
     expect(sweptReserve([1.5, 2, 1])).toBeCloseTo(Math.hypot(1, 2) - 1, 6);
   });
@@ -229,6 +259,23 @@ describe('no zero-length arrows', () => {
       let length = 0;
       for (let i = 1; i < arc.length; i++) length += arc[i]!.distanceTo(arc[i - 1]!);
       expect(length).toBeGreaterThan(24);
+    }
+  });
+
+  test("3x4x5 Rw F Rw: offset endpoints never meet, even where two stickers sit two offsets apart", () => {
+    const a = analysis('3x4x5', 'Rw F Rw');
+    const spec = createBoxVisualSpec(BOX_3X4X5 as never);
+    for (const width of [322, 340, 840]) {
+      const layout = flatLayout([2.5, 2.5, 2.5], width, 420);
+      const items = netCycleItems(a.cycles, slotsFor(spec, a), new Set(), layout);
+      expect(items.length).toBe(a.cycles.filter(c => c.cycle.length >= 2).length);
+      expect(items.some(i => i.kind === 'cycle' && i.cycle.join(',') === '18,40,25')).toBe(true);
+      for (const item of items) for (const arc of item.arcs) {
+        expect(arc[0]!.distanceTo(arc[arc.length - 1]!)).toBeGreaterThan(0.1 * layout.scale);
+        let length = 0;
+        for (let i = 1; i < arc.length; i++) length += arc[i]!.distanceTo(arc[i - 1]!);
+        expect(length).toBeGreaterThan(24);
+      }
     }
   });
 

@@ -49,13 +49,20 @@ export type FlatLayout = {
  * The cross for a puzzle reaching `half` along x, y and z, fitted to `width` (and at most `maxHeight`) pixels and centred horizontally.
  * Panel edges are snapped to whole pixels so sticker edges stay crisp.
  */
+/** whole pixels added to each side of every gap and pad, beyond the reserve in units */
+const EXTRA = 3;
+
 export function flatLayout(half: V, width: number, maxHeight = Infinity): FlatLayout {
   const [wx, wy, wz] = half.map(h => 2 * h) as [number, number, number];
-  // the gaps and the padding hold the swept bounds of any turn, reserved up front so playback never clips or relays the cross
+  // the gaps and the padding hold the swept bounds of any turn, reserved up front so playback never clips or relays the cross. On top of
+  // the reserve in units, every gap and pad carries EXTRA px per side: snapping panel edges to whole pixels moves an edge by up to half a
+  // pixel, and the bleed is rounded up, so the reserve must survive both at any width.
   const reserve = sweptReserve(half) + 0.04;
-  const GAP = Math.max(FLAT_GAP, 2 * reserve), PAD = Math.max(FLAT_PAD, reserve);
+  const rGap = Math.max(reserve, FLAT_GAP / 2), rPad = Math.max(reserve, FLAT_PAD);
+  const base = {w: 2 * wz + 2 * wx + 6 * rGap + 2 * rPad, h: 2 * wz + wy + 4 * rGap + 2 * rPad};
+  const scale = Math.max(0.01, Math.min((width - 8 * EXTRA) / base.w, (maxHeight - 6 * EXTRA) / base.h));
+  const GAP = 2 * rGap + (2 * EXTRA) / scale, PAD = rPad + EXTRA / scale;
   const units = {w: 2 * wz + 2 * wx + 3 * GAP + 2 * PAD, h: 2 * wz + wy + 2 * GAP + 2 * PAD};
-  const scale = Math.max(0.01, Math.min(width / units.w, maxHeight / units.h));
   const ox = (width - units.w * scale) / 2;
   const cols = {L: 0, F: wz + GAP, R: wz + wx + 2 * GAP, B: 2 * wz + wx + 3 * GAP};
   const rows = {top: 0, mid: wz + GAP, bottom: wz + wy + 2 * GAP};
@@ -68,8 +75,9 @@ export function flatLayout(half: V, width: number, maxHeight = Infinity): FlatLa
   return {
     scale,
     width,
-    height: Math.ceil(units.h * scale),
-    bleed: Math.floor((GAP * scale) / 2),
+    height: Math.ceil(units.h * scale - 1e-6),
+    // at least the swept reserve plus the half pixel an edge may have lost to rounding; at most half a gap
+    bleed: Math.ceil(reserve * scale + 1),
     panels: {
       U: place('U', cols.F, rows.top),
       L: place('L', cols.L, rows.mid),
@@ -131,7 +139,7 @@ const CARDINALS: readonly P[] = [{x: 0, y: -1}, {x: 1, y: 0}, {x: 0, y: 1}, {x: 
 export function netArc(a: P, b: P, samples = 24): THREE.Vector3[] {
   const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
   // a short hop (a block shifting by half a cubie) bows out further, so the shaft between its 11px arrowheads stays visible
-  const bow = Math.min(Math.max(0.22 * len, 32 - len), 60);
+  const bow = Math.min(Math.max(0.22 * len, 36 - len), 60);
   const c = {x: (a.x + b.x) / 2 + (len ? (dy / len) * bow : 0), y: (a.y + b.y) / 2 - (len ? (dx / len) * bow : 0)};
   return Array.from({length: samples + 1}, (_, i) => {
     const t = i / samples, s = 1 - t;
@@ -175,17 +183,25 @@ export function netCycleItems(
       return ra[0]! - rb[0]! || ra[1]! - rb[1]! || ra[2]! - rb[2]!;
     };
     // each slot takes its best candidate that does not land on a point already taken (a piece turned in place, or a block whose new
-    // footprint shares a face centre with its old one, would otherwise give a zero-length arrow)
+    // footprint shares a face centre with its old one, would otherwise give a zero-length arrow); slots with the fewest candidates choose
+    // first, so a slot whose only anchor lies under another's is not left without a spot of its own
     const taken: P[] = [];
-    const centers = candidates.map(list => {
-      const sorted = [...list].sort(order);
+    const centers: {p: P; offset: number}[] = new Array(candidates.length);
+    for (const i of candidates.map((_, i) => i).sort((a, b) => candidates[a]!.length - candidates[b]!.length || a - b)) {
+      const sorted = [...candidates[i]!].sort(order);
       const pick = sorted.find(c => !taken.some(t => near(t, c.p))) ?? sorted[0]!;
       taken.push(pick.p);
-      return {p: pick.p, offset: (pick.anchor.offset ?? OFFSET) * layout.scale};
-    });
+      centers[i] = {p: pick.p, offset: (pick.anchor.offset ?? OFFSET) * layout.scale};
+    }
     const n = cycle.length, closed = !open, swap = closed && n === 2;
     let arcs: THREE.Vector3[][];
-    if (swap) arcs = [netArc(centers[0]!.p, centers[1]!.p)];
+    // the last resort when two stickers still share a spot: a short hop across it, so no arrow ever collapses to nothing
+    const route = (from: P, to: P): THREE.Vector3[] => {
+      if (!near(from, to)) return netArc(from, to);
+      const o = OFFSET * layout.scale;
+      return netArc({x: from.x - o, y: from.y}, {x: from.x + o, y: from.y});
+    };
+    if (swap) arcs = [route(centers[0]!.p, centers[1]!.p)];
     else {
       const ends = centers.map((c, i) => {
         const pick = (to: P, not?: P) => {
@@ -204,7 +220,12 @@ export function netCycleItems(
         const at = (d: P | undefined) => (d ? {x: c.p.x + d.x * c.offset, y: c.p.y + d.y * c.offset} : c.p);
         return {out: at(out), into: at(into)};
       });
-      arcs = Array.from({length: closed ? n : n - 1}, (_, i) => netArc(ends[i]!.out, ends[(i + 1) % n]!.into));
+      // the cardinal offsets can bring two distinct stickers' endpoints onto one spot (neighbours exactly two offsets apart): such an arrow
+      // runs between the sticker centres instead, which the slot choice above keeps apart
+      arcs = Array.from({length: closed ? n : n - 1}, (_, i) => {
+        const from = ends[i]!.out, to = ends[(i + 1) % n]!.into;
+        return near(from, to) ? route(centers[i]!.p, centers[(i + 1) % n]!.p) : netArc(from, to);
+      });
     }
     const ids = slots.flatMap(s => (s!.id ? [s!.id] : []));
     items.push({kind: 'cycle', orbit: orbit as never, cycle, ids: ids as never, focused: ids.some(id => focus.has(id)), arcs, doubleHeaded: swap});
