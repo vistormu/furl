@@ -22,6 +22,8 @@ export const FLAT_ORDER: readonly FlatFace[] = ['U', 'F', 'R', 'L', 'B', 'D'];
 
 /** the dark seam between neighbouring panels (and around the cross), in px: thicker than the sticker grid lines inside a face */
 export const FLAT_SEAM = 3;
+/** empty space between neighbouring panels, in px: the seam is centred on it and overlaps each face's own outer stroke */
+export const FLAT_PANEL_GAP = 1;
 /** clear space outside the outer seam, in px */
 export const FLAT_MARGIN = 6;
 export const FLAT_SEAM_COLOR = '#1a1a2e';
@@ -33,18 +35,20 @@ export type FlatLayout = {
   readonly width: number;
   readonly height: number;
   readonly panels: Readonly<Record<FlatFace, FlatPanel>>;
-  /** width (px) of the dark seam drawn just outside each panel; neighbouring panels are exactly one seam apart */
+  /** stroke width (px) of the dark seam, centred on the gap around each panel so it overlaps the face's own outer stroke */
   readonly seam: number;
+  /** px between neighbouring panels (and between the cross and its margin) */
+  readonly gap: number;
 };
 
 /**
  * The classic compact cross for a puzzle reaching `half` along x, y and z, fitted to `width` (and at most `maxHeight`) pixels and centred
- * horizontally. Neighbouring panels sit one seam apart, with no room reserved for a layer caught mid-turn: each panel clips at its own edge.
+ * horizontally. Neighbouring panels sit one gap apart, with no room reserved for a layer caught mid-turn: each panel clips at its own edge.
  * Panel edges are whole pixels so sticker edges stay crisp.
  */
 export function flatLayout(half: V, width: number, maxHeight = Infinity): FlatLayout {
   const [wx, wy, wz] = half.map(h => 2 * h) as [number, number, number];
-  const S = FLAT_SEAM, M = FLAT_MARGIN;
+  const S = FLAT_PANEL_GAP, M = FLAT_MARGIN;
   // 4 columns and 3 rows of panels, a seam between each and around the whole cross; panel sizes round up (a frustum never ends short of the geometry), which
   // adds under 1px per column (4) and per row (3)
   const fixedW = 5 * S + 2 * M + 4, fixedH = 4 * S + 2 * M + 3;
@@ -60,7 +64,8 @@ export function flatLayout(half: V, width: number, maxHeight = Infinity): FlatLa
     scale,
     width,
     height: rows.bottom + h.z + S + M,
-    seam: S,
+    seam: FLAT_SEAM,
+    gap: S,
     panels: {
       U: panel('U', cols.F, rows.top, w.x, h.z),
       L: panel('L', cols.L, rows.mid, w.z, h.y),
@@ -72,12 +77,12 @@ export function flatLayout(half: V, width: number, maxHeight = Infinity): FlatLa
   };
 }
 
-/** The seams as SVG: one rectangle just outside each panel, so shared edges draw the same line once and nothing covers a sticker. */
+/** The seams as SVG: one rectangle centred on the gap around each panel, so the stroke covers the gap and overlaps 1px of each face's own dark outer stroke. */
 export function seamsSvg(layout: FlatLayout): string {
-  const s = layout.seam;
+  const s = layout.seam, o = layout.gap / 2;
   return FLAT_ORDER.map(face => {
     const p = layout.panels[face];
-    return `<rect x="${p.x - s / 2}" y="${p.y - s / 2}" width="${p.w + s}" height="${p.h + s}" fill="none" stroke="${FLAT_SEAM_COLOR}" stroke-width="${s}" shape-rendering="crispEdges"/>`;
+    return `<rect x="${p.x - o}" y="${p.y - o}" width="${p.w + 2 * o}" height="${p.h + 2 * o}" fill="none" stroke="${FLAT_SEAM_COLOR}" stroke-width="${s}" shape-rendering="crispEdges"/>`;
   }).join('');
 }
 
@@ -361,7 +366,7 @@ export class FlatView {
     scene.traverse(o => { if ((o as THREE.Mesh).isMesh && o.userData.id !== undefined) box.expandByObject(o); });
     if (box.isEmpty()) return;
     for (let a = 0; a < 3; a++) {
-      const reach = Math.ceil(Math.max(-box.min.getComponent(a), box.max.getComponent(a)) * 100 - 1e-6) / 100;
+      const reach = Math.ceil(Math.max(-box.min.getComponent(a), box.max.getComponent(a)) * 1e4 - 1e-6) / 1e4;
       if (reach > this.half[a]! + 1e-9) this.half[a] = reach;
     }
   }
