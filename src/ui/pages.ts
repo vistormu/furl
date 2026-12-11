@@ -53,10 +53,10 @@ export async function mountHome(ctx: PageContext): Promise<Page> {
           <h2>what furl does</h2>
           <div class="box-body cards">
             <article class="card-note"><h3>compose like code</h3><p>write turns, repetition, commutators, conjugates, local variables and linked macros in one text field.</p></article>
-            <article class="card-note"><h3>step through in 3d</h3><p>play, pause, scrub the expanded turn strip, snap camera angles and stick labels on individual stickers.</p></article>
-            <article class="card-note"><h3>inspect piece effects</h3><p>toggle analytics to draw permutation cycle arrows and orientation marks up to the current step.</p></article>
+            <article class="card-note"><h3>step through in 3d and flat view</h3><p>play, pause, scrub the expanded turn strip, snap camera angles, see all six faces unfolded at once and stick labels on individual stickers.</p></article>
+            <article class="card-note"><h3>inspect piece effects</h3><p>toggle analytics to draw permutation cycle arrows and orientation marks across both the 3d cube and the unfolded flat view.</p></article>
             <article class="card-note"><h3>connect an agent</h3><p>an AI agent can connect over MCP to test sequences on private scratch cubes, read live workspaces, or edit them with read and edit access. setup is on the <a href="/agents" data-link>agents</a> page.</p></article>
-            <article class="card-note"><h3>invert and simplify</h3><p>preview the full inverse or algebraically reduce a sequence without editing what you wrote.</p></article>
+            <article class="card-note"><h3>invert, mirror and simplify</h3><p>preview the full inverse, mirror across a plane or algebraically reduce a sequence without editing what you wrote.</p></article>
           </div>
         </section>
         <section class="box notation" aria-label="sequence notation">
@@ -79,8 +79,8 @@ export async function mountHome(ctx: PageContext): Promise<Page> {
         <section class="box news" aria-label="news">
           <h2>news</h2>
           <div class="box-body">
-            <p class="news-title">v0.4.1 (dec 2026)</p>
-            <p>added the 3×4×5 shape-shifting cuboid (3×3×4 core, quarter turns on outer and inner 3×5 layers, and state-dependent outer-layer legality).</p>
+            <p class="news-title">v0.6.0 (dec 2026)</p>
+            <p>added the unfolded flat view below the 3d cube (with synced analytics, labels and shape-shifted states) and updated the 2×3×4 and 3×4×5 face colors to match the physical puzzles.</p>
           </div>
         </section>
         <section class="box specs" aria-label="specs">
