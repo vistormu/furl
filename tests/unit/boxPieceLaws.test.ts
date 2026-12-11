@@ -874,3 +874,12 @@ describe('batch-1 fixtures map onto these under the rotation', () => {
     expect(OLD_IDENTITIES.map(newSequence)).toEqual(IDENTITIES);
   });
 });
+
+test("sticker metadata uses the physical box face colors", () => {
+  const expected: Record<string, string> = {U: "#f2c200", D: "#f4f4f4", F: "#d8342c", B: "#f08a00", R: "#1e9e4a", L: "#2457d6"};
+  for (const [face, color] of Object.entries(expected)) {
+    const pieces = BOX_2X3X4.pieces.filter(piece => piece.faces.includes(face));
+    expect(pieces.length).toBeGreaterThan(0);
+    for (const piece of pieces) expect(BOX_2X3X4.definition.describeSticker(piece.id + "/" + face)?.colorHex).toBe(color);
+  }
+});
