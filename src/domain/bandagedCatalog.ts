@@ -27,5 +27,33 @@ export const POCKET_CUBE = createBandaged3x3({
   ],
 });
 
-export const BANDAGED_3X3_CATALOG: readonly Bandaged3x3Puzzle[] = Object.freeze([POCKET_CUBE]);
+/**
+ * Meffert's Mondrian Cube: eleven 1×1×2 blocks, one L-shaped 3-cubie block (L–DL–D), and one singleton corner (UFR).
+ * From solved only U, R, F (and the wide turns Dw, Lw, Bw that move their complements) turn.
+ */
+export const MONDRIAN_CUBE = createBandaged3x3({
+  id: 'mondrian-cube',
+  name: 'mondrian cube',
+  category: '3x3x3 modifications',
+  defaultWorkspaceName: 'my mondrian cube',
+  background: '#fdf6e3',
+  thumbnailSequence: 'U F R',
+  heroSequence: "R U F'",
+  blocks: [
+    ['UBL', 'UB'],
+    ['UL', 'U'],
+    ['UFL', 'UF'],
+    ['UBR', 'UR'],
+    ['FL', 'DFL'],
+    ['F', 'DF'],
+    ['FR', 'DFR'],
+    ['R', 'BR'],
+    ['DR', 'DBR'],
+    ['B', 'BL'],
+    ['DB', 'DBL'],
+    ['L', 'DL', 'D'],
+  ],
+});
+
+export const BANDAGED_3X3_CATALOG: readonly Bandaged3x3Puzzle[] = Object.freeze([POCKET_CUBE, MONDRIAN_CUBE]);
 for (const p of BANDAGED_3X3_CATALOG) registerBandaged3x3(p);

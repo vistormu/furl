@@ -2,7 +2,7 @@ import {describe, expect, test} from 'bun:test';
 import * as THREE from 'three';
 import {
   analyzeEffect, applyMove, BANDAGED_3X3_CATALOG, BANDAGED_ROTATIONS, blockKind, BANDAGED_3X3_FAMILIES, compileLibrary, composerSource, createBandaged3x3, CUBE_3X3_FAMILIES, defaultCatalog,
-  getPuzzle, IllegalBandagedMoveError, mirrorMoves, PIECES_3X3, POCKET_CUBE, PUZZLES, resolveCubie, resolveWorkspaceMoves, SOLVED_3X3, validateBlocks, validateMoves,
+  getPuzzle, IllegalBandagedMoveError, mirrorMoves, MONDRIAN_CUBE, PIECES_3X3, POCKET_CUBE, PUZZLES, resolveCubie, resolveWorkspaceMoves, SOLVED_3X3, validateBlocks, validateMoves,
   type CubeState3x3, type Move, type PuzzleState,
 } from '../../src/domain/index.ts';
 import {blockedMoveMessage} from '../../src/domain/puzzles.ts';
@@ -496,5 +496,77 @@ describe('block-level renderer analytics', () => {
     for (const block of ring.blocks) for (const m of block) expect(set.has(m.id)).toBe(true);
     expect(set.has(resolveCubie('U').id)).toBe(false);
     expect(spec.focusSet(a, null).size).toBe(0);
+  });
+});
+
+describe('mondrian cube', () => {
+  const M = MONDRIAN_CUBE.definition;
+  const playM = (text: string, from: PuzzleState = SOLVED_3X3) => M.applyMoves(from, notation(text, M));
+
+  test('partitions 25 cubies into eleven 1×1×2 blocks and one L-shaped 3-cubie block, leaving UFR single', () => {
+    expect(MONDRIAN_CUBE.blocks.map(b => b.length)).toEqual([2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3]);
+    expect(MONDRIAN_CUBE.pieces).toHaveLength(13);
+    const singles = PIECES_3X3.filter(p => !MONDRIAN_CUBE.blockOf.has(p.id)).map(p => p.faces);
+    expect(singles).toEqual(['UFR']);
+    expect(MONDRIAN_CUBE.pieceOf.get(resolveCubie('DL').id)!.members.map(m => m.faces).sort()).toEqual(['D', 'DL', 'L']);
+  });
+
+  test('from solved only U, R, F, their wide complements and rotations turn', () => {
+    expect(ALL.filter(name => M.checkMove!(SOLVED_3X3, turn(name)).ok)).toEqual(['U', 'R', 'F', 'Dw', 'Lw', 'Bw', 'x', 'y', 'z']);
+    expect(validateMoves(M, notation('U F R', M))).toEqual({ok: true});
+    expect(validateMoves(M, notation("R U F'", M))).toEqual({ok: true});
+    expect(validateMoves(M, notation('D', M)).ok).toBe(false);
+    expect(validateMoves(M, notation('L', M)).ok).toBe(false);
+    expect(validateMoves(M, notation('B', M)).ok).toBe(false);
+  });
+
+  test('is asymmetric (identity symmetry only, no mirror planes) and registered in catalog', () => {
+    expect(MONDRIAN_CUBE.symmetries).toHaveLength(1);
+    expect(M.mirrorPlanes).toEqual([]);
+    expect(BANDAGED_3X3_CATALOG).toContain(MONDRIAN_CUBE);
+    expect(getPuzzle('mondrian-cube')).toBe(M);
+    expect(getBuiltinPuzzle('mondrian-cube')).toBe(M);
+    expect(PUZZLES.filter(p => p.id === 'mondrian-cube')).toHaveLength(1);
+    expect(M).toMatchObject({id: 'mondrian-cube', name: 'mondrian cube', category: '3x3x3 modifications', defaultView: 'iso-ufr', familyCount: 18});
+    for (const text of [M.thumbnailSequence, M.heroSequence]) {
+      const moves = notation(text, M);
+      expect(validateMoves(M, moves).ok).toBe(true);
+      expect(M.analyzeEffect(M.applyMoves(SOLVED_3X3, moves)).identity).toBe(false);
+    }
+  });
+
+  test('legal turns keep every block rigid and simplification stays legal', () => {
+    for (let seed = 1; seed <= 8; seed++) {
+      const next = rng(seed + 100);
+      const moves: Move[] = [];
+      let state: PuzzleState = SOLVED_3X3;
+      while (moves.length < 18) {
+        const move: Move = {family: Math.floor(next() * 18), amount: 1 + Math.floor(next() * 3), reversed: next() < 0.5};
+        if (!M.checkMove!(state, move).ok) continue;
+        moves.push(move);
+        state = M.applyMoves(state, [move]);
+        for (const block of MONDRIAN_CUBE.blocks)
+          for (const a of block) for (const b of block) expect(distance(whereIs(state, a.id), whereIs(state, b.id))).toBe(distance(a.coordinates, b.coordinates));
+      }
+      const simplified = M.simplifyMoves(moves);
+      expect(simplified.length).toBeLessThanOrEqual(moves.length);
+      expect(validateMoves(M, simplified).ok).toBe(true);
+      expect(M.applyMoves(SOLVED_3X3, simplified)).toEqual(state);
+    }
+  });
+
+  test('synced workspaces of the mondrian cube decode and visual spec builds', () => {
+    const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const workspace = {
+      id: id(2), puzzleId: 'mondrian-cube', name: 'my mondrian cube', background: M.defaultBackground, defaultView: M.defaultView,
+      primitives: M.defaultPrimitives.map(p => ({...p})), libraryKey: `mondrian-cube:${id(2)}`,
+    };
+    expect(decodeSyncedWorkspace(JSON.parse(JSON.stringify(workspace)))).toEqual(workspace);
+    const spec = createBandaged3x3VisualSpec(MONDRIAN_CUBE);
+    expect(spec.physicalPiece!(resolveCubie('DL').id)).toEqual({
+      id: 'BLOCK:11',
+      members: MONDRIAN_CUBE.blocks[11]!.map(p => p.id as string),
+    });
+    expect(MONDRIAN_CUBE.analyze(playM('U F R')).identity).toBe(false);
   });
 });

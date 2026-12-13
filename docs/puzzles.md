@@ -48,6 +48,7 @@ higher-order families (such as order-8 45-degree slices on the mixup 3x3x3) can 
 - views and mirror planes conjugate only through the cube symmetries (of 48) that map the block partition onto itself. orthogonal mirror planes keep `lr`, `ud`, `fb`; diagonal planes are named by the faces they swap (`ur`, top–right).
 - presets live in `BANDAGED_3X3_CATALOG` (`src/domain/bandagedCatalog.ts`); adding one is one entry. `src/renderer/bandaged3x3.ts` registers them in a loop: each cubie stays its own mesh, while stickers on faces shared inside a block grow to meet and grid lines between block cubies are dropped, so a block reads as one piece.
 - the Pocket Cube (`pocket-cube`) has 3 2×2×1 and 3 1×1×2 blocks. its blocks keep the 6 axis permutations: 3 rotations about UFR–DBL, none of them a view frame, so every view names moves physically, and 3 diagonal mirror planes (`rf`, `uf`, `ur`). its `front` view looks at the UFR corner, and the face-on view is `front-face`.
+- the Mondrian Cube (`mondrian-cube`, Meffert's) has 11 1×1×2 blocks, 1 L-shaped 3-cubie block (`L–DL–D`) and 1 singleton (`UFR`). from solved only `U`, `R`, `F` (and their wide complements `Dw`, `Lw`, `Bw`) turn; its block partition is asymmetric (no mirror planes).
 
 ## shape-shifting cuboids
 
