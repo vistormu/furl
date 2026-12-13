@@ -114,11 +114,11 @@ the selected sticker swatch and its label field sit on the same control row unde
 
 ## reduction
 
-the first version offers algebraic simplification as an explicit toggle. cancel inverse turns, combine repeated turns and use puzzle-valid commutation rules to expose further cancellations. preserve the sequence's full effect, including piece orientation and whole-puzzle rotation.
+algebraic simplification is offered as an explicit dropdown (`off`, `keep rotations`, `drop rotations`) alongside `invert` and `mirror`, stacking with both. `keep rotations` reduces contiguous rotation runs (0–2 turns), avoids wedging face moves between rotations, merges or cancels face turns across rotations when they combine, and performs same-axis layer/wide/slice reductions while keeping rotations in place. `drop rotations` absorbs intermediate whole-puzzle rotations into the starting frame, runs full algebraic reductions across the sequence, and emits at most one reduced net rotation at the end. both modes preserve the sequence's full effect, including piece orientation, whole-puzzle rotation, and step-by-step legality on constrained puzzles.
 
-toggling simplify dims the original expanded turn strip and shows the reduced sequence directly beneath it in the same readout style, taking control of playback and analytics. it does not overwrite the editor expression or edit linked library entries, and toggling it off returns control to the original expanded sequence.
+enabling simplify dims the original expanded turn strip and shows the reduced sequence directly beneath it in the same readout style, taking control of playback and analytics. it does not overwrite the editor expression or edit linked library entries, and setting it back to `off` returns control to the original expanded sequence.
 
-search-based optimization and automatic solving are outside the first version.
+search-based optimization (such as BFS) and automatic solving remain outside scope.
 
 ## later capabilities
 
