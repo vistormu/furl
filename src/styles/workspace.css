@@ -750,15 +750,15 @@ textarea {
   gap: 6px;
 }
 
-.mirror-control {
+:is(.mirror-control, .simplify-control) {
   position: relative;
 }
 
-.mirror-btn {
+:is(.mirror-btn, .simplify-btn) {
   gap: 4px;
 }
 
-.mirror-menu {
+:is(.mirror-menu, .simplify-menu) {
   position: absolute;
   right: 0;
   top: calc(100% + 4px);
@@ -771,7 +771,7 @@ textarea {
     3px 3px 0 rgba(27, 42, 92, 0.35);
 }
 
-.mirror-menu-list {
+:is(.mirror-menu-list, .simplify-menu-list) {
   background: var(--color-white);
   box-shadow: var(--sunken);
   padding: 2px;
@@ -779,7 +779,7 @@ textarea {
   flex-direction: column;
 }
 
-.mirror-menu button {
+:is(.mirror-menu, .simplify-menu) button {
   height: 24px;
   padding: 0 10px;
   justify-content: flex-start;
@@ -791,11 +791,11 @@ textarea {
     monospace;
 }
 
-.mirror-menu button:nth-child(even) {
+:is(.mirror-menu, .simplify-menu) button:nth-child(even) {
   background: var(--color-recess);
 }
 
-.mirror-menu button[aria-selected="true"] {
+:is(.mirror-menu, .simplify-menu) button[aria-selected="true"] {
   background: var(--color-navy);
   color: var(--color-white);
   font-weight: 700;

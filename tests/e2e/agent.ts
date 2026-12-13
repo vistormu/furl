@@ -136,6 +136,16 @@ export default async function agent(page:Page,url:string,errors:string[],server:
   assert.equal(clearedMirror.result.settings.editor.mirror,null);
   assert.equal(await page.locator('[data-action="mirror"]').getAttribute('aria-pressed'),'false');
   assert.equal(await page.locator('.mirror-val').textContent(),'mirror');
+  assert.equal(clearedMirror.result.settings.editor.simplify, null);
+  const keep = await write('update_settings',{patch:{editor:{simplify:true}}});
+  assert.equal(keep.result.settings.editor.simplify,'keep-rotations');
+  assert.equal(await page.locator('.simplify-val').textContent(),'simplify: keep rotations');
+  const drop = await write('update_settings',{patch:{editor:{simplify:'drop-rotations'}}});
+  assert.equal(drop.result.settings.editor.simplify,'drop-rotations');
+  assert.equal(await page.locator('.simplify-val').textContent(),'simplify: drop rotations');
+  const off = await write('update_settings',{patch:{editor:{simplify:false}}});
+  assert.equal(off.result.settings.editor.simplify,null);
+  assert.equal(await page.locator('.simplify-val').textContent(),'simplify');
   // regression: selection writes agree with the visible sticker control; rejected piece-only patches preserve it.
   const selection=selected.result.selection;
   const selectedWrite=await write('update_settings',{patch:{view:{selection}}});assert(selectedWrite.ok);

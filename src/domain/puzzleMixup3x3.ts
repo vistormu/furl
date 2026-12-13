@@ -271,7 +271,7 @@ const SIMPLIFIER = createLegalSimplifier({
  * playable from solved and lands on the same state. Otherwise only adjacent same-family turns are merged. A sequence that is not
  * playable from solved is returned unchanged.
  */
-export const simplifyMixup = (moves: readonly Move[]): Move[] => SIMPLIFIER.simplify(moves);
+export const simplifyMixup = SIMPLIFIER.simplify;
 
 // ---- view-relative move conjugation (the full octahedral group, as on the 3×3×3) ----
 

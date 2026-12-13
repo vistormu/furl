@@ -2,7 +2,7 @@
 import {strict as assert} from 'node:assert';
 import type {Browser, Locator, Page} from 'playwright';
 import * as D from '../../src/domain/index.ts';
-import {App, NAV, deleteEntry, furlOp, isMobile, putEntry, ready, serverWorkspaces, suffix, until, type Server} from './kit.mts';
+import {App, chooseSimplify, NAV, deleteEntry, furlOp, isMobile, putEntry, ready, serverWorkspaces, suffix, until, type Server} from './kit.mts';
 
 const rgb = (hex: string) => `rgb(${[1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
 const columns = (page: Page, selector: string) => page.locator(selector).evaluate(e => getComputedStyle(e).gridTemplateColumns.split(' ').length);
@@ -391,12 +391,13 @@ async function kebabCase(page: Page, url: string) {
   await app.type('$my-alg = R U\n$my-alg F $my-alg\'');
   await app.waitExpansion("R U F U' R'");
   await until('local hyphen name is one definition token', () => page.locator('.highlight .token-definition').allTextContents(), t => t.length === 3 && t.every(x => x === '$my-alg'));
-  // a hyphen never starts a name, and never turns into a negative count
+  // a hyphen may start a dollar-prefixed name. Repetition counts are unsigned.
   await app.type('(R U)-1');
   await until('negative count rejected', () => app.diagnostic.textContent(), t => t!.startsWith('■'));
   assert.equal(await app.button('Play').isDisabled(), true);
-  await app.type('$-bad = R');
-  await until('leading hyphen rejected', () => app.diagnostic.textContent(), t => t!.startsWith('■'));
+  await app.type('$-lead = R\n$-lead');
+  await app.waitExpansion('R');
+  assert.equal(await app.diagnostic.textContent(), '');
   await app.type('R');
 }
 
@@ -518,9 +519,9 @@ async function workspaceNotationAndLibraries(page: Page, url: string, server: Se
   await app.type('r2');
   await app.waitExpansion('r2');
   await app.type('R R');
-  await app.button('simplify').click();
+  await chooseSimplify(page, 'keep rotations');
   await until('simplified turns shown in workspace primitives', () => app.simplified.getByRole('button').allTextContents(), t => t.join(' ') === 'R2');
-  await app.button('simplify').click();
+  await chooseSimplify(page, 'off');
   // a workspace without F rejects it
   await app.type('F');
   await page.getByRole('link', {name: 'settings', exact: true}).click();
@@ -654,7 +655,7 @@ async function domino3x3x2(page: Page, url: string) {
 
   await app.type("R R U U' R");
   await app.waitExpansion("R R U U' R");
-  await page.getByRole('button', {name: 'simplify', exact: true}).click();
+  await chooseSimplify(page, 'keep rotations');
   await until('3×3×2 simplify reduces to R', () => page.getByTestId('simplified-turns').locator('button').allTextContents(), t => t.join(' ') === 'R');
 }
 

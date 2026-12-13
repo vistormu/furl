@@ -180,7 +180,7 @@ describe('MCP and agent bridge mirror support', () => {
       valid: true,
       diagnostics: [],
       playback: {step: 0, length: 4, direction: 1, playing: false, pending_turn: null},
-      editor: {inverse: false, simplify: false, mirror: null, analytics: false, speed: 1},
+      editor: {inverse: false, simplify: null, mirror: null, analytics: false, speed: 1},
       actions: {
         execute(cmd) {
           if (cmd.op === 'update_settings' && cmd.patch.editor) {
@@ -210,7 +210,7 @@ describe('MCP and agent bridge mirror support', () => {
     })) as any;
     expect(decodeReply(good).ok).toBe(true);
     expect(good.ok).toBe(true);
-    expect(good.result.settings.editor).toMatchObject({mirror: 'lr', inverse: true, simplify: true});
+    expect(good.result.settings.editor).toMatchObject({mirror: 'lr', inverse: true, simplify: 'keep-rotations'});
 
     // Clear mirror back to null
     const cleared = (await observer.handle({

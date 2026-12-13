@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import type { Page } from "playwright";
-import { NAV, until } from './kit.mts';
+import { chooseSimplify, NAV, until } from './kit.mts';
 export default async function smoke(page: Page, url: string, errors: string[]) {
   // the site opens on the home page; a workspace is created from the puzzles grid
   await page.goto(url, NAV);
@@ -54,10 +54,10 @@ export default async function smoke(page: Page, url: string, errors: string[]) {
   await page.getByRole("button", { name: "analytics", exact: true }).click();
   assert.equal(await page.getByTestId("step-counter").textContent(), "01/04");
   await editor.fill("R R'");
-  await page.getByRole("button", { name: "simplify", exact: true }).click();
+  await chooseSimplify(page, 'keep rotations');
   assert.equal(await page.getByTestId("simplified-turns").isVisible(), true);
   assert.equal(await page.getByTestId("step-counter").textContent(), "00/00");
-  await page.getByRole("button", { name: "simplify", exact: true }).click();
+  await chooseSimplify(page, 'off');
   await editor.fill("(");
   assert.equal(
     await page.getByRole("button", { name: "Play", exact: true }).isDisabled(),

@@ -81,7 +81,7 @@ export const reset = (state: PlaybackState) => transition('reset', state);
 /** Pauses and keeps the cursor. */
 export const switchTab = (state: PlaybackState, tab: PlaybackTab) =>
   transition('switch_tab', state, {$: tab === 'analytics' ? 'AnalyticsTab' : 'PlaybackTab'});
-/** Toggles the simplified sequence: `length` is the length of the sequence that now controls playback. */
+/** Switches the played turn list, including between two active modes. Bend keeps the end at the end. */
 export const setSimplified = (state: PlaybackState, enabled: boolean, length: number) =>
   transition('set_simplified', state, enabled, count(length, 'length'));
 export const setSpeed = (state: PlaybackState, speedIndex: number) => transition('set_speed', state, count(speedIndex, 'speedIndex'));

@@ -9,7 +9,7 @@ import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 import type {Page} from 'playwright';
 import * as D from '../../src/domain/index.ts';
-import {App, NAV, ready, until} from './kit.mts';
+import {App, chooseSimplify, NAV, ready, until} from './kit.mts';
 
 /** The analysis cube view draws for `notation` on `puzzle` from solved, through the default workspace setup. */
 function analysisOf(id: string, notation: string): D.PuzzleAnalysis {
@@ -232,14 +232,14 @@ export default async function flatView(page: Page, url: string, errors: string[]
   await app.waitExpansion('R R');
   await toEnd(page);
   await until('R R shows the bottom colour on top', uRight, c => near(c, 0xf4f4f4));
-  await app.button('simplify').click();
+  await chooseSimplify(page, 'keep rotations');
   await until('simplified strip', () => app.simplified.isVisible(), Boolean);
   await app.button('Go to end').click();
   await until('simplified end', () => app.step(), v => v === '01/01');
   await until('R2 at the end', uRight, c => near(c, 0xf4f4f4));
   await app.button('Previous turn').click();
   await until('one simplified step back is solved', uRight, c => near(c, 0xf2c200));
-  await app.button('simplify').click();
+  await chooseSimplify(page, 'off');
 
   // sticker labels: a paper patch appears on the net
   await app.cube.scrollIntoViewIfNeeded();

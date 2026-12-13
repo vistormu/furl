@@ -143,6 +143,7 @@ async function mountWorkspaceParts(
     moveLabels: string[] = [],
     inverse = false,
     mirror: string | null = null,
+    simplify: D.SimplifyMode | null = null,
     error: D.SequenceError | undefined;
   // each open sequence keeps its playback position, inverse toggle and mirror plane while the user switches tabs
   const positions = new Map<string, { cursor: number; inverse: boolean; mirror: string | null }>();
@@ -364,9 +365,9 @@ async function mountWorkspaceParts(
   }
 
   /** The played list: the expansion, or its simplification named back in the workspace's own primitives. */
-  function chooseMoves(simplified: boolean) {
-    moves = simplified ? puzzle.simplifyMoves(expanded) : expanded;
-    moveLabels = simplified
+  function chooseMoves() {
+    moves = simplify ? puzzle.simplifyMoves(expanded, simplify, start) : expanded;
+    moveLabels = simplify
       ? moves.map((m) => D.formatPhysicalMove(puzzle, workspace.primitives, workspace.defaultView, m))
       : expandedLabels;
   }
@@ -421,7 +422,7 @@ async function mountWorkspaceParts(
           ? resolved.map((m) => D.formatPhysicalMove(puzzle, workspace.primitives, workspace.defaultView, m))
           : own.map(label);
         expanded = resolved;
-        chooseMoves(state.simplified);
+        chooseMoves();
         state = D.editValid(state, moves.length);
       } else {
         const faultLabel = inSetup
@@ -508,7 +509,7 @@ async function mountWorkspaceParts(
   }
 
   function paint() {
-    const hasTransform = inverse || mirror !== null || state.simplified;
+    const hasTransform = inverse || mirror !== null || simplify !== null;
     if (state.cursor !== lastCursor) direction = state.cursor > lastCursor ? 1 : -1;
     lastCursor = state.cursor;
     renderer.setStale(!state.valid);
@@ -531,7 +532,7 @@ async function mountWorkspaceParts(
     if (hasTransform) paintTurnStrip(el(".simplified"), moveLabels, state.cursor, scrubTurn, {dim: !state.valid});
     for (const a of ["reset", "previous", "play", "next", "end", "analytics"])
       el<HTMLButtonElement>(`[data-action="${a}"]`).disabled = !state.valid;
-    sequenceActions.paint({inverse, mirror, simplified: state.simplified, valid: state.valid});
+    sequenceActions.paint({inverse, mirror, simplify, valid: state.valid});
     el('[data-action="play"]').innerHTML = state.playing ? TRANSPORT_ICONS.pause : TRANSPORT_ICONS.play;
     el('[data-action="analytics"]').setAttribute(
       "aria-pressed",
@@ -1114,6 +1115,15 @@ async function mountWorkspaceParts(
         stopAndPaint();
       }),
   );
+  function setSimplify(mode: D.SimplifyMode | null) {
+    if (simplify === mode) return;
+    simplify = mode;
+    if (state.valid) {
+      chooseMoves();
+      state = D.setSimplified(state, mode !== null, moves.length);
+    }
+  }
+
   const sequenceActions = bindSequenceActions(el(".actions"), puzzle, {
     invert() {
       inverse = !inverse;
@@ -1123,9 +1133,8 @@ async function mountWorkspaceParts(
       mirror = plane;
       compile();
     },
-    simplify() {
-      chooseMoves(!state.simplified);
-      state = D.setSimplified(state, !state.simplified, moves.length);
+    simplify(mode) {
+      setSimplify(mode);
       stopAndPaint();
     },
   });
@@ -1215,7 +1224,7 @@ async function mountWorkspaceParts(
         if (ed?.inverse !== undefined && inverse !== ed.inverse) { inverse = ed.inverse; recompile = true; }
         if (ed?.mirror !== undefined && mirror !== ed.mirror) { mirror = ed.mirror; recompile = true; }
         if (recompile) compile();
-        if (ed?.simplify !== undefined && state.simplified !== ed.simplify) { chooseMoves(ed.simplify); state = D.setSimplified(state,ed.simplify,moves.length); }
+        if (ed?.simplify !== undefined) setSimplify(ed.simplify);
         if (ed?.analytics !== undefined) state = D.switchTab(state,ed.analytics?'analytics':'playback');
         if (ed?.speed !== undefined) state = D.setSpeed(state,(D.PLAYBACK_SPEEDS as readonly number[]).indexOf(ed.speed));
         if (patch.view?.selection) { renderer.setSelectedSticker(patch.view.selection.sticker); selectSticker(patch.view.selection.sticker); }
@@ -1230,7 +1239,7 @@ async function mountWorkspaceParts(
     diagnostics: error ? [error] : [],
     playback: {step: state.cursor, length: state.length, direction,
       playing: state.playing, pending_turn: pendingTurn},
-    editor: {inverse, simplify: state.simplified, mirror, analytics: state.tab === "analytics", speed: D.PLAYBACK_SPEEDS[state.speedIndex]!},
+    editor: {inverse, simplify, mirror, analytics: state.tab === "analytics", speed: D.PLAYBACK_SPEEDS[state.speedIndex]!},
   })));
   load();
   void refresh().catch(fail);

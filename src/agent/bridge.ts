@@ -31,7 +31,7 @@ export type LiveView = {
   camera: number[]; position: D.PuzzleState; selected: string | null; labels: ReadonlyMap<string,string>;
   displayedRevision: string; valid: boolean; diagnostics: D.SequenceError[];
   playback: {step:number; length:number; direction:1|-1; playing:boolean; pending_turn:{index:number; move:D.Move}|null};
-  editor: {inverse:boolean; simplify:boolean; mirror:string|null; analytics:boolean; speed:number};
+  editor: {inverse:boolean; simplify:D.SimplifyMode|null; mirror:string|null; analytics:boolean; speed:number};
 };
 const views = new Map<string, () => LiveView>();
 export function registerAgentView(id: string, read: () => LiveView) {
@@ -119,7 +119,7 @@ export class BrowserObserver {
     const library = projection(local).library.filter(e=>e.puzzle===workspaceLibraryKey(w));
     const p = D.getPuzzle(w.puzzleId)!;
     const position = live?.position ?? p.solvedState();
-    const settings = {workspace:{name:w.name,background:w.background,default_view:w.defaultView,primitives:w.primitives},editor:live?.editor ?? {inverse:false,simplify:false,mirror:null,analytics:false,speed:1}};
+    const settings = {workspace:{name:w.name,background:w.background,default_view:w.defaultView,primitives:w.primitives},editor:live?.editor ?? {inverse:false,simplify:null,mirror:null,analytics:false,speed:1}};
     const diagnostics = (live?.diagnostics ?? []).map(d=>({...d,owner:w.id}));
     const view = live && (({workspace,local,...view})=>view)(live);
     const outbox = local.outbox.filter(row=>(row.operation.kind==='put' ? row.operation.entry.puzzle : row.operation.puzzle)===workspaceLibraryKey(w));

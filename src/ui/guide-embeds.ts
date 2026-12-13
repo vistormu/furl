@@ -53,7 +53,7 @@ function diagnosticHtml(source: string, d: D.GuideEmbedDiagnostic): string {
 
 type LiveView = {readonly host: HTMLElement; readonly renderer: D.PuzzleRenderer};
 
-type Transform = {inverse: boolean; mirror: string | null; simplified: boolean};
+type Transform = {inverse: boolean; mirror: string | null; simplify: D.SimplifyMode | null};
 type EmbedSequence = {transform: Transform; moves: D.Move[]; labels: readonly string[]};
 
 type Embed = {
@@ -225,7 +225,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
       e.paint();
     };
     const notice = el('.embed-message');
-    const transform = (next: Transform) => {
+    const transform = (next: Transform, keepCursor = false) => {
       const definition = puzzle!;
       const {defaultView, primitives} = workspace;
       let moves = next.inverse ? D.invertMoves(compiled.moves) : compiled.moves;
@@ -233,31 +233,31 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
         const relative = moves.map(move => definition.unmapMoveForView(defaultView, move));
         moves = D.mirrorMoves(definition, next.mirror, relative).map(move => definition.mapMoveForView(defaultView, move));
       }
-      const legal = D.validateMoves(definition, moves, e.start).ok;
-      if (legal && next.simplified) moves = definition.simplifyMoves(moves);
-      if (!legal || (next.simplified && !D.validateMoves(definition, moves, e.start).ok)) {
+      if (!D.validateMoves(definition, moves, e.start).ok) {
         notice.textContent = 'a turn is blocked after setup';
         notice.hidden = false;
         return;
       }
 
+      const atEnd = e.cursor === sequence.moves.length;
+      if (next.simplify) moves = definition.simplifyMoves(moves, next.simplify, e.start);
       notice.hidden = true;
       sequence.transform = next;
       sequence.moves = moves;
       actions.paint(next);
-      sequence.labels = next.inverse || next.mirror || next.simplified
+      sequence.labels = next.inverse || next.mirror || next.simplify
         ? moves.map(move => D.formatPhysicalMove(definition, primitives, defaultView, move))
         : compiled.labels;
       if (!player && e.live) {
         e.live.renderer.resetInteraction();
         e.live.renderer.setAnalytics({analysis: analysis(e)!});
       }
-      goTo(player ? 0 : moves.length);
+      goTo(!player || (keepCursor && atEnd) ? moves.length : keepCursor ? e.cursor : 0);
     };
     const actions = bindSequenceActions(el('.actions'), puzzle!, {
       invert: () => transform({...sequence.transform, inverse: !sequence.transform.inverse}),
       mirror: plane => transform({...sequence.transform, mirror: plane}),
-      simplify: () => transform({...sequence.transform, simplified: !sequence.transform.simplified}),
+      simplify: mode => transform({...sequence.transform, simplify: mode}, true),
     });
     actions.paint(sequence.transform);
     cleanup.push(actions.dispose);
@@ -338,13 +338,15 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
     box.innerHTML = `<div class="embed-header"><h2>${compiled.kind}</h2>
       <button type="button" class="embed-toggle" aria-controls="guide-viewer-${i}">${ICONS.viewer}</button></div>
       <div class="box-body"><div id="guide-viewer-${i}" class="embed-viewer" hidden></div>
-      <div class="turns" aria-label="Expanded turns"></div></div>`;
+      <div class="turns" aria-label="Expanded turns"></div>
+      <div class="turns simplified" aria-label="Simplified turns" hidden></div></div>`;
     const viewer = box.querySelector<HTMLElement>('.embed-viewer')!;
     const toggle = box.querySelector('button')!;
     const strip = box.querySelector<HTMLElement>('.turns')!;
+    const reduced = box.querySelector<HTMLElement>('.simplified')!;
     const player = compiled.kind === 'player';
     const sequence: EmbedSequence = {
-      transform: {inverse: false, mirror: null, simplified: false},
+      transform: {inverse: false, mirror: null, simplify: null},
       moves: compiled.moves,
       labels: compiled.labels,
     };
@@ -353,8 +355,16 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
       expand();
       mounted!.goTo(cursor);
     };
-    const paintMoves = (cursor = 0) =>
-      paintTurnStrip(strip, sequence.labels, player ? cursor : 0, player ? scrub : null, {empty: '(empty)'});
+    const paintMoves = (cursor = 0) => {
+      const active = player ? cursor : 0;
+      const seek = player ? scrub : null;
+      const simplifying = sequence.transform.simplify !== null;
+      reduced.hidden = !simplifying;
+      paintTurnStrip(strip, simplifying ? compiled.labels : sequence.labels, simplifying ? 0 : active, simplifying ? null : seek,
+        {empty: "(empty)", dim: simplifying});
+      if (simplifying) paintTurnStrip(reduced, sequence.labels, active, seek, {empty: "(empty)"});
+      else reduced.replaceChildren();
+    };
     const paintToggle = (expanded: boolean) => {
       toggle.setAttribute('aria-expanded', String(expanded));
       toggle.title = expanded ? 'Hide viewer' : 'Show viewer';

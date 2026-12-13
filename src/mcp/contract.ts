@@ -17,7 +17,13 @@ export const inputs = {
 };
 export const errorSchema = z.object({code:z.enum(['unknown_id','invalid_input','invalid_sequence','blocked_turn','request_id_reused','revision_conflict','scratch_limit']),message:z.string(),revision:id.optional(),index:z.number().int().nonnegative().optional(),move:move.optional(),reason:z.string().optional(),diagnostics:z.array(z.object({code:z.string(),category:z.string(),message:z.string(),owner:z.string(),start:z.number().int(),end:z.number().int(),incomplete:z.boolean()})).optional()}).strict();
 const target = {target:id,workspace_id:id,puzzle_id:id,active_entry_id:z.null(),revision:id};
-export const settings = z.object({workspace:z.object({name:z.string(),background:z.string(),default_view:id,primitives:z.array(z.object({symbol:z.string(),move:z.string()}))}),editor:z.object({inverse:z.boolean(),simplify:z.boolean(),mirror:id.nullable(),analytics:z.boolean(),speed:z.number()})});
+const simplifyMode = z.enum(["keep-rotations", "drop-rotations"]).nullable();
+const simplifyModeInput = z.union([simplifyMode, z.boolean()]);
+const simplifySetting = z.codec(simplifyModeInput, simplifyMode, {
+ decode: value => value === true ? "keep-rotations" : value === false ? null : value,
+ encode: value => value,
+});
+export const settings = z.object({workspace:z.object({name:z.string(),background:z.string(),default_view:id,primitives:z.array(z.object({symbol:z.string(),move:z.string()}))}),editor:z.object({inverse:z.boolean(),simplify:simplifySetting,mirror:id.nullable(),analytics:z.boolean(),speed:z.number()})});
 const puzzle = z.object({id,name:z.string(),orbits:z.array(z.object({id,slots:z.array(z.number().int()),pieces:z.array(id)})),views:z.array(z.object({id,label:z.string(),direction:z.array(z.number())})),legal_moves:z.array(z.object({id,description:z.string(),family:z.number().int(),amount:z.number().int(),order:z.number().optional()})),primitives:z.array(z.object({symbol:z.string(),move:z.string()})),mirror_planes:z.array(z.object({id,label:z.string()})),settings_schema:z.record(z.string(),z.unknown())});
 export const results = {
  list_targets:z.object({targets:z.array(z.object({...target,label:z.string(),kind:z.literal('private'),access:z.literal('edit'),connection:z.literal('connected')})),next_cursor:z.null()}),
@@ -39,7 +45,7 @@ const liveWriteInputs={
  open_sequence:z.object({...write,entry_id:id}).strict(),
  delete_sequence:z.object({...write,entry_id:id}).strict(),
  playback:z.object({...write,action:z.discriminatedUnion('kind',[z.object({kind:z.literal('seek'),step:z.number().int().nonnegative()}).strict(),z.object({kind:z.literal('step'),count:z.number().int().refine(n=>n!==0)}).strict(),z.object({kind:z.literal('play')}).strict(),z.object({kind:z.literal('pause')}).strict()])}).strict(),
- update_settings:z.object({...write,patch:z.object({workspace:settings.shape.workspace.partial().strict().optional(),editor:settings.shape.editor.partial().strict().optional(),view:z.object({selection:z.object({piece:id.nullable(),sticker:id.nullable()}).strict()}).partial().strict().optional()}).strict()}).strict(),
+ update_settings:z.object({...write,patch:z.object({workspace:settings.shape.workspace.partial().strict().optional(),editor:settings.shape.editor.extend({simplify:simplifyModeInput}).partial().strict().optional(),view:z.object({selection:z.object({piece:id.nullable(),sticker:id.nullable()}).strict()}).partial().strict().optional()}).strict()}).strict(),
 };
 const guideId = id.max(200);
 const guideTarget = {target:guideId.optional()};

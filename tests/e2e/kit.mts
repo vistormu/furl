@@ -27,6 +27,11 @@ export async function controlWithServiceWorker(page: Page) {
   await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
 }
 
+export async function chooseSimplify(scope: Page | Locator, mode: 'off' | 'keep rotations' | 'drop rotations') {
+  await scope.locator('[data-action="simplify"]').click();
+  await scope.getByRole('listbox', {name: 'Simplify mode options'}).getByRole('option', {name: mode, exact: true}).click();
+}
+
 export class App {
   constructor(readonly page: Page, readonly url: string) {}
   get editor() { return this.page.getByRole('textbox', {name: 'Sequence notation'}); }

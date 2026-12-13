@@ -5,7 +5,7 @@ import type {Page} from 'playwright';
 import * as THREE from 'three';
 import * as D from '../../src/domain/index.ts';
 import {canonicalUp, nearestCanonicalPose, stepPose} from '../../src/renderer/camera.ts';
-import {App, NAV, ready, until} from './kit.mts';
+import {App, chooseSimplify, NAV, ready, until} from './kit.mts';
 
 const puzzle = D.getPuzzle('pocket-cube')!;
 const physical = (notation: string) => {
@@ -75,6 +75,22 @@ export default async function pocketCube(page: Page, url: string, errors: string
   await app.button('Play').click();
   await until('playback finishes', () => app.step(), s => s === '05/05');
   assert.deepEqual(JSON.parse((await app.cube.getAttribute('data-cube'))!), expected("L B' U' B L'"));
+
+  await app.type("L' x y B'");
+  await app.waitExpansion("L' x y B'");
+  await app.button('Go to end').click();
+  const final = await app.cube.getAttribute('data-cube');
+  await chooseSimplify(page, 'keep rotations');
+  await app.waitExpansion("x y B2", app.simplified);
+  assert.equal(await app.step(), '03/03');
+  await chooseSimplify(page, 'drop rotations');
+  await app.waitExpansion("L2 x y", app.simplified);
+  assert.equal(await app.step(), '03/03');
+  assert.equal(await app.cube.getAttribute('data-cube'), final);
+  await chooseSimplify(page, 'off');
+  await app.type("L B' U' B L'");
+  await app.waitExpansion("L B' U' B L'");
+  await app.button('Go to end').click();
 
   // stickers of fused blocks are still picked one cubie at a time
   const picked = await app.pickCubeSticker();

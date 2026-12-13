@@ -316,7 +316,7 @@ const SIMPLIFIER = createLegalSimplifier({
  * provably equivalent from solved, only adjacent same-family turns are merged.
  * A sequence that is not playable from solved is returned unchanged.
  */
-export const simplifySuper = (moves: readonly Move[]): Move[] => SIMPLIFIER.simplify(moves);
+export const simplifySuper = SIMPLIFIER.simplify;
 
 // ---- view-relative move conjugation (dihedral symmetries: Y rotations and the X 180° flip; U/D and E stay apart from the side groups) ----
 

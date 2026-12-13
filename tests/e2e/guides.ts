@@ -1,6 +1,6 @@
 import {strict as assert} from 'node:assert';
 import type {Locator, Page} from 'playwright';
-import {App, furlOp, NAV, serverEntry, type Server, until} from './kit.mts';
+import {App, chooseSimplify, furlOp, NAV, serverEntry, type Server, until} from './kit.mts';
 
 const turnsText = async (embed: Locator) => (await embed.locator('.turns button').allTextContents()).join(' ');
 
@@ -102,7 +102,7 @@ export default async function guides(page: Page, url: string, errors: string[], 
     await until(`cube state after ${action}`, () => playerWell.locator('[data-cube]').getAttribute('data-cube'),
       state => !!state && (counter === '00/07' ? state === start : state !== start));
   }
-  const playerTurns = player.locator('.turns');
+  const playerTurns = player.getByLabel('Expanded turns');
   await playerTurns.getByRole('button', {name: /^Turn 3:/}).click();
   assert.equal(await step.textContent(), '03/07');
   assert.match((await playerTurns.locator('.active').getAttribute('aria-label'))!, /^Turn 3:/);
@@ -141,7 +141,7 @@ export default async function guides(page: Page, url: string, errors: string[], 
     assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
     assert.equal(await toggle.getAttribute('title'), 'Hide viewer');
     const actions = embed.locator('.actions');
-    assert.deepEqual(await actions.locator(':scope > button, .mirror-btn').evaluateAll(buttons => buttons.map(button => (button as HTMLElement).dataset.action)), ['invert', 'mirror', 'simplify']);
+    assert.deepEqual(await actions.locator(':scope > button, .mirror-btn, .simplify-btn').evaluateAll(buttons => buttons.map(button => (button as HTMLElement).dataset.action)), ['invert', 'mirror', 'simplify']);
     assert.ok(await actions.evaluate(row => {
       const rowRight = row.getBoundingClientRect().right;
       const buttonRight = row.lastElementChild!.getBoundingClientRect().right;
@@ -180,7 +180,7 @@ export default async function guides(page: Page, url: string, errors: string[], 
     assert.equal(await turnsText(embed), "L' U2' L U L' U L");
     assert.equal(await embed.getByRole('button', {name: 'Show viewer', exact: true}).getAttribute('aria-expanded'), 'false');
     assert.equal(await embed.locator('.guide-well, canvas, .well-still').count(), 0);
-    assert.ok(await embed.locator('.turns').isVisible());
+    assert.ok(await embed.getByLabel('Expanded turns').isVisible());
   }
 
   const row = async () => (await furlOp(server, ['list', 'guides'])).find((guide: {id: string}) => guide.id === guideId);
@@ -239,19 +239,21 @@ export default async function guides(page: Page, url: string, errors: string[], 
       await scrollToLiveWell(well);
       const cube = well.locator('[data-cube]');
       const setup = await cube.getAttribute('data-cube');
-      const simplify = embed.getByRole('button', {name: 'simplify', exact: true});
       if (embed === player) {
         await embed.getByRole('button', {name: 'Next turn'}).click();
         assert.notEqual(await cube.getAttribute('data-cube'), setup);
       }
-      await simplify.click();
-      assert.equal(await simplify.getAttribute('aria-pressed'), 'true');
-      assert.equal(await embed.locator('.turns').textContent(), '(empty)');
+      await chooseSimplify(embed, 'keep rotations');
+      assert.equal(await embed.getByRole('button', {name: 'simplify: keep rotations'}).getAttribute('aria-pressed'), 'true');
+      assert.equal(await embed.getByLabel('Simplified turns').textContent(), '(empty)');
+      assert.ok(await embed.getByLabel('Expanded turns').evaluate(node => node.classList.contains('muted')));
+      await chooseSimplify(embed, 'drop rotations');
+      assert.equal(await embed.getByLabel('Simplified turns').textContent(), '(empty)');
       assert.equal(await cube.getAttribute('data-cube'), setup);
       if (embed === player) assert.equal(await step.textContent(), '00/00');
       assert.ok(await embed.evaluate(element => element.scrollWidth <= element.clientWidth), 'embed fits its box');
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'guide fits the viewport');
-      await simplify.click();
+      await chooseSimplify(embed, 'off');
       assert.equal(await turnsText(embed), "R R'");
       await embed.getByRole('button', {name: 'Hide viewer', exact: true}).click();
     }

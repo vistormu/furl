@@ -6,6 +6,7 @@ import {CUBE_3X3_MIRROR_PLANES, mapCubeMove, unmapCubeMove} from './orientation.
 import {analyzeEffect, applyMoves, PIECE_BY_ID, SOLVED_3X3, type CubeState3x3, type OrbitState} from './puzzle3x3.ts';
 import type {Move, PrimitiveCatalog} from './sequence-types.ts';
 import {simplifyMoves} from './simplify.ts';
+import type {SimplifyMode} from './simplify-generic.ts';
 import type {MirrorPlane} from './symmetry.ts';
 
 export type {MirrorPlane};
@@ -119,7 +120,8 @@ export type PuzzleDefinition = {
   readonly solvedState: () => PuzzleState;
   readonly applyMoves: (state: PuzzleState, moves: readonly Move[]) => PuzzleState;
   readonly analyzeEffect: (state: PuzzleState) => PuzzleAnalysis;
-  readonly simplifyMoves: (moves: readonly Move[]) => Move[];
+  /** Uses keep-rotations by default. Constrained puzzles check legality from solved or from the supplied setup state. */
+  readonly simplifyMoves: (moves: readonly Move[], mode?: SimplifyMode, start?: PuzzleState) => Move[];
   /**
    * `applyMoves` without legality checks; present exactly when `checkMove` is. Every turn moves fixed slots, so replaying
    * from solved gives the slot effect of `moves` from any state in which they are legal (used for analytics after a setup).
@@ -175,7 +177,7 @@ export const CUBE_3X3X3: PuzzleDefinition = Object.freeze({
   solvedState: () => SOLVED_3X3,
   applyMoves: (state, moves) => applyMoves(state as CubeState3x3, moves),
   analyzeEffect: state => analyzeEffect(state as CubeState3x3),
-  simplifyMoves: moves => simplifyMoves(moves),
+  simplifyMoves,
   familyOrder: () => 4,
   describeSticker: makeStickerDescriber(PIECE_BY_ID, CUBOID_STICKER_COLORS),
   extraAliases: (primitives, catalog) => {

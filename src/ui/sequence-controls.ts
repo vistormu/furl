@@ -1,46 +1,50 @@
-import {getMirrorPlane, type PuzzleDefinition} from "../domain/index.ts";
+import {type PuzzleDefinition, type SimplifyMode} from "../domain/index.ts";
 import {escapeHtml as esc} from "./helpers.ts";
+
+type Choice<T extends string> = {id: T; label: string};
+const SIMPLIFY_OPTIONS: readonly Choice<SimplifyMode>[] = [
+  {id: "keep-rotations", label: "keep rotations"},
+  {id: "drop-rotations", label: "drop rotations"},
+];
+
+function dropdownHtml(kind: "mirror" | "simplify", label: string, choices: readonly Choice<string>[]) {
+  return `<div class="${kind}-control"${choices.length ? "" : " hidden"}>
+    <button type="button" class="${kind}-btn" data-action="${kind}" aria-haspopup="listbox" aria-expanded="false" aria-pressed="false"${kind === "mirror" ? ' aria-label="Mirror sequence"' : ""}><span class="${kind}-val">${kind}</span><span aria-hidden="true"> ▾</span></button>
+    <div class="${kind}-menu" role="listbox" aria-label="${label}" hidden>
+      <div class="${kind}-menu-list">
+        <button type="button" role="option" data-option="" aria-selected="true">off</button>
+        ${choices.map(({id, label}) => `<button type="button" role="option" data-option="${esc(id)}" aria-selected="false">${esc(label)}</button>`).join("")}
+      </div>
+    </div>
+  </div>`;
+}
 
 export function sequenceActionsHtml(puzzle: PuzzleDefinition): string {
   return `<div class="actions">
   <button type="button" data-action="invert">invert</button>
-  <div class="mirror-control"${puzzle.mirrorPlanes.length ? "" : " hidden"}>
-    <button type="button" class="mirror-btn" data-action="mirror" aria-label="Mirror sequence" aria-haspopup="listbox" aria-expanded="false" aria-pressed="false"><span class="mirror-val">mirror</span><span aria-hidden="true">▾</span></button>
-    <div class="mirror-menu" role="listbox" aria-label="Mirror plane options" hidden>
-      <div class="mirror-menu-list">
-        <button type="button" role="option" data-mirror-plane="" aria-selected="true">off</button>
-        ${puzzle.mirrorPlanes.map((p) => `<button type="button" role="option" data-mirror-plane="${esc(p.id)}" aria-selected="false">${esc(p.label)}</button>`).join("")}
-      </div>
-    </div>
-  </div>
-  <button type="button" data-action="simplify" aria-pressed="false">simplify</button>
+  ${dropdownHtml("mirror", "Mirror plane options", puzzle.mirrorPlanes)}
+  ${dropdownHtml("simplify", "Simplify mode options", SIMPLIFY_OPTIONS)}
 </div>`;
 }
 
-export function bindSequenceActions(
-  row: HTMLElement,
-  puzzle: PuzzleDefinition,
-  actions: {invert: () => void; mirror: (plane: string | null) => void; simplify: () => void},
+function bindDropdown<T extends string>(
+  row: HTMLElement, kind: "mirror" | "simplify", choices: readonly Choice<T>[], select: (id: T | null) => void,
 ) {
-  const invert = row.querySelector<HTMLButtonElement>('[data-action="invert"]')!;
-  const simplify = row.querySelector<HTMLButtonElement>('[data-action="simplify"]')!;
-  const control = row.querySelector<HTMLElement>(".mirror-control")!;
-  const button = control.querySelector<HTMLButtonElement>(".mirror-btn")!;
-  const value = button.querySelector<HTMLElement>(".mirror-val")!;
-  const menu = control.querySelector<HTMLElement>(".mirror-menu")!;
-  const options = menu.querySelectorAll<HTMLButtonElement>("[data-mirror-plane]");
+  const control = row.querySelector<HTMLElement>(`.${kind}-control`)!;
+  const button = control.querySelector<HTMLButtonElement>(`.${kind}-btn`)!;
+  const value = button.querySelector<HTMLElement>(`.${kind}-val`)!;
+  const menu = control.querySelector<HTMLElement>(`.${kind}-menu`)!;
+  const options = menu.querySelectorAll<HTMLButtonElement>("[data-option]");
   const showMenu = (open: boolean) => {
     menu.hidden = !open;
     button.setAttribute("aria-expanded", String(open));
   };
-  invert.onclick = actions.invert;
-  simplify.onclick = actions.simplify;
   button.onclick = () => showMenu(Boolean(menu.hidden));
   options.forEach(option => {
     option.onclick = () => {
       showMenu(false);
       button.focus();
-      actions.mirror(option.dataset.mirrorPlane || null);
+      select(choices.find(choice => choice.id === option.dataset.option)?.id ?? null);
     };
   });
 
@@ -57,23 +61,44 @@ export function bindSequenceActions(
   document.addEventListener("keydown", escape);
 
   return {
-    paint(state: {inverse: boolean; mirror: string | null; simplified: boolean; valid?: boolean}) {
-      const {inverse, mirror, simplified, valid = true} = state;
-      const plane = mirror ? getMirrorPlane(puzzle, mirror) : undefined;
-      value.textContent = plane ? `mirror: ${plane.label}` : "mirror";
-      invert.setAttribute("aria-pressed", String(inverse));
-      button.setAttribute("aria-pressed", String(mirror !== null));
-      simplify.setAttribute("aria-pressed", String(simplified));
-      invert.disabled = !valid && !inverse;
-      button.disabled = !valid && !mirror;
-      simplify.disabled = !valid;
+    paint(id: T | null, disabled: boolean) {
+      const choice = choices.find(choice => choice.id === id);
+      value.textContent = choice ? `${kind}: ${choice.label}` : kind;
+      if (kind === "simplify") button.setAttribute("aria-label", value.textContent);
+      button.setAttribute("aria-pressed", String(id !== null));
+      button.disabled = disabled;
+      if (disabled) showMenu(false);
       options.forEach(option => {
-        option.setAttribute("aria-selected", String((option.dataset.mirrorPlane || null) === mirror));
+        option.setAttribute("aria-selected", String((option.dataset.option || null) === id));
       });
     },
     dispose() {
       document.removeEventListener("click", outside);
       document.removeEventListener("keydown", escape);
+    },
+  };
+}
+
+export function bindSequenceActions(
+  row: HTMLElement,
+  puzzle: PuzzleDefinition,
+  actions: {invert: () => void; mirror: (plane: string | null) => void; simplify: (mode: SimplifyMode | null) => void},
+) {
+  const invert = row.querySelector<HTMLButtonElement>('[data-action="invert"]')!;
+  const mirror = bindDropdown(row, "mirror", puzzle.mirrorPlanes, actions.mirror);
+  const simplify = bindDropdown(row, "simplify", SIMPLIFY_OPTIONS, actions.simplify);
+  invert.onclick = actions.invert;
+  return {
+    paint(state: {inverse: boolean; mirror: string | null; simplify: SimplifyMode | null; valid?: boolean}) {
+      const {valid = true} = state;
+      invert.setAttribute("aria-pressed", String(state.inverse));
+      invert.disabled = !valid && !state.inverse;
+      mirror.paint(state.mirror, !valid && !state.mirror);
+      simplify.paint(state.simplify, !valid);
+    },
+    dispose() {
+      mirror.dispose();
+      simplify.dispose();
     },
   };
 }

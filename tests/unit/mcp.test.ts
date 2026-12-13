@@ -2,11 +2,11 @@ import {test,expect} from 'bun:test';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
 import {z} from 'zod';
-import {inputs,outputs} from '../../src/mcp/contract.ts';
+import {inputs,outputs,settings} from '../../src/mcp/contract.ts';
 // Freeze wire schemas independently of the runtime and generated domain artifacts.
 test('version 1 field schemas',()=>{
  const schemas=Object.entries(inputs).map(([name,schema])=>({name,input:z.toJSONSchema(schema),output:z.toJSONSchema(outputs[name as keyof typeof inputs])}));
- expect(Bun.hash(JSON.stringify(schemas)).toString()).toMatchInlineSnapshot(`"16365071223047436386"`);
+ expect(Bun.hash(JSON.stringify(schemas)).toString()).toMatchInlineSnapshot(`"6051236280493956288"`);
 });
 test('real stdio discovery, lifecycle, errors, retries and isolation',async()=>{
  const clients:Client[]=[];
@@ -189,4 +189,12 @@ test('hosted guide schemas and access', async () => {
  expect((await router.call('list_guides',{target:'workspace'})).result.guides).toEqual([]);
  expect(calls).toEqual([{op:'list_guides',workspace_id:'workspace'}]);
  expect((await router.call('list_guides',{target:'private:session'})).error.code).toBe('unknown_id');
+});
+
+test('editor settings decode legacy simplify booleans and publish canonical modes', () => {
+  const editor = settings.shape.editor;
+  const base = {inverse: false, mirror: null, analytics: false, speed: 1};
+  expect(editor.parse({...base, simplify: true}).simplify).toBe('keep-rotations');
+  expect(editor.parse({...base, simplify: false}).simplify).toBeNull();
+  expect(editor.parse({...base, simplify: 'drop-rotations'}).simplify).toBe('drop-rotations');
 });

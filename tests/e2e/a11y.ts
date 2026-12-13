@@ -1,7 +1,7 @@
 // docs/design.md: keyboard, focus, pointer/touch and accessibility checks.
 import {strict as assert} from 'node:assert';
 import type {Page} from 'playwright';
-import {App, isMobile, uniqueName, until} from './kit.mts';
+import {chooseSimplify, App, isMobile, uniqueName, until} from './kit.mts';
 
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 
@@ -40,8 +40,11 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
   assert.ok(row.every(r => r.h === 28), `28px controls: ${JSON.stringify(row)}`);
   assert.equal(await app.button('simplify').getAttribute('aria-pressed'), 'false');
   await press(app.button('simplify'));
-  assert.equal(await app.button('simplify').getAttribute('aria-pressed'), 'true');
-  await press(app.button('simplify'));
+  const simplifyModes = page.getByRole('listbox', {name: 'Simplify mode options'});
+  await press(simplifyModes.getByRole('option', {name: 'keep rotations'}));
+  assert.equal(await app.button('simplify: keep rotations').getAttribute('aria-pressed'), 'true');
+  await press(app.button('simplify: keep rotations'));
+  await press(simplifyModes.getByRole('option', {name: 'off'}));
   await app.button('Next turn').click();
   const colors = await app.expanded.getByRole('button').evaluateAll(els => els.map(e => ({active: e.classList.contains('active'), bg: getComputedStyle(e).backgroundColor, fg: getComputedStyle(e).color})));
   const on = colors.filter(c => c.active), off = colors.filter(c => !c.active);
@@ -204,8 +207,8 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
   const states: [string, () => Promise<void>][] = [
     ['playback', async () => { await app.newSequence(); await app.type("R U R' U'"); }],
     ['analytics', async () => { await app.analyticsAtEnd(); }],
-    ['simplified', async () => { await app.newSequence(); await app.type("R R' R"); await until('valid', () => app.button('simplify').isEnabled()); await app.button('simplify').click(); }],
-    ['invalid', async () => { await app.button('simplify').click(); await app.type('R U ('); }],
+    ['simplified', async () => { await app.newSequence(); await app.type("R R' R"); await until('valid', () => app.button('simplify').isEnabled()); await chooseSimplify(page, 'keep rotations'); }],
+    ['invalid', async () => { await chooseSimplify(page, 'off'); await app.type('R U ('); }],
     ['library', async () => { await app.openLibrary(); }],
   ];
   for (const [label, enter] of states) {

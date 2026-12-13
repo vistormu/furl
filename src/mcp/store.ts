@@ -120,7 +120,7 @@ export class PrivateStore {
    if(section==='selection')out.selection={piece:null,sticker:null};
    if(section==='view')out.view={camera_pose:p.views.find(v=>v.id===p.defaultView)!.direction,notation_frame:p.defaultView,physical_rotation:null};
    if(section==='playback')out.playback={step:s.playback.cursor,length:s.playback.length,direction:1,playing:false,pending_turn:null};
-   if(section==='settings')out.settings={workspace:{name:p.defaultWorkspaceName,background:p.defaultBackground,default_view:p.defaultView,primitives:p.defaultPrimitives},editor:{inverse:false,simplify:false,mirror:null,analytics:false,speed:1}};
+   if(section==='settings')out.settings={workspace:{name:p.defaultWorkspaceName,background:p.defaultBackground,default_view:p.defaultView,primitives:p.defaultPrimitives},editor:{inverse:false,simplify:null,mirror:null,analytics:false,speed:1}};
    if(section==='editor')out.editor={expression:s.expression,bindings:s.bindings,diagnostics:[],displayed_revision:s.revision};
   }
   return out;

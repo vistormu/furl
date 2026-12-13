@@ -2,7 +2,7 @@
 import {strict as assert} from 'node:assert';
 import type {Page} from 'playwright';
 import * as D from '../../src/domain/index.ts';
-import {App, NAV, ready, until} from './kit.mts';
+import {chooseSimplify, App, NAV, ready, until} from './kit.mts';
 
 const puzzle = D.getPuzzle('super-3x3x3')!;
 const physical = (notation: string) => {
@@ -68,7 +68,7 @@ export default async function superCube(page: Page, url: string, errors: string[
   assert.equal(await app.button('Play').isDisabled(), false, 'toggling back recovers playback');
   assert.equal(await invert.getAttribute('aria-pressed'), 'false');
   // and again with simplify on
-  await app.button('simplify').click();
+  await chooseSimplify(page, 'keep rotations');
   await invert.click();
   await until('blocked inverse reported with simplify', () => app.diagnostic.textContent(), t => /blocked/.test(t ?? ''));
   assert.equal(await invert.isDisabled(), false);
@@ -76,8 +76,8 @@ export default async function superCube(page: Page, url: string, errors: string[
   await app.waitExpansion('U R');
   assert.equal(await app.diagnostic.textContent(), '');
   assert.equal(await app.button('Play').isDisabled(), false);
-  assert.equal(await app.button('simplify').isDisabled(), false);
-  await app.button('simplify').click();
+  assert.equal(await app.button('simplify: keep rotations').isDisabled(), false);
+  await chooseSimplify(page, 'off');
 
   // animated playback reaches the end of a legal sequence
   await app.type("U R2 U' R2");

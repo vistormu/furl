@@ -1,14 +1,8 @@
-// Simplification helpers over `simplify-generic.ts` for orbit-based puzzles.
 import type {MoveCheck, PuzzleState} from './puzzles.ts';
 import type {Move} from './sequence-types.ts';
-import {simplifyWithSpec, type SimplifySpec} from './simplify-generic.ts';
-
-/** The facts about a family that simplification needs. */
-export type SimplifyFamily = {
-  readonly order: number;
-  /** commutation axis: families on the same axis commute */
-  readonly axisIndex: number;
-};
+import {createAlgebraicSimplifier, type RewriteGuard, type SimplifyMode, type SimplifySpec} from './simplify-generic.ts';
+import type {SimplifyFamily} from './simplify-geometry.ts';
+export type {SimplifyFamily};
 
 /** Spec for `simplifyWithSpec` from a family table. Families outside the table merge by order 4 and commute with nothing. */
 export const familySimplifySpec = (families: readonly SimplifyFamily[]): SimplifySpec => ({
@@ -16,10 +10,9 @@ export const familySimplifySpec = (families: readonly SimplifyFamily[]): Simplif
   axis: family => families[family]?.axisIndex ?? -1,
 });
 
-/** Simplifier of a puzzle whose turns are always legal: same-family merging plus same-axis commutation. */
 export const createSimplifier = (families: readonly SimplifyFamily[]) => {
-  const spec = familySimplifySpec(families);
-  return (moves: readonly Move[]): Move[] => simplifyWithSpec(moves, spec);
+  const simplify = createAlgebraicSimplifier(families);
+  return (moves: readonly Move[], mode?: SimplifyMode): Move[] => simplify(moves, mode);
 };
 
 /** Whether two states of the same orbits are identical. */
@@ -41,21 +34,14 @@ export type LegalSimplifier = {
   readonly firstBlocked: (moves: readonly Move[], start: PuzzleState) => {index: number; reason: string} | null;
   /** Applies every turn without legality checks. */
   readonly applyAll: (state: PuzzleState, moves: readonly Move[]) => PuzzleState;
-  readonly simplify: (moves: readonly Move[]) => Move[];
+  readonly simplify: (moves: readonly Move[], mode?: SimplifyMode, start?: PuzzleState) => Move[];
 };
 
-/**
- * Legality-preserving simplification for bandaged puzzles (turns legal only in some states). The result has the same final state
- * and, step by step, the same legality as the input played from solved. Turns about one axis commute exactly, so the commuting
- * reduction is tried first and only accepted when its result is playable from solved and lands on the same state; otherwise only
- * adjacent same-family turns are merged (merging them never changes what later turns see). A sequence that is not playable from
- * solved is returned unchanged.
- */
+/** Accept a rewrite only when every turn is legal and its exact endpoint matches. */
 export function createLegalSimplifier(config: LegalSimplifierConfig): LegalSimplifier {
   const {families, solved, checkMove, applyUnchecked} = config;
   const equal = config.statesEqual ?? orbitStatesEqual;
-  const commuting = familySimplifySpec(families);
-  const mergeOnly: SimplifySpec = {order: commuting.order, axis: family => family};
+  const algebra = createAlgebraicSimplifier(families);
 
   const applyAll = (state: PuzzleState, moves: readonly Move[]) => moves.reduce(applyUnchecked, state);
   const firstBlocked = (moves: readonly Move[], start: PuzzleState) => {
@@ -67,14 +53,24 @@ export function createLegalSimplifier(config: LegalSimplifierConfig): LegalSimpl
     }
     return null;
   };
-  const simplify = (moves: readonly Move[]): Move[] => {
-    if (firstBlocked(moves, solved)) return moves.slice();
-    const target = applyAll(solved, moves);
-    for (const spec of [commuting, mergeOnly]) {
-      const candidate = simplifyWithSpec(moves, spec);
-      if (!firstBlocked(candidate, solved) && equal(applyAll(solved, candidate), target)) return candidate;
-    }
-    return moves.slice();
+  const simplify: LegalSimplifier["simplify"] = (moves, mode, start = solved) => {
+    if (firstBlocked(moves, start)) return moves.slice();
+    const guard: RewriteGuard = input => {
+      const prefix = [start];
+      const stateAt = (index: number) => {
+        while (prefix.length <= index) prefix.push(applyUnchecked(prefix.at(-1)!, input[prefix.length - 1]!));
+        return prefix[index]!;
+      };
+      return (from, to, replacement) => {
+        let state = stateAt(from);
+        for (const move of replacement) {
+          if (!checkMove(state, move).ok) return false;
+          state = applyUnchecked(state, move);
+        }
+        return equal(state, stateAt(to));
+      };
+    };
+    return algebra(moves, mode, guard);
   };
   return {firstBlocked, applyAll, simplify};
 }

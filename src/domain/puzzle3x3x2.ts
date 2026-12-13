@@ -135,7 +135,7 @@ export function analyzeEffect3x3x2(state: PuzzleState): PuzzleAnalysis {
   return analyzeOrbits(state, ORBIT_DESCRIPTORS);
 }
 
-export const simplifyMoves3x3x2: (moves: readonly Move[]) => Move[] = createSimplifier(DOMINO_FAMILIES);
+export const simplifyMoves3x3x2 = createSimplifier(DOMINO_FAMILIES);
 
 // ---- View-relative move conjugation (dihedral symmetries of the 3×3×2: Y rotations and the X 180° flip) ----
 

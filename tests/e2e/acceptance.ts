@@ -3,7 +3,7 @@
 import {strict as assert} from 'node:assert';
 import type {Browser, Page} from 'playwright';
 import {applyMoves, compileComposerText, SOLVED_3X3, statesEqual} from '../../src/domain/index.ts';
-import {App, controlWithServiceWorker, isMobile, press, putEntry, serverEntry, serverRecords, uniqueName, until, type Server} from './kit.mts';
+import {chooseSimplify, App, controlWithServiceWorker, isMobile, press, putEntry, serverEntry, serverRecords, uniqueName, until, type Server} from './kit.mts';
 
 const finalState = (turns: string) => {
   const result = compileComposerText(turns);
@@ -160,10 +160,10 @@ export default async function acceptance(page: Page, url: string, errors: string
     await app.button('invert').click();
     assert.equal(await app.simplified.isHidden(), true);
     await app.waitExpansion('R R U');
-    await app.button('simplify').click();
+    await chooseSimplify(page, 'keep rotations');
     await app.waitExpansion('R2 U', app.simplified);
     assert.equal(await app.editor.inputValue(), `$${saved}`);
-    await app.button('simplify').click();
+    await chooseSimplify(page, 'off');
   });
 
   await section('4 edit during playback pauses and resets; invalid input keeps the last cube stale', async () => {
@@ -772,8 +772,8 @@ export default async function acceptance(page: Page, url: string, errors: string
         await app.setAnalytics(false);
         return sig;
       })();
-      await app.button('simplify').click();
-      assert.equal(await app.button('simplify').getAttribute('aria-pressed'), 'true');
+      await chooseSimplify(page, 'keep rotations');
+      assert.equal(await app.button('simplify: keep rotations').getAttribute('aria-pressed'), 'true');
       await app.simplified.waitFor({state: 'visible'});
       const reduced = await app.chips(app.simplified);
       assert.ok(reduced.length < text.split(' ').length, `${text}: something reduced`);
@@ -796,21 +796,37 @@ export default async function acceptance(page: Page, url: string, errors: string
       await page.waitForTimeout(250);
       assert.equal(await app.overlaySignature(), original, `${text}: reduced effect equals the original`);
       await app.setAnalytics(false);
-      await app.button('simplify').click(); // 18
+      await chooseSimplify(page, 'off'); // 18
       assert.equal(await app.simplified.isHidden(), true, 'reduced strip disappears');
       assert.equal(await app.expanded.evaluate(e => e.classList.contains('muted')), false);
       assert.equal(await app.step(), `${total}/${total}`, 'the original resumes control at its end');
       await app.button('Previous turn').click();
       assert.equal(await app.step(), `${String(Number(total) - 1).padStart(2, '0')}/${total}`);
     }
+    await reset(app);
+    await app.type("x U x'");
+    await app.waitExpansion("x U x'");
+    await app.button('Go to end').click();
+    const final = await app.cube.getAttribute('data-cube');
+    await chooseSimplify(page, 'keep rotations');
+    await app.waitExpansion("x U x'", app.simplified);
+    await chooseSimplify(page, 'drop rotations');
+    await app.waitExpansion("F", app.simplified);
+    assert.equal(await app.step(), '01/01');
+    assert.equal(await app.cube.getAttribute('data-cube'), final);
+    await app.button('Previous turn').click();
+    await chooseSimplify(page, 'keep rotations');
+    assert.equal(await app.step(), '00/03');
+    await chooseSimplify(page, 'off');
+
     const named = uniqueName('sm');
     await reset(app);
     await app.name(named, "R R'");
-    await app.button('simplify').click();
+    await chooseSimplify(page, 'keep rotations');
     await app.openLibrary();
     assert.equal(await app.row(named).locator('.notation').textContent(), "R R'");
     await app.tab(named).evaluate(press);
-    await app.button('simplify').click();
+    await chooseSimplify(page, 'off');
   });
 
   await section('19 budgets: typed inline error, stale cube, disabled controls, draft preserved', async () => {
@@ -890,14 +906,14 @@ export default async function acceptance(page: Page, url: string, errors: string
     await pickMirror('left–right');
     await app.button('invert').click();
     await app.waitExpansion("F U' U L", app.simplified);
-    await app.button('simplify').click();
+    await chooseSimplify(page, 'keep rotations');
     await app.waitExpansion('F L', app.simplified);
     assert.equal(await app.simplified.isVisible(), true);
     assert.equal(await app.step(), '00/02');
     // Turn mirror off -> invert + simplify remain active in the transformed row
     await pickMirror('off');
     await app.waitExpansion("F' R'", app.simplified);
-    await app.button('simplify').click();
+    await chooseSimplify(page, 'off');
     await app.waitExpansion("F' U U' R'", app.simplified);
     await app.button('invert').click();
     assert.equal(await app.simplified.isHidden(), true);
