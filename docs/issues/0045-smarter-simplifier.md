@@ -17,7 +17,7 @@ wanted:
     - never commutes a non-rotation move across a rotation just to sort by family index (fixes `UU' RR' L → UU' L RR'`).
     - reduces contiguous rotation runs to a shortest equivalent word (0–2 turns) in the puzzle's legal whole-puzzle rotation group (e.g. `y' x' y' x' → x y`, `x y x y → y' x'`).
     - merges or cancels non-rotation turns across a rotation when conjugating across the rotation combines them with an adjacent turn on the other side (e.g. `L' x y B' → x y B2`, `L' x y B → x y`), iterating to a fixed point.
-    - performs same-axis layer/wide/slice reductions (e.g. `Rw R' → M'`, `R L' M → x`, `Rw L' → x`, `Uw D' → y`), choosing a strictly shorter (or equal-length canonical) exact representation when legal.
+    - performs same-axis layer/wide/slice reductions (e.g. `Rw R' → M'`, `R L' M' → x`, `Rw L' → x`, `Uw D' → y`), choosing a strictly shorter (or equal-length canonical) exact representation when legal.
   - `drop rotations` (`'drop-rotations'`, button reads `simplify: drop rotations`):
     - absorbs intermediate whole-puzzle rotations by conjugating non-rotation turns into the starting frame (`R · m · R⁻¹`), runs full same-axis + layer/wide/slice reductions across the whole sequence, and emits at most one shortest net rotation (0–2 turns) at the end when the net rotation is non-identity.
 - **exact state & legality guarantees across all puzzles**:

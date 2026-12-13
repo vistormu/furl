@@ -10,7 +10,7 @@ bend owns domain logic; the browser uses emitted javascript, with typescript for
 | local/library name binding, scoped resolution and dependency validation | bend |
 | bounded expansion, inversion, sequence effects and exact puzzle state | bend |
 | discrete playback transitions, edit versions and stale-result decisions | bend |
-| algebraic simplification (rotation-aware & layer-aware across all puzzles; basic 3×3×3 laws in bend) | typescript domain (`simplify-generic.ts` / `simplify-legal.ts`) + bend proofs |
+| algebraic simplification (rotation-aware & layer-aware across all puzzles; `bend/simplify/` retained proof-only) | typescript domain (`simplify-generic.ts` / `simplify-legal.ts`) |
 | forms, focus, accessibility, unicode classification and browser event delivery | typescript/platform adapter |
 | meshes, camera, interpolation, selection picking and graphics resources | three.js/typescript renderer |
 | browser persistence and network/storage effects | platform adapters; domain validation remains in bend |
