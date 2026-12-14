@@ -45,7 +45,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
             </div>
           </div>
         </div>
-        <div class="field-row category-row"><label class="field-label" for="ws-category">category</label><input id="ws-category" class="grow" list="ws-categories" placeholder="uncategorized" autocomplete="off" maxlength="60" /><datalist id="ws-categories"></datalist></div>
+        <div class="field-row category-row"><label class="field-label" for="ws-category">category</label><div class="combo grow"><input id="ws-category" role="combobox" aria-expanded="false" aria-controls="ws-categories" aria-autocomplete="list" placeholder="uncategorized" autocomplete="off" maxlength="60" /><ul class="combo-list" id="ws-categories" role="listbox" hidden></ul></div></div>
         <div class="picker" id="workspace-picker" role="dialog" aria-labelledby="picker-title" hidden>
           <div class="picker-head"><span id="picker-title">background color</span><button type="button" class="picker-close" aria-label="Close color picker">×</button></div>
           <div class="picker-body">
@@ -97,13 +97,52 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   const defaultColor = (face: D.StickerFace) => D.hexColor(puzzle.defaultStickerColors[face]!);
   const faceColor = (face: D.StickerFace) => D.resolveStickerColor(face, defaultColor(face), draft.stickerColors);
   const categoryInput = q<HTMLInputElement>('#ws-category');
-  {
-    const list = q<HTMLDataListElement>('#ws-categories');
-    for (const name of existingCategories(loadWorkspaces())) list.append(new Option(name, name));
-    draft.category = normalizeCategory(draft.category);
+  const categoryList = q<HTMLUListElement>('#ws-categories');
+  const known = existingCategories(loadWorkspaces());
+  draft.category = normalizeCategory(draft.category);
+  if (draft.category === undefined) delete draft.category;
+  categoryInput.value = draft.category ?? '';
+  let active = -1;
+  const closeCategories = () => { categoryList.hidden = true; categoryInput.setAttribute('aria-expanded', 'false'); active = -1; };
+  const highlight = (index: number) => {
+    active = index;
+    [...categoryList.children].forEach((li, i) => { li.classList.toggle('active', i === index); li.setAttribute('aria-selected', String(i === index)); });
+  };
+  const pickCategory = (name: string) => {
+    categoryInput.value = name;
+    draft.category = normalizeCategory(name);
     if (draft.category === undefined) delete draft.category;
-    categoryInput.value = draft.category ?? '';
-  }
+    save();
+    closeCategories();
+  };
+  const openCategories = () => {
+    const typed = categoryInput.value.trim().toLowerCase();
+    const matches = known.filter(name => !typed || name.toLowerCase().includes(typed));
+    categoryList.replaceChildren(...matches.map(name => {
+      const li = document.createElement('li');
+      li.setAttribute('role', 'option');
+      li.textContent = name;
+      li.onmousedown = e => { e.preventDefault(); pickCategory(name); };
+      return li;
+    }));
+    active = -1;
+    categoryList.hidden = !matches.length;
+    categoryInput.setAttribute('aria-expanded', String(matches.length > 0));
+  };
+  categoryInput.onfocus = openCategories;
+  categoryInput.onblur = closeCategories;
+  categoryInput.onkeydown = e => {
+    const count = categoryList.children.length;
+    if (e.key === 'Escape') { if (!categoryList.hidden) { e.preventDefault(); e.stopPropagation(); closeCategories(); } return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (categoryList.hidden) openCategories();
+      const n = categoryList.children.length;
+      if (n) highlight(e.key === 'ArrowDown' ? (active + 1) % n : (active - 1 + n) % n);
+      return;
+    }
+    if (e.key === 'Enter' && !categoryList.hidden && active >= 0 && active < count) { e.preventDefault(); pickCategory(categoryList.children[active]!.textContent!); }
+  };
   nameInput.value = draft.name;
   viewSelect.value = draft.defaultView;
 
@@ -166,6 +205,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
     const category = normalizeCategory(categoryInput.value);
     if (category) draft.category = category; else delete draft.category;
     save();
+    openCategories();
   };
   viewSelect.onchange = () => {
     draft.defaultView = viewSelect.value;

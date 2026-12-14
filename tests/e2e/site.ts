@@ -314,15 +314,31 @@ async function collectionCategories(page: Page, url: string, wsPath: string, wor
   assert.equal(await page.locator('.box.collection .grid-actions').getByRole('link', {name: '+ new puzzle', exact: true}).count(), 1);
   // workspace settings: free text, saved on input
   await go(page, url, `${wsPath.slice(1)}/settings`);
-  assert.equal(await category().getAttribute('list'), 'ws-categories');
-  assert.deepEqual(await page.locator('#ws-categories option').evaluateAll(o => o.map(e => (e as HTMLOptionElement).value)), []);
+  await category().focus();
+  assert.equal(await page.locator('#ws-categories').isVisible(), false, 'no suggestions without categories');
   await category().fill('Alpha');
   await go(page, url, 'collection');
   assert.deepEqual(await heads(), ['Alpha', 'uncategorized'], 'a category appears on the fly');
   assert.equal(await section('Alpha').locator('.tile').filter({hasText: workspaceName}).count(), 1);
   // setup suggests existing categories, matches case-insensitively and keeps it on reset defaults
   await go(page, url, 'puzzles/3x3x3/setup');
-  assert.deepEqual(await page.locator('#ws-categories option').evaluateAll(o => o.map(e => (e as HTMLOptionElement).value)), ['Alpha']);
+  await category().focus();
+  const menu = page.locator('#ws-categories');
+  assert.deepEqual(await menu.locator('[role=option]').allTextContents(), ['Alpha']);
+  const anchored = await page.evaluate(() => { const i = document.querySelector('#ws-category')!.getBoundingClientRect(), m = document.querySelector('#ws-categories')!.getBoundingClientRect(); return Math.abs(m.top - i.bottom) <= 1 && Math.abs(m.left - i.left) <= 1 && Math.abs(m.width - i.width) <= 1; });
+  assert.equal(anchored, true, 'the menu sits flush under the input');
+  await page.keyboard.press('Escape');
+  assert.equal(await menu.isVisible(), false);
+  await category().fill('zzz');
+  assert.equal(await menu.isVisible(), false, 'no matches hides the menu');
+  await category().fill('');
+  await menu.locator('[role=option]', {hasText: 'Alpha'}).click();
+  assert.equal(await category().inputValue(), 'Alpha', 'clicking a suggestion selects it');
+  assert.equal(await menu.isVisible(), false);
+  await category().fill('al');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  assert.equal(await category().inputValue(), 'Alpha', 'keyboard selects a suggestion');
   await category().fill('alpha');
   await page.getByLabel('name', {exact: true}).fill('categorised setup');
   await page.getByRole('button', {name: 'create workspace »', exact: true}).click();

@@ -55,6 +55,41 @@ button.danger {
 .box.visitors h2,
 .box.notation h2,
 .box.collection h2,
+.combo {
+  position: relative;
+}
+.combo > input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.combo-list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 15;
+  max-height: 135px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--color-paper);
+  box-shadow: var(--raised), 2px 2px 0 rgba(27, 42, 92, 0.35);
+}
+.combo-list[hidden] {
+  display: none;
+}
+.combo-list li {
+  padding: 4px 8px;
+  overflow-wrap: anywhere;
+  font: 400 12px/16px Arimo, Arial, sans-serif;
+  cursor: pointer;
+}
+.combo-list li:hover,
+.combo-list li.active {
+  background: var(--color-blue);
+  color: #fff;
+}
 .box.collection-category h2 {
   background: var(--sticker-green);
 }
