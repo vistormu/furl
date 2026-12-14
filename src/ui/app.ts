@@ -247,11 +247,13 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     const stop = typeof page === 'function' ? page : page ? () => page.dispose() : undefined;
     if (id !== renderId) { stop?.(); return; } // a newer navigation superseded this one while it mounted
     dispose = stop;
-    if (route.name !== 'guide' || !main.querySelector('.guide-page')) document.title = route.name === 'home' ? 'furl' : `furl: ${route.name}`;
+    if (route.name !== 'guide' || !main.querySelector('.guide-page')) document.title = route.name === 'home' ? 'furl' : `furl: ${route.name === 'appSettings' ? 'settings' : route.name}`;
     root.dataset.ready = 'true';
   }
 
   function go(path: string) {
+    const url = new URL(path, location.origin);
+    if (parseRoute(url.pathname).name === 'agents') path = '/settings' + url.search + url.hash; // canonical before the same-URL check
     if (path === location.pathname + location.search) return;
     history.pushState(null, '', path);
     void render().then(() => window.scrollTo(0, 0));
