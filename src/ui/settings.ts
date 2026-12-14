@@ -372,6 +372,10 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
     else if (e.key === 'Escape' && editing !== null) { e.preventDefault(); stopEdit(); }
   };
   symbolInput.onkeydown = onBarKey;
+  q<HTMLButtonElement>('.legal-move').onkeydown = event => {
+    if (event.key === 'Escape' && event.currentTarget instanceof HTMLButtonElement && event.currentTarget.getAttribute('aria-expanded') === 'true') return;
+    onBarKey(event);
+  };
 
   // ---- colour picker ----------------------------------------------------
   const sv = q('.sv'), hue = q('.hue'), swatch = q('.picker-swatch');

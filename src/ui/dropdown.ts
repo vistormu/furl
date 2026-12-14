@@ -16,7 +16,16 @@ export function mountDropdown(button: HTMLButtonElement, choices: readonly Dropd
   menu.className = 'dropdown-menu'; menu.hidden = true;
   menu.id = `dropdown-${++nextId}`;
   menu.setAttribute('role', 'listbox');
-  menu.setAttribute('aria-label', button.getAttribute('aria-label') ?? 'options');
+  const associatedLabels = [...(button.labels ?? [])];
+  const labelIds = associatedLabels.map((element, index) => {
+    element.id ||= `${menu.id}-label-${index}`;
+    return element.id;
+  });
+  if (labelIds.length) {
+    label.id = `${menu.id}-value`;
+    button.setAttribute('aria-labelledby', [...labelIds, label.id].join(' '));
+    menu.setAttribute('aria-label', associatedLabels.map(element => element.textContent?.trim()).join(' ') + ' options');
+  } else menu.setAttribute('aria-label', button.getAttribute('aria-label') ?? 'options');
   button.setAttribute('aria-haspopup', 'listbox');
   button.setAttribute('aria-controls', menu.id);
   button.setAttribute('aria-expanded', 'false');

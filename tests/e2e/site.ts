@@ -134,8 +134,8 @@ async function puzzlesAndSetup(page: Page, url: string) {
   assert.equal(await page.getByRole('region', {name: 'workspace', exact: true}).count(), 1);
   const name = page.getByLabel('name', {exact: true});
   assert.equal(await name.inputValue(), 'my 3×3×3');
-  assert.equal(await page.getByRole('button', {name: mobile ? 'view' : 'default view', exact: true}).evaluate(e => (e as HTMLButtonElement).value), 'iso-ufr');
-  assert.equal(await page.getByRole('button', {name: mobile ? 'view' : 'default view', exact: true}).locator('span').first().textContent(), 'isometric (UFR)');
+  assert.equal(await page.locator('#ws-view').evaluate(e => (e as HTMLButtonElement).value), 'iso-ufr');
+  assert.equal(await page.locator('#ws-view').locator('span').first().textContent(), 'isometric (UFR)');
   assert.equal(await page.getByTestId('color-trigger').locator('.swatch').evaluate(e => getComputedStyle(e).backgroundColor), rgb('#e7f0fb'));
   assert.equal(await page.getByRole('button', {name: 'create workspace »', exact: true}).count(), 1);
   assert.equal(await page.getByRole('button', {name: 'reset defaults', exact: true}).count(), 0, 'setup has no destructive actions');
@@ -216,7 +216,7 @@ async function puzzlesAndSetup(page: Page, url: string) {
   await picker.getByRole('button', {name: 'preset #efe7d2', exact: true}).click();
   await picker.getByRole('button', {name: 'Close color picker', exact: true}).click();
   assert.equal(await picker.isHidden(), true);
-  await chooseDropdown(page.getByRole('button', {name: mobile ? 'view' : 'default view', exact: true}), 'front');
+  await chooseDropdown(page.locator('#ws-view'), 'front');
 
   const workspaceName = `wide-${suffix()}`;
   await name.fill(workspaceName);
@@ -392,13 +392,13 @@ async function settingsPage(page: Page, url: string, wsPath: string, workspaceNa
   assert.equal(await page.getByRole('button', {name: 'delete workspace', exact: true}).count(), 1);
   assert.equal(await page.getByLabel('name', {exact: true}).inputValue(), workspaceName);
   assert.equal(await page.getByTestId('primitive-preview').evaluate(e => getComputedStyle(e).backgroundColor), rgb('#efe7d2'));
-  assert.equal(await page.getByRole('button', {name: mobile ? 'view' : 'default view', exact: true}).evaluate(e => (e as HTMLButtonElement).value), 'front');
+  assert.equal(await page.locator('#ws-view').evaluate(e => (e as HTMLButtonElement).value), 'front');
   assert.deepEqual((await page.locator('.prim-row .sym').allTextContents()).slice(-2), ['flip', 'top'], 'custom primitives persisted');
 
   // every change saves immediately
   const renamed = `${workspaceName}-x`;
   await page.getByLabel('name', {exact: true}).fill(renamed);
-  await chooseDropdown(page.getByRole('button', {name: mobile ? 'view' : 'default view', exact: true}), 'iso-dbl');
+  await chooseDropdown(page.locator('#ws-view'), 'iso-dbl');
   await page.getByTestId('color-trigger').click();
   await page.getByRole('button', {name: 'preset #e9e7fa', exact: true}).click();
   await page.getByRole('button', {name: 'Close color picker', exact: true}).click();
@@ -414,7 +414,7 @@ async function settingsPage(page: Page, url: string, wsPath: string, workspaceNa
   await ready(page);
   await page.locator('.prim-row').first().waitFor();
   assert.equal(await page.getByLabel('name', {exact: true}).inputValue(), renamed, 'name saved');
-  assert.equal(await page.getByRole('button', {name: mobile ? 'view' : 'default view', exact: true}).evaluate(e => (e as HTMLButtonElement).value), 'iso-dbl', 'default view saved');
+  assert.equal(await page.locator('#ws-view').evaluate(e => (e as HTMLButtonElement).value), 'iso-dbl', 'default view saved');
   assert.equal(await page.getByTestId('color-trigger').locator('.swatch').evaluate(e => getComputedStyle(e).backgroundColor), rgb('#e9e7fa'), 'background saved');
   assert.deepEqual((await page.locator('.prim-row .sym').allTextContents()).slice(-1), ['flip'], 'removed primitive saved');
 
@@ -496,7 +496,7 @@ async function kebabCase(page: Page, url: string) {
 const cubeOf = async (locator: Locator) => JSON.parse((await locator.getAttribute('data-cube'))!);
 const after = (...moves: D.Move[]) => JSON.parse(JSON.stringify(D.applyMoves(D.SOLVED_3X3, moves)));
 const turn = (family: string, amount = 1, reversed = false): D.Move => ({family: D.CUBE_3X3_FAMILIES.indexOf(family as never), amount, reversed});
-const viewSelect = (page: Page) => page.getByRole('button', {name: isMobile(page) ? 'view' : 'default view', exact: true});
+const viewSelect = (page: Page) => page.locator('#ws-view');
 const luminance = (rgbText: string) => {
   const [r, g, b] = rgbText.match(/\d+/g)!.slice(0, 3).map(n => { const c = Number(n) / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }) as [number, number, number];
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -554,6 +554,13 @@ async function primitivePreviewAndEditing(page: Page, url: string) {
   assert.equal(await symbol.inputValue(), 'U');
   assert.equal(await legal.evaluate(e => (e as HTMLButtonElement).value), 'U');
   assert.equal(await save.count(), 1, 'the add button becomes save');
+  await legal.click();
+  await page.keyboard.press('Escape');
+  assert.equal(await legal.getAttribute('aria-expanded'), 'false');
+  assert.equal(await save.count(), 1, 'escape closes the menu and keeps editing');
+  await legal.press('Escape');
+  assert.equal(await save.count(), 0, 'escape on the closed legal move trigger cancels editing');
+  await page.getByRole('button', {name: 'Edit primitive U', exact: true}).click();
   await symbol.fill('R');
   await save.click();
   assert.equal(await errorBanner(page).locator('.notice-text').textContent(), '■ R is already a primitive', 'duplicates are refused in the error banner');
