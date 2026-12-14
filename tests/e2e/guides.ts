@@ -50,6 +50,47 @@ export default async function guides(page: Page, url: string, errors: string[], 
   await app.name('Sune', sune);
   await until('saved Sune reaches SQLite', () => serverEntry(server, 'Sune'), entry => entry?.expression === sune);
 
+  // regression 0046: sticker labels survive workspace -> guide -> workspace and a reload
+  const stickerLabel = page.getByRole('textbox', {name: 'Sticker label', exact: true});
+  const paperPixels = () => page.evaluate(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>('[data-furl="flat"]');
+    if (!canvas) return 0;
+    const copy = document.createElement('canvas');
+    copy.width = canvas.width;
+    copy.height = canvas.height;
+    const ctx = copy.getContext('2d')!;
+    ctx.drawImage(canvas, 0, 0);
+    const d = ctx.getImageData(0, 0, copy.width, copy.height).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3]! > 250 && Math.abs(d[i]! - 247) < 8 && Math.abs(d[i + 1]! - 242) < 8 && Math.abs(d[i + 2]! - 228) < 8) n++;
+    return n;
+  });
+  const cubeShot = async () => { await app.cube.scrollIntoViewIfNeeded(); return app.cube.locator('canvas').screenshot(); };
+  const deselect = async () => {
+    await app.cube.click({position: {x: 4, y: 4}});
+    await until('selection cleared', () => page.getByTestId('piece-swatches').getAttribute('data-sticker-id'), v => v === null);
+  };
+  const bare = await paperPixels();
+  const bareShot = await cubeShot();
+  const stickerId = await app.pickCubeSticker();
+  await stickerLabel.fill('alpha');
+  assert.equal(await stickerLabel.inputValue(), 'α');
+  const storedLabels = () => page.evaluate(id => localStorage.getItem('furl:sticker-labels:' + id), workspaceId);
+  await until('label persisted', storedLabels, v => v !== null && JSON.parse(v)[stickerId] === 'α');
+  await until('label patch on the net', paperPixels, n => n > bare + 20);
+  await deselect();
+  const labelledShot = await cubeShot();
+  assert.ok(!labelledShot.equals(bareShot), 'the label is drawn on the cube');
+  // labels are drawn on mount, before any sticker is selected
+  const drawnOnMount = async (what: string) => {
+    await until(`${what}: label patch on the net`, paperPixels, n => n > bare + 20);
+    await until(`${what}: label drawn on the cube`, cubeShot, shot => shot.equals(labelledShot));
+    assert.equal(await stickerLabel.isDisabled(), true);
+    assert.equal(await app.pickCubeSticker(), stickerId);
+    await until(`${what}: label in the input`, () => stickerLabel.inputValue(), v => v === 'α');
+    await deselect();
+  };
+
   const nav = page.getByRole('navigation', {name: 'Main navigation'});
   const guidesLink = nav.getByRole('link', {name: 'guides', exact: true});
   await guidesLink.click();
@@ -186,6 +227,18 @@ export default async function guides(page: Page, url: string, errors: string[], 
   const row = async () => (await furlOp(server, ['list', 'guides'])).find((guide: {id: string}) => guide.id === guideId);
   await until('guide body reaches SQLite', row, value => value?.guide?.body === body);
   assert.equal((await row()).guide.workspaceId, workspaceId);
+  await page.getByRole('link', {name: /^« /}).click();
+  await page.waitForURL(u => u.pathname === workspacePath);
+  await drawnOnMount('after the guide');
+  await page.reload(NAV);
+  await drawnOnMount('after reload');
+  await app.pickCubeSticker();
+  await stickerLabel.fill('');
+  await until('empty label clears storage', storedLabels, v => v === null);
+  await deselect();
+  await until('cleared label leaves the cube', cubeShot, shot => shot.equals(bareShot));
+  await guidesLink.click();
+  await page.locator(`main a[href="${guidePath}"]`).click();
   await page.reload(NAV);
   await page.getByRole('heading', {name: 'Sune guide', exact: true}).waitFor();
   assert.equal(await app.tab('read').getAttribute('aria-selected'), 'true');

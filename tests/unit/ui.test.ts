@@ -10,6 +10,7 @@ import {
   referenceAlias,
   escapeHtml,
 } from "../../src/ui/helpers.ts";
+import { loadStickerLabels, saveStickerLabels } from "../../src/ui/workspace.ts";
 import { createBanner } from "../../src/ui/undo.ts";
 import type { SequenceErrorCode } from "../../src/domain/index.ts";
 import type { Entry } from "../../src/storage/index.ts";
@@ -162,5 +163,61 @@ describe("generic notice banner", () => {
     } finally {
       restore();
     }
+  });
+});
+
+describe("sticker label persistence", () => {
+  const memory = () => {
+    const m = new Map<string, string>();
+    return {getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k), m};
+  };
+  test("round-trips labels per workspace without leaking", () => {
+    const s = memory();
+    saveStickerLabels("w1", new Map([["a/U", "α"]]), s);
+    saveStickerLabels("w2", new Map([["b/R", "β"]]), s);
+    expect([...loadStickerLabels("w1", s)]).toEqual([["a/U", "α"]]);
+    expect([...loadStickerLabels("w2", s)]).toEqual([["b/R", "β"]]);
+    expect(loadStickerLabels("w3", s).size).toBe(0);
+  });
+  test("removes the key when emptied", () => {
+    const s = memory();
+    saveStickerLabels("w1", new Map([["a/U", "α"]]), s);
+    saveStickerLabels("w1", new Map(), s);
+    expect(s.m.size).toBe(0);
+    expect(loadStickerLabels("w1", s).size).toBe(0);
+  });
+  test("ignores corrupt storage", () => {
+    expect(loadStickerLabels("w1", {getItem: () => "{nope"}).size).toBe(0);
+  });
+  test("a throwing localStorage getter does not abort load or save", () => {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", {configurable: true, get() { throw new Error("denied"); }});
+    try {
+      saveStickerLabels("wg", new Map([["a/U", "δ"]]));
+      expect(loadStickerLabels("wg").get("a/U")).toBe("δ");
+      saveStickerLabels("wg", new Map());
+      expect(loadStickerLabels("wg").size).toBe(0);
+    } finally {
+      if (saved) Object.defineProperty(globalThis, "localStorage", saved);
+      else Reflect.deleteProperty(globalThis, "localStorage");
+    }
+  });
+  test("storage that throws on every access falls back to memory", () => {
+    const broken = {getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("full"); }, removeItem: () => { throw new Error("denied"); }};
+    saveStickerLabels("wm", new Map([["a/U", "γ"]]), broken);
+    expect(loadStickerLabels("wm", broken).get("a/U")).toBe("γ");
+    saveStickerLabels("wm", new Map(), broken);
+    expect(loadStickerLabels("wm", broken).size).toBe(0);
+  });
+  test("readable storage that rejects writes keeps edits and cleared labels", () => {
+    const s = memory();
+    saveStickerLabels("wr", new Map([["a/U", "α"]]), s);
+    const readOnly = {getItem: s.getItem, setItem: () => { throw new Error("quota"); }, removeItem: () => { throw new Error("denied"); }};
+    saveStickerLabels("wr", new Map([["a/U", "β"], ["b/R", "γ"]]), readOnly);
+    expect([...loadStickerLabels("wr", readOnly)]).toEqual([["a/U", "β"], ["b/R", "γ"]]);
+    saveStickerLabels("wr", new Map(), readOnly);
+    expect(loadStickerLabels("wr", readOnly).size).toBe(0); // the stale stored value does not come back
+    saveStickerLabels("wr", new Map([["c/L", "δ"]]), s); // a later successful write is authoritative again
+    expect([...loadStickerLabels("wr", s)]).toEqual([["c/L", "δ"]]);
   });
 });
