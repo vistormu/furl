@@ -1,6 +1,6 @@
 # cube viewers need a reset view button in the center of the d-pad
 
-status: open
+status: done
 
 the arrow controls in the cube viewers have no reset view button.
 
