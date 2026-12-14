@@ -36,7 +36,7 @@ the browser applies changes, retires completed ops and writes the new checkpoint
 
 ## terminal and backups
 
-use `furl op [--db <path>] list [records|workspaces|guides]`, `get <table> <id>`, `put <table> <id> <json|->` or `del <table> <id>`. the database path comes from `--db`, then `FURL_DB`, then `/data/furl.db`. a put takes the same complete payload as sync, including the matching row id. `-` reads json from stdin. list and get show live rows. writes use the sync transaction and appear at the next client sync. successful output is json.
+use `furl op [--db <path>] list [records|workspaces|guides|guide_assets]`, `get <table> <id>`, `put <table> <id> <json|->` or `del <table> <id>`. the database path comes from `--db`, then `FURL_DB`, then `/data/furl.db`. a put takes the same complete payload as sync, including the matching row id. `-` reads json from stdin. list and get show live rows. writes use the sync transaction and appear at the next client sync. successful output is json.
 
 sqlite uses wal and full synchronization. `VACUUM INTO` makes a consistent backup of both tables and the operation receipts. restore can discard writes that clients have already acknowledged, and `furl restore` gives the restored database a new epoch. see [deploy](runbooks/deploy.md), [backup](runbooks/backup.md) and [restore](runbooks/restore.md).
 
