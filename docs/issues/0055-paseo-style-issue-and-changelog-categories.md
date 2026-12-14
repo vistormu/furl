@@ -1,6 +1,7 @@
 # issue and changelog categories should use add, improve, change and fix
 
-status: open
+status: done
+category: change
 
 issues and changelog entries do not use a single consistent set of categories.
 

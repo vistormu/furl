@@ -1,6 +1,7 @@
 # collection tab puts all workspaces in one flat window without user categories
 
 status: done
+category: add
 
 the `collection` tab shows all workspaces inside a single `collection` window with no way to group them.
 

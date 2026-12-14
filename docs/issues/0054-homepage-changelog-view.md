@@ -1,6 +1,7 @@
 # homepage has no changelog view for past releases
 
-status: open
+status: done
+category: add
 
 the marketing homepage only displays a short `news` window for a single release and offers no way to browse the full changelog.
 

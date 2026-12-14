@@ -3,6 +3,7 @@ import {chooseDropdown} from './dropdown.mts';
 import {strict as assert} from 'node:assert';
 import type {Browser, Locator, Page} from 'playwright';
 import * as D from '../../src/domain/index.ts';
+import {changelogHeadings, loadChangelog} from '../../src/domain/changelog.ts';
 import {App, chooseSimplify, NAV, deleteEntry, furlOp, isMobile, putEntry, ready, serverWorkspaces, settledPose, suffix, until, type Server} from './kit.mts';
 
 const rgb = (hex: string) => `rgb(${[1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
@@ -76,6 +77,55 @@ async function homePage(page: Page, url: string) {
   await page.goBack();
   await page.waitForURL(u => u.pathname === '/');
   assert.equal(await page.getByRole('heading', {level: 1}).count(), 1);
+}
+
+async function homeChangelog(page: Page, url: string) {
+  const releases = loadChangelog();
+  const portal = page.locator('.portal-main');
+  const changelog = portal.getByRole('region', {name: 'changelog'});
+  const news = page.getByRole('region', {name: 'news'});
+  const sidebar = page.locator('.portal-side');
+  const showOverview = async () => {
+    await portal.getByRole('heading', {name: 'what furl does'}).waitFor();
+    assert.equal(await portal.getByRole('heading', {name: 'sequence notation'}).count(), 1);
+    assert.equal(await changelog.count(), 0);
+    assert.equal(await sidebar.getByRole('button', {name: 'see more'}).getAttribute('aria-expanded'), 'false');
+  };
+  await go(page, url, '');
+  const latest = releases[0]!;
+  assert.equal(await news.locator('.news-title').textContent(), `${latest.version} (${latest.date})`);
+  assert.equal(await news.locator('.news-summary').textContent(), latest.summary);
+  const preview = page.getByTestId('home-preview');
+  await preview.evaluate(e => e.setAttribute('data-changelog-test', 'mounted'));
+  await sidebar.getByRole('button', {name: 'see more'}).click();
+  await page.waitForURL(/\/#changelog$/);
+  await changelog.waitFor();
+  assert.equal(await portal.getByRole('heading', {name: 'what furl does'}).count(), 0);
+  assert.equal(await portal.getByRole('heading', {name: 'sequence notation'}).count(), 0);
+  assert.equal(await preview.getAttribute('data-changelog-test'), 'mounted');
+  assert.deepEqual(await changelog.getByRole('heading', {level: 3}).allTextContents(),
+    releases.map(r => `${r.version} (${r.date})`));
+  for (const name of changelogHeadings) {
+    assert.ok(await changelog.getByRole('heading', {name, exact: true, level: 4}).count(), name);
+  }
+  assert.equal(await sidebar.getByRole('button', {name: 'back'}).getAttribute('aria-expanded'), 'true');
+  await page.goBack();
+  await showOverview();
+  assert.equal(await preview.getAttribute('data-changelog-test'), 'mounted');
+  await page.goForward();
+  await changelog.waitFor();
+  await page.reload(NAV);
+  await ready(page);
+  await changelog.waitFor();
+  await changelog.getByRole('button', {name: 'back'}).click();
+  await page.waitForURL(u => !u.hash);
+  await showOverview();
+
+  await go(page, url, '?from=site#changelog');
+  await changelog.waitFor();
+  await sidebar.getByRole('button', {name: 'back'}).click();
+  await page.waitForURL(u => u.search === '?from=site' && !u.hash);
+  await showOverview();
 }
 
 async function visitors(page: Page, url: string) {
@@ -766,6 +816,7 @@ async function domino3x3x2(page: Page, url: string) {
 
 export default async function site(page: Page, url: string, errors: string[], server: Server) {
   await homePage(page, url);
+  await homeChangelog(page, url);
   await visitors(page, url);
   await phoneInputs(page, url);
   await kebabCase(page, url);

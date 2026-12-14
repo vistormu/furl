@@ -1,6 +1,7 @@
 # smarter algebraic simplifier with rotation modes
 
 status: done
+category: improve
 
 the current simplifier (`simplifyWithSpec` / `bend/simplify/simplify.bend`) only merges adjacent same-family turns mod order and commutes contiguous same-axis turns sorted by internal family index. on sequences with whole-puzzle rotations (such as `pocket-cube` macros using `RR`/`UU`/`FF`), this produces three problems:
 
