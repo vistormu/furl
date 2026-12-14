@@ -1,5 +1,5 @@
 import * as D from '../domain/index.ts';
-import {addCategory, isReservedCategory, listCategories, sameCategory, loadWorkspaces, loadGuides, moveCategory, putWorkspace, removeCategory, renameCategory, saveCategoryList, type Workspace, loadGuideDrafts, createGuide, guideTitleFromBody} from '../storage/index.ts';
+import {existingCategories, sameCategory, loadWorkspaces, loadGuides, type Workspace, loadGuideDrafts, createGuide, guideTitleFromBody} from '../storage/index.ts';
 import type {Page, PageContext} from './app.ts';
 import {GITHUB_URL} from './links.ts';
 import {version} from '../../package.json';
@@ -154,30 +154,11 @@ export function mountPuzzles(ctx: PageContext): Page {
 }
 
 export function mountCollection(ctx: PageContext): Page {
-  let alive = true;
-  let renaming: string | null = null;
-  let notice = '';
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') => {
     const e = document.createElement(tag);
     if (className) e.className = className;
     if (text) e.textContent = text;
     return e;
-  };
-  const button = (label: string, onclick: () => void, aria = '') => {
-    const b = el('button', '', label);
-    b.type = 'button';
-    if (aria) b.setAttribute('aria-label', aria);
-    b.onclick = onclick;
-    return b;
-  };
-  const setCategory = (workspace: Workspace, category: string | undefined) => {
-    const next = {...workspace};
-    if (category) next.category = category; else delete next.category;
-    return putWorkspace(next);
-  };
-  /** Workspace writes go first; the category list is only saved once they all committed. */
-  const commit = (writes: Promise<unknown>[], list: string[]) => {
-    void Promise.all(writes).then(() => saveCategoryList(list), () => { notice = 'could not save, try again'; }).finally(() => { if (alive) render(); });
   };
 
   const tile = (workspace: Workspace) => {
@@ -193,120 +174,36 @@ export function mountCollection(ctx: PageContext): Page {
     return link;
   };
 
-  const windowOf = (title: string, className: string, list: Workspace[]) => {
+  const newPuzzle = () => {
+    const actions = el('div', 'grid-actions');
+    const link = el('a', 'btn', '+ new puzzle');
+    link.href = '/puzzles';
+    link.dataset.link = '';
+    actions.append(link);
+    return actions;
+  };
+
+  const windowOf = (title: string, className: string, list: Workspace[], withActions = false) => {
     const section = el('section', `box ${className}`);
     section.setAttribute('aria-label', title);
     const body = el('div', 'box-body');
     const grid = el('div', 'grid');
     for (const w of list) grid.append(tile(w));
     body.append(grid);
+    if (withActions) body.append(newPuzzle());
     section.append(el('h2', '', title), body);
     return section;
   };
 
-  const categoriesBox = (categories: string[], workspaces: Workspace[]) => {
-    const section = el('section', 'box categories-box');
-    section.setAttribute('aria-label', 'categories');
-    const body = el('div', 'box-body');
-    section.append(el('h2', '', 'categories'), body);
-    if (categories.length) {
-      const well = el('div', 'prim-tablewell');
-      const list = el('div', 'category-list');
-      categories.forEach((name, index) => {
-        const row = el('div', 'category-item');
-        const own = workspaces.filter(w => sameCategory(w.category, name));
-        const actions = el('span', 'row-actions');
-        if (renaming === name) {
-          const form = el('form', 'category-rename');
-          const input = el('input');
-          input.value = name;
-          input.maxLength = 60;
-          input.autocomplete = 'off';
-          input.setAttribute('aria-label', `rename ${name}`);
-          const save = el('button', '', 'save');
-          save.type = 'submit';
-          form.onsubmit = e => {
-            e.preventDefault();
-            const to = input.value.trim();
-            if (to === name) { renaming = null; render(); return; }
-            const next = renameCategory(categories, name, to);
-            if (next.join('\n') === categories.join('\n')) { notice = 'that name is empty, reserved or already used'; render(); return; }
-            notice = '';
-            renaming = null;
-            commit(own.map(w => setCategory(w, to)), next);
-          };
-          form.append(input, save, button('cancel', () => { renaming = null; notice = ''; render(); }));
-          row.append(form);
-          list.append(row);
-          queueMicrotask(() => input.focus());
-          return;
-        }
-        const up = button('▲', () => { saveCategoryList(moveCategory(categories, name, -1)); render(); }, `move ${name} up`);
-        const down = button('▼', () => { saveCategoryList(moveCategory(categories, name, 1)); render(); }, `move ${name} down`);
-        up.disabled = index === 0;
-        down.disabled = index === categories.length - 1;
-        const del = button('×', () => { commit(own.map(w => setCategory(w, undefined)), removeCategory(categories, name)); }, `delete ${name}`);
-        del.classList.add('danger');
-        actions.append(up, down, button('rename', () => { renaming = name; notice = ''; render(); }, `rename ${name}`), del);
-        row.append(el('span', 'category-name', name), actions);
-        list.append(row);
-      });
-      well.append(list);
-      body.append(well);
-    }
-    const form = el('form', 'prim-add category-add');
-    const input = el('input');
-    input.placeholder = 'new category';
-    input.maxLength = 60;
-    input.autocomplete = 'off';
-    input.setAttribute('aria-label', 'new category name');
-    const add = el('button', '', '+ add');
-    add.type = 'submit';
-    form.append(input, add);
-    form.onsubmit = e => {
-      e.preventDefault();
-      const next = addCategory(categories, input.value);
-      if (next.length === categories.length) { notice = !input.value.trim() ? 'enter a category name' : isReservedCategory(input.value) ? 'uncategorized is reserved' : 'that category already exists'; render(); return; }
-      saveCategoryList(next);
-      notice = '';
-      render();
-    };
-    body.append(form);
-    if (notice) {
-      const status = el('p', 'category-status', notice);
-      status.setAttribute('role', 'status');
-      body.append(status);
-    }
-    return section;
-  };
-
-  const render = () => {
-    const workspaces = loadWorkspaces();
-    const categories = listCategories(workspaces);
-    if (renaming && !categories.includes(renaming)) renaming = null;
-    ctx.root.replaceChildren();
-
-    if (!categories.length) {
-      ctx.root.append(windowOf('collection', 'collection', workspaces));
-    } else {
-      for (const name of categories) {
-        const list = workspaces.filter(w => sameCategory(w.category, name));
-        if (list.length) ctx.root.append(windowOf(name, 'collection-category', list));
-      }
-      const rest = workspaces.filter(w => !w.category || isReservedCategory(w.category) || !categories.some(name => sameCategory(w.category, name)));
-      if (rest.length) ctx.root.append(windowOf('uncategorized', 'collection-category', rest));
-    }
-
-    const actions = el('div', 'grid-actions');
-    const newPuzzle = el('a', 'btn', '+ new puzzle');
-    newPuzzle.href = '/puzzles';
-    newPuzzle.dataset.link = '';
-    actions.append(newPuzzle);
-    ctx.root.append(actions, categoriesBox(categories, workspaces));
-  };
-
-  render();
-  return () => { alive = false; };
+  const workspaces = loadWorkspaces();
+  if (!workspaces.some(w => w.category)) {
+    ctx.root.append(windowOf('collection', 'collection', workspaces, true));
+  } else {
+    for (const name of existingCategories(workspaces)) ctx.root.append(windowOf(name, 'collection-category', workspaces.filter(w => sameCategory(w.category, name))));
+    const rest = workspaces.filter(w => !w.category);
+    if (rest.length) ctx.root.append(windowOf('uncategorized', 'collection-category', rest));
+    ctx.root.append(newPuzzle());
+  }
 }
 
 export function mountNotFound(ctx: PageContext): Page {

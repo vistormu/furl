@@ -1,6 +1,6 @@
 import * as D from '../domain/index.ts';
 import type {CameraStep} from '../renderer/index.ts';
-import {createWorkspace, deleteWorkspace, isReservedCategory, listCategories, sameCategory, loadWorkspaces, putWorkspace, restoreWorkspace, type Workspace} from '../storage/index.ts';
+import {createWorkspace, deleteWorkspace, existingCategories, loadWorkspaces, normalizeCategory, putWorkspace, restoreWorkspace, type Workspace} from '../storage/index.ts';
 import type {Page, PageContext} from './app.ts';
 import {hexToHsv, hsvToHex, isHex, PRESET_BACKGROUNDS, type Hsv} from './colors.ts';
 
@@ -45,7 +45,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
             </div>
           </div>
         </div>
-        <div class="field-row category-row"><label class="field-label" for="ws-category">category</label><select id="ws-category" class="select grow"></select></div>
+        <div class="field-row category-row"><label class="field-label" for="ws-category">category</label><input id="ws-category" class="grow" list="ws-categories" placeholder="uncategorized" autocomplete="off" maxlength="60" /><datalist id="ws-categories"></datalist></div>
         <div class="picker" id="workspace-picker" role="dialog" aria-labelledby="picker-title" hidden>
           <div class="picker-head"><span id="picker-title">background color</span><button type="button" class="picker-close" aria-label="Close color picker">×</button></div>
           <div class="picker-body">
@@ -96,13 +96,13 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   const faceButtons = D.STICKER_FACES.map(face => ({face, button: q<HTMLButtonElement>(`[data-face="${face}"]`)}));
   const defaultColor = (face: D.StickerFace) => D.hexColor(puzzle.defaultStickerColors[face]!);
   const faceColor = (face: D.StickerFace) => D.resolveStickerColor(face, defaultColor(face), draft.stickerColors);
-  const categorySelect = q<HTMLSelectElement>('#ws-category');
+  const categoryInput = q<HTMLInputElement>('#ws-category');
   {
-    const names = listCategories(loadWorkspaces());
-    const current = names.find(c => sameCategory(c, draft.category));
-    if (draft.category) { if (current) draft.category = current; else if (isReservedCategory(draft.category)) delete draft.category; else names.push(draft.category); }
-    categorySelect.append(new Option('uncategorized', ''), ...names.map(c => new Option(c, c)));
-    categorySelect.value = draft.category ?? '';
+    const list = q<HTMLDataListElement>('#ws-categories');
+    for (const name of existingCategories(loadWorkspaces())) list.append(new Option(name, name));
+    draft.category = normalizeCategory(draft.category);
+    if (draft.category === undefined) delete draft.category;
+    categoryInput.value = draft.category ?? '';
   }
   nameInput.value = draft.name;
   viewSelect.value = draft.defaultView;
@@ -162,8 +162,9 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   nameInput.onblur = () => {
     if (!nameInput.value.trim()) { nameInput.value = draft.name = puzzle.defaultWorkspaceName; save(); }
   };
-  categorySelect.onchange = () => {
-    if (categorySelect.value) draft.category = categorySelect.value; else delete draft.category;
+  categoryInput.oninput = () => {
+    const category = normalizeCategory(categoryInput.value);
+    if (category) draft.category = category; else delete draft.category;
     save();
   };
   viewSelect.onchange = () => {

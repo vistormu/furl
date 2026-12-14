@@ -306,102 +306,58 @@ async function collection(page: Page, url: string, workspaceName: string) {
 async function collectionCategories(page: Page, url: string, wsPath: string, workspaceName: string) {
   const heads = () => page.locator('.box.collection h2, .box.collection-category h2').allTextContents();
   const section = (name: string) => page.locator('.box.collection-category, .box.collection').filter({has: page.locator('h2', {hasText: new RegExp(`^${name}$`)})});
-  const tileIn = (name: string) => section(name).locator('.tile').filter({hasText: workspaceName});
   const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  const box = page.locator('.categories-box');
-  const names = () => box.locator('.category-name').allTextContents();
-  const addCategory = async (name: string) => {
-    await box.getByLabel('new category name').fill(name);
-    await box.getByRole('button', {name: '+ add', exact: true}).click();
-  };
-  const actionsTop = () => page.locator('.grid-actions').evaluate(e => Math.round(e.getBoundingClientRect().height));
-  const noControlsInBanners = async () => assert.equal(await page.locator('.box h2 button, .box h2 input, .box h2 select, .box h2 a').count(), 0, 'banners are pure text');
+  const category = () => page.getByLabel('category', {exact: true});
   await go(page, url, 'collection');
-  assert.deepEqual(await heads(), ['collection'], 'no custom categories keeps the single window');
-  assert.equal(await box.locator('.category-item').count(), 0, 'no filler rows without categories');
-  assert.equal(await page.getByRole('button', {name: 'organize'}).count(), 0);
-  assert.equal(await page.locator('select.tile-category, .tile-cell').count(), 0);
-  const newPuzzle = page.getByRole('link', {name: '+ new puzzle', exact: true});
-  const place = async () => newPuzzle.evaluate(e => ({inBox: !!e.closest('.box'), parent: e.parentElement!.className}));
-  const first = await place();
-  assert.equal(first.inBox, false);
-  await noControlsInBanners();
-  await addCategory('alpha');
-  await addCategory('beta');
-  assert.deepEqual(await names(), ['alpha', 'beta']);
-  assert.deepEqual(await place(), first, '+ new puzzle keeps its place with categories');
-  assert.deepEqual(await heads(), ['uncategorized'], 'empty categories draw no window');
-  assert.equal(await tileIn('uncategorized').count(), 1);
-  await noControlsInBanners();
-  assert.equal(await box.getByRole('button', {name: 'move alpha up'}).isDisabled(), true);
-  assert.equal(await box.getByRole('button', {name: 'move beta down'}).isDisabled(), true);
-  await addCategory('UnCategorized');
-  assert.deepEqual(await names(), ['alpha', 'beta'], 'uncategorized is reserved');
-  await addCategory('ALPHA');
-  assert.deepEqual(await names(), ['alpha', 'beta'], 'names compare case-insensitively');
-  const long = 'm'.repeat(60);
-  await addCategory(long);
-  assert.equal(await overflow() <= 0, true, 'a 60-character category name does not overflow');
-  const wide = page.viewportSize()!;
-  await page.setViewportSize({width: 390, height: 844});
-  assert.equal(await overflow() <= 0, true, 'a 60-character category name does not overflow at 390px');
-  await page.setViewportSize(wide);
-  await box.getByRole('button', {name: `delete ${long}`}).click();
-  await until('long category deleted', names, n => n.join() === 'alpha,beta');
-  // assign through workspace settings
+  assert.deepEqual(await heads(), ['collection'], 'no categories keeps the single window');
+  assert.equal(await page.locator('.categories-box').count(), 0, 'there is no categories box');
+  assert.equal(await page.locator('.box.collection .grid-actions').getByRole('link', {name: '+ new puzzle', exact: true}).count(), 1);
+  // workspace settings: free text, saved on input
   await go(page, url, `${wsPath.slice(1)}/settings`);
-  const select = page.getByLabel('category', {exact: true});
-  assert.deepEqual(await select.locator('option').allTextContents(), ['uncategorized', 'alpha', 'beta']);
-  await select.selectOption('alpha');
+  assert.equal(await category().getAttribute('list'), 'ws-categories');
+  assert.deepEqual(await page.locator('#ws-categories option').evaluateAll(o => o.map(e => (e as HTMLOptionElement).value)), []);
+  await category().fill('Alpha');
   await go(page, url, 'collection');
-  assert.deepEqual(await heads(), ['alpha', 'uncategorized']);
-  assert.equal(await tileIn('alpha').count(), 1);
-  await noControlsInBanners();
-  assert.equal(await actionsTop() > 0, true);
-  // reorder
-  await box.getByRole('button', {name: 'move beta up'}).click();
-  assert.deepEqual(await names(), ['beta', 'alpha']);
-  // rename
-  await box.getByRole('button', {name: 'rename alpha'}).click();
-  await box.getByLabel('rename alpha').fill('gamma');
-  await box.getByRole('button', {name: 'cancel', exact: true}).click();
-  assert.deepEqual(await names(), ['beta', 'alpha'], 'cancel keeps the name');
-  await box.getByRole('button', {name: 'rename alpha'}).click();
-  await box.getByLabel('rename alpha').fill('gamma');
-  await box.getByRole('button', {name: 'save', exact: true}).click();
-  await until('rename committed', names, n => n.join() === 'beta,gamma');
-  assert.deepEqual(await heads(), ['gamma', 'uncategorized']);
-  assert.equal(await tileIn('gamma').count(), 1, 'rename moves the workspaces with the category');
-  assert.equal(await overflow() <= 0, true, 'no horizontal overflow with categories');
-  // reload keeps categories and the assignment
-  await go(page, url, 'collection');
-  assert.deepEqual(await names(), ['beta', 'gamma']);
-  assert.equal(await tileIn('gamma').count(), 1);
-  // setup assigns a category, and reset defaults keeps it
+  assert.deepEqual(await heads(), ['Alpha', 'uncategorized'], 'a category appears on the fly');
+  assert.equal(await section('Alpha').locator('.tile').filter({hasText: workspaceName}).count(), 1);
+  // setup suggests existing categories, matches case-insensitively and keeps it on reset defaults
   await go(page, url, 'puzzles/3x3x3/setup');
-  await page.getByLabel('category', {exact: true}).selectOption('gamma');
+  assert.deepEqual(await page.locator('#ws-categories option').evaluateAll(o => o.map(e => (e as HTMLOptionElement).value)), ['Alpha']);
+  await category().fill('alpha');
   await page.getByLabel('name', {exact: true}).fill('categorised setup');
   await page.getByRole('button', {name: 'create workspace »', exact: true}).click();
   await page.locator('.sequences').waitFor();
   await page.locator('.breadcrumb').getByRole('link', {name: 'settings', exact: true}).click();
   await page.getByRole('button', {name: 'reset defaults', exact: true}).click();
-  assert.equal(await page.getByLabel('category', {exact: true}).inputValue(), 'gamma');
+  assert.equal(await category().inputValue(), 'alpha');
   await go(page, url, 'collection');
-  assert.equal(await section('gamma').locator('.tile').filter({hasText: 'categorised setup'}).count(), 1);
+  assert.deepEqual(await heads(), ['Alpha', 'uncategorized'], 'groups merge case-insensitively with the first-seen casing');
+  assert.equal(await section('Alpha').locator('.tile').count(), 2);
+  assert.equal(await page.locator('.box.collection-category .grid-actions').count(), 0);
+  assert.equal(await page.locator('.grid-actions').getByRole('link', {name: '+ new puzzle', exact: true}).count(), 1);
+  // a 60-character name wraps without horizontal overflow
+  const long = 'm'.repeat(60);
+  await go(page, url, `${wsPath.slice(1)}/settings`);
+  await category().fill(long);
+  await go(page, url, 'collection');
+  assert.equal(await section(long).count(), 1);
+  const wide = page.viewportSize()!;
+  await page.setViewportSize({width: 390, height: 844});
+  assert.equal(await overflow() <= 0, true, 'a 60-character category name does not overflow at 390px');
+  await page.setViewportSize(wide);
+  // "uncategorized" and empty clear the category
+  await go(page, url, `${wsPath.slice(1)}/settings`);
+  await category().fill('UnCategorized');
+  await go(page, url, 'collection');
+  assert.equal(await section(long).count(), 0, 'clearing the category removes its window');
+  assert.deepEqual(await heads(), ['alpha', 'uncategorized']);
   await page.locator('.tile').filter({hasText: 'categorised setup'}).click();
   await page.locator('.sequences').waitFor();
   await page.locator('.breadcrumb').getByRole('link', {name: 'settings', exact: true}).click();
+  await category().fill('');
   await page.getByRole('button', {name: 'delete workspace', exact: true}).click();
   await page.waitForURL(/\/collection$/);
-  // deleting a category keeps its workspaces
-  await box.getByRole('button', {name: 'delete gamma'}).click();
-  await until('delete committed', names, n => n.join() === 'beta');
-  assert.deepEqual(await heads(), ['uncategorized']);
-  assert.equal(await tileIn('uncategorized').count(), 1, 'deleted category sends workspaces to uncategorized');
-  await box.getByRole('button', {name: 'delete beta'}).click();
-  await until('delete committed', heads, h => h.join() === 'collection');
-  assert.equal(await tileIn('collection').count(), 1);
-  assert.deepEqual(await place(), first);
+  assert.deepEqual(await heads(), ['collection'], 'no categories left: single window again');
   assert.equal(await overflow() <= 0, true);
   await go(page, url, wsPath.slice(1));
 }

@@ -2,8 +2,7 @@ import {expect, test} from 'bun:test';
 import {BOX_2X3X4, CUBE_3X3X3, hexColor, STICKER_FACES} from '../../src/domain/index.ts';
 import {decodeSyncOp} from '../../src/storage/sync-codec.ts';
 import {decodeSyncedWorkspace} from '../../src/storage/workspace-codec.ts';
-import {toSynced} from '../../src/storage/workspaces.ts';
-import {addCategory, CATEGORIES_KEY, loadCategoryList, mergeCategories, moveCategory, removeCategory, renameCategory, saveCategoryList} from '../../src/storage/categories.ts';
+import {existingCategories, normalizeCategory, sameCategory, toSynced} from '../../src/storage/workspaces.ts';
 
 const workspace = {
   id: 'a89f7c7b-56da-4ed1-b121-3c2d2ecadb21',
@@ -53,72 +52,15 @@ test('workspace category is optional, trimmed, non-empty and at most 60 characte
   expect(() => toSynced({...workspace, category: ''})).toThrow();
 });
 
-test('category helpers create, rename, reorder, delete and merge', () => {
-  expect(addCategory([], '  one ')).toEqual(['one']);
-  expect(addCategory(['one'], 'ONE')).toEqual(['one']);
-  expect(addCategory(['one'], '  ')).toEqual(['one']);
-  expect(addCategory([], 'x'.repeat(61))).toEqual([]);
-  expect(renameCategory(['a', 'b'], 'a', 'c')).toEqual(['c', 'b']);
-  expect(renameCategory(['a', 'b'], 'a', 'b')).toEqual(['a', 'b']);
-  expect(renameCategory(['a', 'b'], 'a', ' ')).toEqual(['a', 'b']);
-  expect(moveCategory(['a', 'b', 'c'], 'c', -1)).toEqual(['a', 'c', 'b']);
-  expect(moveCategory(['a', 'b', 'c'], 'a', -1)).toEqual(['a', 'b', 'c']);
-  expect(moveCategory(['a', 'b', 'c'], 'c', 1)).toEqual(['a', 'b', 'c']);
-  expect(removeCategory(['a', 'b'], 'a')).toEqual(['b']);
-  expect(mergeCategories(['b', 'a'], [{category: 'c'}, {}, {category: 'a'}, {category: 'c'}])).toEqual(['b', 'a', 'c']);
-  expect(mergeCategories(['Speed'], [{category: 'speed'}, {category: 'Uncategorized'}])).toEqual(['Speed']);
-  expect(addCategory([], 'UnCategorized')).toEqual([]);
-  expect(renameCategory(['a'], 'a', 'uncategorized')).toEqual(['a']);
-  expect(renameCategory(['Speed', 'b'], 'speed', 'Fast')).toEqual(['Fast', 'b']);
-  expect(moveCategory(['a', 'Speed'], 'speed', -1)).toEqual(['Speed', 'a']);
-  expect(removeCategory(['a', 'Speed'], 'speed')).toEqual(['a']);
-});
 
-test('category list persists in localStorage and falls back to memory', () => {
-  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-  try {
-  const store = new Map<string, string>();
-  let fail = false;
-  (globalThis as any).localStorage = {
-    getItem: (k: string) => store.get(k) ?? null,
-    setItem: (k: string, v: string) => { if (fail) throw new Error('quota'); store.set(k, v); },
-  };
-  saveCategoryList(['a', ' b ', 'a', '']);
-  expect(JSON.parse(store.get(CATEGORIES_KEY)!)).toEqual(['a', 'b']);
-  expect(loadCategoryList()).toEqual(['a', 'b']);
-  fail = true;
-  saveCategoryList(['z']);
-  expect(loadCategoryList()).toEqual(['z']);
-  fail = false;
-  saveCategoryList(['y']);
-  expect(loadCategoryList()).toEqual(['y']);
-  store.set(CATEGORIES_KEY, '{bad');
-  expect(loadCategoryList()).toEqual([]);
-  } finally {
-    if (original) Object.defineProperty(globalThis, 'localStorage', original); else delete (globalThis as any).localStorage;
-  }
-});
-
-test('category list survives a throwing localStorage getter and failing writes', () => {
-  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-  try {
-    Object.defineProperty(globalThis, 'localStorage', {configurable: true, get() { throw new Error('denied'); }});
-    expect(loadCategoryList()).toEqual([]);
-    saveCategoryList(['a', 'b']);
-    expect(loadCategoryList()).toEqual(['a', 'b']);
-    saveCategoryList(removeCategory(loadCategoryList(), 'a'));
-    expect(loadCategoryList()).toEqual(['b']);
-    saveCategoryList([]);
-    expect(loadCategoryList()).toEqual([]);
-  } finally {
-    if (original) Object.defineProperty(globalThis, 'localStorage', original); else delete (globalThis as any).localStorage;
-  }
-  try {
-  const store = new Map<string, string>();
-  (globalThis as any).localStorage = {getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }};
-  saveCategoryList(['ok']);
-  expect(loadCategoryList()).toEqual(['ok']);
-  } finally {
-    if (original) Object.defineProperty(globalThis, 'localStorage', original); else delete (globalThis as any).localStorage;
-  }
+test('category helpers normalize, compare and list on the fly', () => {
+  expect(normalizeCategory('  one ')).toBe('one');
+  expect(normalizeCategory('  ')).toBeUndefined();
+  expect(normalizeCategory(undefined)).toBeUndefined();
+  expect(normalizeCategory(' UnCategorized ')).toBeUndefined();
+  expect(normalizeCategory('x'.repeat(80))).toHaveLength(60);
+  expect(sameCategory('Speed', 'speed')).toBe(true);
+  expect(sameCategory('a', undefined)).toBe(false);
+  expect(existingCategories([{category: 'b2'}, {}, {category: 'B2'}, {category: 'a'}, {category: 'b10'}])).toEqual(['a', 'b2', 'b10']);
+  expect(existingCategories([{}, {}])).toEqual([]);
 });

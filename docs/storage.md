@@ -44,4 +44,4 @@ startup requests persistent browser storage. the worker precaches the versioned 
 
 the visitor counter lives in sqlite and is available at `/api/visitors`. the browser posts once per session and displays its last known count offline.
 
-workspace records can include `category`, a trimmed non-empty string of at most 60 characters naming the user's collection category. the field is omitted for uncategorized workspaces. the ordered list of category names (so empty categories and custom order persist) is device-local in `localStorage` under `furl:collection-categories.v1` and is merged with the categories found on synced workspaces.
+workspace records can include `category`, a trimmed non-empty string of at most 60 characters naming the user's collection category. the field is omitted for uncategorized workspaces. categories exist only through this field: a category appears on the collection page when a workspace uses it and disappears when none does. names compare case-insensitively, and `uncategorized` is stored as no category.

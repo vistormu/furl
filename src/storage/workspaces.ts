@@ -137,3 +137,22 @@ export async function restoreWorkspace(removed: {workspace: Workspace; index: nu
   if (workspace.tabState !== undefined) setTabState(workspace.id, workspace.tabState);
   return editWorkspace({id:fields.id, workspace:fields, index}, guides);
 }
+
+export const MAX_CATEGORY_LENGTH = 60;
+export const UNCATEGORIZED = 'uncategorized';
+const categoryKey = (name: string) => name.trim().toLowerCase();
+
+/** Trimmed category, or undefined when empty or "uncategorized" (any casing). */
+export function normalizeCategory(name: string | undefined): string | undefined {
+  const trimmed = name?.trim().slice(0, MAX_CATEGORY_LENGTH).trim();
+  return trimmed && categoryKey(trimmed) !== UNCATEGORIZED ? trimmed : undefined;
+}
+
+export const sameCategory = (a: string | undefined, b: string | undefined) => a !== undefined && b !== undefined && categoryKey(a) === categoryKey(b);
+
+/** Distinct categories (first-seen casing) across workspaces, sorted alphabetically. */
+export function existingCategories(workspaces: readonly {category?: string}[]): string[] {
+  const out: string[] = [];
+  for (const {category} of workspaces) if (category && !out.some(c => sameCategory(c, category))) out.push(category);
+  return out.sort((a, b) => a.localeCompare(b, 'en', {numeric: true}));
+}
