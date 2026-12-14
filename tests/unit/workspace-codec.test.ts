@@ -2,7 +2,7 @@ import {expect, test} from 'bun:test';
 import {BOX_2X3X4, CUBE_3X3X3, hexColor, STICKER_FACES} from '../../src/domain/index.ts';
 import {decodeSyncOp} from '../../src/storage/sync-codec.ts';
 import {decodeSyncedWorkspace} from '../../src/storage/workspace-codec.ts';
-import {toSynced} from '../../src/storage/workspaces.ts';
+import {existingCategories, normalizeCategory, sameCategory, toSynced} from '../../src/storage/workspaces.ts';
 
 const workspace = {
   id: 'a89f7c7b-56da-4ed1-b121-3c2d2ecadb21',
@@ -38,4 +38,29 @@ test('workspace color decoding rejects invalid shapes, keys and values', () => {
     {F: '#12345678'}, {F: '#ffffff\n'}, {F: 1}, {F: null}, {F: undefined}, JSON.parse('{"__proto__":"#ffffff"}')]) {
     expect(() => decodeSyncedWorkspace({...encoded, stickerColors})).toThrow();
   }
+});
+
+test('workspace category is optional, trimmed, non-empty and at most 60 characters', () => {
+  const encoded = toSynced({...workspace, category: 'speed'});
+  expect(encoded.category).toBe('speed');
+  expect(decodeSyncedWorkspace(encoded)).toEqual(encoded);
+  expect(toSynced(workspace)).not.toHaveProperty('category');
+  expect(decodeSyncedWorkspace(toSynced(workspace))).not.toHaveProperty('category');
+  expect(decodeSyncedWorkspace({...encoded, category: 'x'.repeat(60)}).category).toHaveLength(60);
+  for (const category of [undefined, null, '', ' ', ' speed', 'speed ', 'x'.repeat(61), 3, []])
+    expect(() => decodeSyncedWorkspace({...encoded, category})).toThrow();
+  expect(() => toSynced({...workspace, category: ''})).toThrow();
+});
+
+
+test('category helpers normalize, compare and list on the fly', () => {
+  expect(normalizeCategory('  one ')).toBe('one');
+  expect(normalizeCategory('  ')).toBeUndefined();
+  expect(normalizeCategory(undefined)).toBeUndefined();
+  expect(normalizeCategory(' UnCategorized ')).toBeUndefined();
+  expect(normalizeCategory('x'.repeat(80))).toHaveLength(60);
+  expect(sameCategory('Speed', 'speed')).toBe(true);
+  expect(sameCategory('a', undefined)).toBe(false);
+  expect(existingCategories([{category: 'b2'}, {}, {category: 'B2'}, {category: 'a'}, {category: 'b10'}])).toEqual(['a', 'b2', 'b10']);
+  expect(existingCategories([{}, {}])).toEqual([]);
 });

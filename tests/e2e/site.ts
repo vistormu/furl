@@ -190,7 +190,12 @@ async function puzzlesAndSetup(page: Page, url: string) {
   assert.equal(await picker.locator('.sv').count(), 1);
   assert.equal(await picker.locator('.hue').count(), 1);
   const swatch = picker.getByLabel('selected color');
+  const hex = picker.getByLabel('hex color');
+  await hex.fill('123456');
+  assert.equal(await swatch.getAttribute('data-color'), '#123456');
+  assert.equal(await page.getByTestId('color-trigger').locator('.swatch').evaluate(e => getComputedStyle(e).backgroundColor), rgb('#123456'));
   await picker.getByRole('button', {name: 'preset #def0e4', exact: true}).click();
+  assert.equal(await hex.inputValue(), '#def0e4');
   assert.equal(await page.getByTestId('color-trigger').locator('.swatch').evaluate(e => getComputedStyle(e).backgroundColor), rgb('#def0e4'));
   assert.equal(await page.getByTestId('primitive-preview').evaluate(e => getComputedStyle(e).backgroundColor), rgb('#def0e4'), 'preview well takes the background');
   const sv = (await picker.locator('.sv').boundingBox())!;
@@ -296,6 +301,81 @@ async function collection(page: Page, url: string, workspaceName: string) {
   await nav(page).getByRole('link', {name: 'collection'}).click();
   await tile.click();
   await page.locator('.sequences').waitFor();
+}
+
+async function collectionCategories(page: Page, url: string, wsPath: string, workspaceName: string) {
+  const heads = () => page.locator('.box.collection h2, .box.collection-category h2').allTextContents();
+  const section = (name: string) => page.locator('.box.collection-category, .box.collection').filter({has: page.locator('h2', {hasText: new RegExp(`^${name}$`)})});
+  const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const category = () => page.getByLabel('category', {exact: true});
+  await go(page, url, 'collection');
+  assert.deepEqual(await heads(), ['collection'], 'no categories keeps the single window');
+  assert.equal(await page.locator('.categories-box').count(), 0, 'there is no categories box');
+  assert.equal(await page.locator('.box.collection .grid-actions').getByRole('link', {name: '+ new puzzle', exact: true}).count(), 1);
+  // workspace settings: free text, saved on input
+  await go(page, url, `${wsPath.slice(1)}/settings`);
+  await category().focus();
+  assert.equal(await page.locator('#ws-categories').isVisible(), false, 'no suggestions without categories');
+  await category().fill('Alpha');
+  await go(page, url, 'collection');
+  assert.deepEqual(await heads(), ['Alpha', 'uncategorized'], 'a category appears on the fly');
+  assert.equal(await section('Alpha').locator('.tile').filter({hasText: workspaceName}).count(), 1);
+  // setup suggests existing categories, matches case-insensitively and keeps it on reset defaults
+  await go(page, url, 'puzzles/3x3x3/setup');
+  await category().focus();
+  const menu = page.locator('#ws-categories');
+  assert.deepEqual(await menu.locator('[role=option]').allTextContents(), ['Alpha']);
+  const anchored = await page.evaluate(() => { const i = document.querySelector('#ws-category')!.getBoundingClientRect(), m = document.querySelector('#ws-categories')!.getBoundingClientRect(); return Math.abs(m.top - i.bottom) <= 1 && Math.abs(m.left - i.left) <= 1 && Math.abs(m.width - i.width) <= 1; });
+  assert.equal(anchored, true, 'the menu sits flush under the input');
+  await page.keyboard.press('Escape');
+  assert.equal(await menu.isVisible(), false);
+  await category().fill('zzz');
+  assert.equal(await menu.isVisible(), false, 'no matches hides the menu');
+  await category().fill('');
+  await menu.locator('[role=option]', {hasText: 'Alpha'}).click();
+  assert.equal(await category().inputValue(), 'Alpha', 'clicking a suggestion selects it');
+  assert.equal(await menu.isVisible(), false);
+  await category().fill('al');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  assert.equal(await category().inputValue(), 'Alpha', 'keyboard selects a suggestion');
+  await category().fill('alpha');
+  await page.getByLabel('name', {exact: true}).fill('categorised setup');
+  await page.getByRole('button', {name: 'create workspace »', exact: true}).click();
+  await page.locator('.sequences').waitFor();
+  await page.locator('.breadcrumb').getByRole('link', {name: 'settings', exact: true}).click();
+  await page.getByRole('button', {name: 'reset defaults', exact: true}).click();
+  assert.equal(await category().inputValue(), 'alpha');
+  await go(page, url, 'collection');
+  assert.deepEqual(await heads(), ['Alpha', 'uncategorized'], 'groups merge case-insensitively with the first-seen casing');
+  assert.equal(await section('Alpha').locator('.tile').count(), 2);
+  assert.equal(await page.locator('.box.collection-category .grid-actions').count(), 0);
+  assert.equal(await page.locator('.grid-actions').getByRole('link', {name: '+ new puzzle', exact: true}).count(), 1);
+  // a 60-character name wraps without horizontal overflow
+  const long = 'm'.repeat(60);
+  await go(page, url, `${wsPath.slice(1)}/settings`);
+  await category().fill(long);
+  await go(page, url, 'collection');
+  assert.equal(await section(long).count(), 1);
+  const wide = page.viewportSize()!;
+  await page.setViewportSize({width: 390, height: 844});
+  assert.equal(await overflow() <= 0, true, 'a 60-character category name does not overflow at 390px');
+  await page.setViewportSize(wide);
+  // "uncategorized" and empty clear the category
+  await go(page, url, `${wsPath.slice(1)}/settings`);
+  await category().fill('UnCategorized');
+  await go(page, url, 'collection');
+  assert.equal(await section(long).count(), 0, 'clearing the category removes its window');
+  assert.deepEqual(await heads(), ['alpha', 'uncategorized']);
+  await page.locator('.tile').filter({hasText: 'categorised setup'}).click();
+  await page.locator('.sequences').waitFor();
+  await page.locator('.breadcrumb').getByRole('link', {name: 'settings', exact: true}).click();
+  await category().fill('');
+  await page.getByRole('button', {name: 'delete workspace', exact: true}).click();
+  await page.waitForURL(/\/collection$/);
+  assert.deepEqual(await heads(), ['collection'], 'no categories left: single window again');
+  assert.equal(await overflow() <= 0, true);
+  await go(page, url, wsPath.slice(1));
 }
 
 async function settingsPage(page: Page, url: string, wsPath: string, workspaceName: string, server: Server) {
@@ -685,6 +765,7 @@ export default async function site(page: Page, url: string, errors: string[], se
   await until('workspace on the server', async () => (await serverWorkspaces(server)).find(w => w.id === wsId)?.workspace?.name, n => n === workspaceName, 15000);
   await workspaceUsesSetup(page, url, wsPath);
   await collection(page, url, workspaceName);
+  await collectionCategories(page, url, wsPath, workspaceName);
   await settingsPage(page, url, wsPath, workspaceName, server);
   assert.deepEqual(errors, []);
 }

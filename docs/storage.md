@@ -43,3 +43,5 @@ sqlite uses wal and full synchronization. `VACUUM INTO` makes a consistent backu
 startup requests persistent browser storage. the worker precaches the versioned app shell and sends api, agent and mcp requests to the server. navigation to a client route can use the offline shell. updates activate after the old worker's tabs close. vite dev clears the cached shell and unregisters its worker.
 
 the visitor counter lives in sqlite and is available at `/api/visitors`. the browser posts once per session and displays its last known count offline.
+
+workspace records can include `category`, a trimmed non-empty string of at most 60 characters naming the user's collection category. the field is omitted for uncategorized workspaces. categories exist only through this field: a category appears on the collection page when a workspace uses it and disappears when none does. names compare case-insensitively, and `uncategorized` is stored as no category.

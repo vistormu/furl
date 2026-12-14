@@ -1,5 +1,5 @@
 import * as D from '../domain/index.ts';
-import {loadWorkspaces, loadGuides, loadGuideDrafts, createGuide, guideTitleFromBody} from '../storage/index.ts';
+import {existingCategories, sameCategory, loadWorkspaces, loadGuides, type Workspace, loadGuideDrafts, createGuide, guideTitleFromBody} from '../storage/index.ts';
 import type {Page, PageContext} from './app.ts';
 import {GITHUB_URL} from './links.ts';
 import {version} from '../../package.json';
@@ -154,27 +154,55 @@ export function mountPuzzles(ctx: PageContext): Page {
 }
 
 export function mountCollection(ctx: PageContext): Page {
-  ctx.root.innerHTML = `<section class="box collection" aria-label="collection"><h2>collection</h2><div class="box-body"><div class="grid"></div><div class="grid-actions"><a class="btn" href="/puzzles" data-link>+ new puzzle</a></div></div></section>`;
-  const grid = ctx.root.querySelector('.grid')!;
-  for (const workspace of loadWorkspaces()) {
+  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') => {
+    const e = document.createElement(tag);
+    if (className) e.className = className;
+    if (text) e.textContent = text;
+    return e;
+  };
+
+  const tile = (workspace: Workspace) => {
     const puzzle = D.getPuzzle(workspace.puzzleId)!;
-    const link = document.createElement('a');
-    link.className = 'tile';
+    const link = el('a', 'tile');
     link.href = `/workspace/${workspace.id}`;
     link.dataset.link = '';
     link.dataset.workspace = workspace.id;
     link.append(thumbnailWell(puzzle, workspace.defaultView, workspace.background, {stickerColors: workspace.stickerColors}));
-    const row = document.createElement('span');
-    row.className = 'tile-row';
-    const name = document.createElement('span');
-    name.className = 'tile-name';
-    name.textContent = workspace.name;
-    const tag = document.createElement('span');
-    tag.className = 'tile-tag';
-    tag.textContent = puzzle.name;
-    row.append(name, tag);
+    const row = el('span', 'tile-row');
+    row.append(el('span', 'tile-name', workspace.name), el('span', 'tile-tag', puzzle.name));
     link.append(row);
-    grid.append(link);
+    return link;
+  };
+
+  const newPuzzle = () => {
+    const actions = el('div', 'grid-actions');
+    const link = el('a', 'btn', '+ new puzzle');
+    link.href = '/puzzles';
+    link.dataset.link = '';
+    actions.append(link);
+    return actions;
+  };
+
+  const windowOf = (title: string, className: string, list: Workspace[], withActions = false) => {
+    const section = el('section', `box ${className}`);
+    section.setAttribute('aria-label', title);
+    const body = el('div', 'box-body');
+    const grid = el('div', 'grid');
+    for (const w of list) grid.append(tile(w));
+    body.append(grid);
+    if (withActions) body.append(newPuzzle());
+    section.append(el('h2', '', title), body);
+    return section;
+  };
+
+  const workspaces = loadWorkspaces();
+  if (!workspaces.some(w => w.category)) {
+    ctx.root.append(windowOf('collection', 'collection', workspaces, true));
+  } else {
+    for (const name of existingCategories(workspaces)) ctx.root.append(windowOf(name, 'collection-category', workspaces.filter(w => sameCategory(w.category, name))));
+    const rest = workspaces.filter(w => !w.category);
+    if (rest.length) ctx.root.append(windowOf('uncategorized', 'collection-category', rest));
+    ctx.root.append(newPuzzle());
   }
 }
 

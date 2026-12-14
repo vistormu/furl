@@ -1,6 +1,6 @@
 import * as D from '../domain/index.ts';
 import type {CameraStep} from '../renderer/index.ts';
-import {createWorkspace, deleteWorkspace, putWorkspace, restoreWorkspace, type Workspace} from '../storage/index.ts';
+import {createWorkspace, deleteWorkspace, existingCategories, loadWorkspaces, normalizeCategory, putWorkspace, restoreWorkspace, type Workspace} from '../storage/index.ts';
 import type {Page, PageContext} from './app.ts';
 import {hexToHsv, hsvToHex, isHex, PRESET_BACKGROUNDS, type Hsv} from './colors.ts';
 
@@ -43,9 +43,9 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
             <div class="sticker-buttons" role="group" aria-labelledby="sticker-label">
               ${D.STICKER_FACES.map(face => `<button type="button" class="color-trigger sticker-trigger" data-face="${face}" aria-label="${face} sticker color" aria-haspopup="dialog" aria-expanded="false" aria-controls="workspace-picker">${face}<span class="swatch"></span></button>`).join('')}
             </div>
-            <button type="button" class="reset-colors">reset colors</button>
           </div>
         </div>
+        <div class="field-row category-row"><label class="field-label" for="ws-category">category</label><div class="combo grow"><input id="ws-category" role="combobox" aria-expanded="false" aria-controls="ws-categories" aria-autocomplete="list" placeholder="uncategorized" autocomplete="off" maxlength="60" /><ul class="combo-list" id="ws-categories" role="listbox" hidden></ul></div></div>
         <div class="picker" id="workspace-picker" role="dialog" aria-labelledby="picker-title" hidden>
           <div class="picker-head"><span id="picker-title">background color</span><button type="button" class="picker-close" aria-label="Close color picker">×</button></div>
           <div class="picker-body">
@@ -53,7 +53,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
             <div class="hue" tabindex="0" role="slider" aria-label="hue" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="359"><i class="hue-handle"></i></div>
             <div class="picker-side">
               <output class="picker-swatch" aria-label="selected color"></output>
-              <span class="picker-presets-label">presets</span>
+              <input class="picker-hex" aria-label="hex color" maxlength="7" spellcheck="false" />
               <div class="presets"></div>
             </div>
           </div>
@@ -96,6 +96,53 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   const faceButtons = D.STICKER_FACES.map(face => ({face, button: q<HTMLButtonElement>(`[data-face="${face}"]`)}));
   const defaultColor = (face: D.StickerFace) => D.hexColor(puzzle.defaultStickerColors[face]!);
   const faceColor = (face: D.StickerFace) => D.resolveStickerColor(face, defaultColor(face), draft.stickerColors);
+  const categoryInput = q<HTMLInputElement>('#ws-category');
+  const categoryList = q<HTMLUListElement>('#ws-categories');
+  const known = existingCategories(loadWorkspaces());
+  draft.category = normalizeCategory(draft.category);
+  if (draft.category === undefined) delete draft.category;
+  categoryInput.value = draft.category ?? '';
+  let active = -1;
+  const closeCategories = () => { categoryList.hidden = true; categoryInput.setAttribute('aria-expanded', 'false'); active = -1; };
+  const highlight = (index: number) => {
+    active = index;
+    [...categoryList.children].forEach((li, i) => { li.classList.toggle('active', i === index); li.setAttribute('aria-selected', String(i === index)); });
+  };
+  const pickCategory = (name: string) => {
+    categoryInput.value = name;
+    draft.category = normalizeCategory(name);
+    if (draft.category === undefined) delete draft.category;
+    save();
+    closeCategories();
+  };
+  const openCategories = () => {
+    const typed = categoryInput.value.trim().toLowerCase();
+    const matches = known.filter(name => !typed || name.toLowerCase().includes(typed));
+    categoryList.replaceChildren(...matches.map(name => {
+      const li = document.createElement('li');
+      li.setAttribute('role', 'option');
+      li.textContent = name;
+      li.onmousedown = e => { e.preventDefault(); pickCategory(name); };
+      return li;
+    }));
+    active = -1;
+    categoryList.hidden = !matches.length;
+    categoryInput.setAttribute('aria-expanded', String(matches.length > 0));
+  };
+  categoryInput.onfocus = openCategories;
+  categoryInput.onblur = closeCategories;
+  categoryInput.onkeydown = e => {
+    const count = categoryList.children.length;
+    if (e.key === 'Escape') { if (!categoryList.hidden) { e.preventDefault(); e.stopPropagation(); closeCategories(); } return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (categoryList.hidden) openCategories();
+      const n = categoryList.children.length;
+      if (n) highlight(e.key === 'ArrowDown' ? (active + 1) % n : (active - 1 + n) % n);
+      return;
+    }
+    if (e.key === 'Enter' && !categoryList.hidden && active >= 0 && active < count) { e.preventDefault(); pickCategory(categoryList.children[active]!.textContent!); }
+  };
   nameInput.value = draft.name;
   viewSelect.value = draft.defaultView;
 
@@ -153,6 +200,12 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   nameInput.oninput = () => { draft.name = nameInput.value; if (nameInput.value.trim()) save(); };
   nameInput.onblur = () => {
     if (!nameInput.value.trim()) { nameInput.value = draft.name = puzzle.defaultWorkspaceName; save(); }
+  };
+  categoryInput.oninput = () => {
+    const category = normalizeCategory(categoryInput.value);
+    if (category) draft.category = category; else delete draft.category;
+    save();
+    openCategories();
   };
   viewSelect.onchange = () => {
     draft.defaultView = viewSelect.value;
@@ -322,6 +375,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   // ---- colour picker ----------------------------------------------------
   const sv = q('.sv'), hue = q('.hue'), swatch = q('.picker-swatch');
   const presets = q('.presets');
+  const hex = q<HTMLInputElement>('.picker-hex');
   let activeTrigger: HTMLButtonElement | null = null;
   let activeFace: D.StickerFace | undefined;
   let hsv: Hsv = hexToHsv(draft.background);
@@ -336,6 +390,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
     sv.setAttribute('aria-valuenow', String(Math.round(hsv.v * 100)));
     hue.setAttribute('aria-valuenow', String(Math.round(hsv.h) % 360));
     swatch.dataset.color = color;
+    hex.value = color;
   };
   const setColor = (next: Hsv) => {
     hsv = next;
@@ -350,6 +405,10 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
       applyBackground();
     }
     save();
+  };
+  hex.oninput = () => {
+    const value = hex.value.startsWith('#') ? hex.value : `#${hex.value}`;
+    if (isHex(value)) setColor(hexToHsv(value));
   };
   const drag = (el: HTMLElement, move: (x: number, y: number) => void) => {
     const at = (e: PointerEvent) => {
@@ -409,18 +468,6 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   };
   trigger.onclick = () => togglePicker(trigger);
   for (const {face, button} of faceButtons) button.onclick = () => togglePicker(button, face);
-  q('.reset-colors').onclick = () => {
-    const before = draft.stickerColors;
-    closePicker();
-    if (!before) return;
-    setStickerColors(undefined);
-    save();
-    ctx.undo.show('sticker colors reset to defaults', () => {
-      closePicker();
-      setStickerColors(before);
-      save();
-    });
-  };
   q('.picker-close').onclick = () => closePicker(true);
   const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !picker.hidden) closePicker(true); };
   document.addEventListener('keydown', onKey);

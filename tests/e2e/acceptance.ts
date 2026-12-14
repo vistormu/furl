@@ -963,10 +963,8 @@ export default async function acceptance(page: Page, url: string, errors: string
     };
     await until('setup color carried to the cube', () => cubeColor(custom), Boolean);
     await until('setup color synced', syncedColors, colors => colors?.F === '#e5489b');
-    await page.getByRole('link', {name: 'settings', exact: true}).click();
-    await page.getByRole('button', {name: 'reset colors', exact: true}).click();
-    await until('reset preview color', () => previewColor(standard), Boolean);
-    await until('reset colors synced', syncedColors, colors => !!colors && Object.keys(colors).length === 0);
+    await page.locator('.breadcrumb').getByRole('link', {name: 'settings', exact: true}).click();
+    assert.equal(await page.getByRole('button', {name: 'reset colors'}).count(), 0);
     await chooseColor();
     await until('custom settings color synced', syncedColors, colors => colors?.F === '#e5489b');
     await page.reload();
@@ -976,7 +974,7 @@ export default async function acceptance(page: Page, url: string, errors: string
     await until('custom flat view color', () => flatColor(custom), Boolean);
     assert.match(await app.pickCubeSticker(), /\/F$/);
     assert.equal(await page.getByTestId('piece-swatches').evaluate(e => (e as HTMLElement).style.backgroundColor), 'rgb(229, 72, 155)');
-    await page.getByRole('link', {name: 'settings', exact: true}).click();
+    await page.locator('.breadcrumb').getByRole('link', {name: 'settings', exact: true}).click();
     await face.click();
     await picker.waitFor({state: 'visible'});
     await page.getByRole('button', {name: 'reset defaults', exact: true}).press('Enter');
