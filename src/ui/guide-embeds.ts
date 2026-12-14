@@ -195,7 +195,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
     const atEndPreset = kind === 'result';
     const initialCursor = () => atEndPreset ? sequence.moves.length : 0;
     viewer.innerHTML = `
-      <div class="cube-well guide-well" aria-label="${kind === 'result' ? 'Cube result' : kind === 'scratchpad' ? 'Cube scratchpad' : 'Cube player'}">${dpadHtml()}</div>
+      <div class="cube-well guide-well" aria-label="${kind === 'scratchpad' ? 'Cube scratchpad' : 'Cube view'}">${dpadHtml()}</div>
       <div class="controls">
         <button type="button" class="icon" data-action="reset" aria-label="Reset to start">${ICONS.reset}</button>
         <button type="button" class="icon" data-action="previous" aria-label="Previous turn">${ICONS.previous}</button>
@@ -386,9 +386,11 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
     const compiled = embeds[i];
     if (!compiled) return;
     const {kind} = compiled;
+    const scratchpad = kind === 'scratchpad';
+    const title = scratchpad ? 'scratchpad' : 'cube view';
     const box = document.createElement('section');
     box.className = `box guide-embed embed-${kind}`;
-    box.setAttribute('aria-label', kind);
+    box.setAttribute('aria-label', title);
     box.dataset.embed = String(compiled.index);
     host.replaceWith(box);
     const fault = !puzzle
@@ -396,17 +398,16 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
       : compiled.ok ? null : compiled.diagnostics[0]!;
     if (fault) {
       box.classList.add('is-invalid');
-      box.innerHTML = `<h2>${kind}</h2><div class="box-body">${diagnosticHtml(compiled.source, fault)}</div>`;
+      box.innerHTML = `<h2>${title}</h2><div class="box-body">${diagnosticHtml(compiled.source, fault)}</div>`;
       return;
     }
     if (!compiled.ok) return;
-    const scratchpad = kind === 'scratchpad';
-    box.innerHTML = `<div class="embed-header"><h2>${kind}</h2>
+    box.innerHTML = `<div class="embed-header"><h2>${title}</h2>
       <button type="button" class="embed-toggle" aria-controls="guide-viewer-${i}">${ICONS.viewer}</button></div>
       <div class="box-body">${scratchpad ? `<div class="editor-wrap scratchpad-input">
         <pre class="highlight" aria-hidden="true"></pre>
         <textarea rows="1" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Scratchpad sequence"
-          placeholder="enter sequence x (plays x' --- x)" aria-describedby="guide-scratchpad-diagnostic-${i}"></textarea>
+          aria-describedby="guide-scratchpad-diagnostic-${i}"></textarea>
         <span class="diagnostic" id="guide-scratchpad-diagnostic-${i}" role="status"></span>
       </div>` : ''}<div id="guide-viewer-${i}" class="embed-viewer" hidden></div>
       <div class="turns" aria-label="Expanded turns"></div>
@@ -509,13 +510,15 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
     area.addEventListener('input', update);
     area.addEventListener('scroll', () => { pre.scrollTop = area.scrollTop; });
     let width = 0;
+    let fitFrame = 0;
     const resized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
       if (wrap.clientWidth === width) return;
       width = wrap.clientWidth;
-      fit();
+      if (fitFrame) cancelAnimationFrame(fitFrame);
+      fitFrame = requestAnimationFrame(() => { fitFrame = 0; fit(); });
     });
     resized?.observe(wrap);
-    cleanup.push(() => resized?.disconnect());
+    cleanup.push(() => { if (fitFrame) cancelAnimationFrame(fitFrame); resized?.disconnect(); });
     paint();
   }
 

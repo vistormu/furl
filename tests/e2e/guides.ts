@@ -121,9 +121,11 @@ export default async function guides(page: Page, url: string, errors: string[], 
   assert.equal(await editor.inputValue(), body);
   await app.tab('read').click();
 
-  const player = page.getByRole('region', {name: 'player', exact: true});
-  const result = page.getByRole('region', {name: 'result', exact: true});
+  const player = page.locator('.guide-embed.embed-player');
+  const result = page.locator('.guide-embed.embed-result');
   for (const embed of [player, result]) {
+    assert.equal(await embed.getAttribute('aria-label'), 'cube view');
+    assert.equal(await embed.getByRole('heading', {name: 'cube view', exact: true}).count(), 1);
     const toggle = embed.getByRole('button', {name: 'Show viewer', exact: true});
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
     assert.equal(await toggle.getAttribute('title'), 'Show viewer');
@@ -133,7 +135,7 @@ export default async function guides(page: Page, url: string, errors: string[], 
   }
   await player.getByRole('button', {name: 'Show viewer', exact: true}).click();
   const step = player.getByLabel('Playback step');
-  const playerWell = player.getByLabel('Cube player');
+  const playerWell = player.getByLabel('Cube view');
   await scrollToLiveWell(playerWell);
   const start = await playerWell.locator('[data-cube]').getAttribute('data-cube');
   assert.ok(start, 'the player renders its setup state');
@@ -173,7 +175,7 @@ export default async function guides(page: Page, url: string, errors: string[], 
   await player.locator('g[data-kind]').first().waitFor({state: 'detached'});
   await result.getByRole('button', {name: 'Show viewer', exact: true}).click();
   const canvas = result.locator('canvas');
-  await scrollToLiveWell(result.getByLabel('Cube result'));
+  await scrollToLiveWell(result.getByLabel('Cube view'));
   // result opens at the end with analytics on, and its turn strip scrubs like the player's
   const resultStep = result.getByLabel('Playback step');
   assert.equal(await resultStep.textContent(), '07/07');
@@ -248,7 +250,7 @@ export default async function guides(page: Page, url: string, errors: string[], 
     else {
       await canvas.click({position});
       // Leave the cube so the overlay reflects the locked selection rather than mouse hover.
-      await result.getByRole('heading', {name: 'result'}).hover();
+      await result.getByRole('heading', {name: 'cube view'}).hover();
     }
   };
   const unfocused = result.locator('g[data-kind][data-focused="false"]');
