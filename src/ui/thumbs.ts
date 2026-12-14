@@ -12,7 +12,7 @@ export function previewState(puzzle: D.PuzzleDefinition, notation = puzzle.thumb
 
 /** A still image of the puzzle from a canonical view (transparent, so the well colour shows through), drawn once and cached. */
 export function thumbnail(puzzle: D.PuzzleDefinition, viewId: string, options?: {solved?: boolean}): string {
-  const key = `${puzzle.id}:${viewId}${options?.solved ? ":solved" : ""}`;
+  const key = `${puzzle.id}:${viewId}${options?.solved ? ':solved' : ''}`;
   const hit = cache.get(key);
   if (hit !== undefined) return hit;
   const host = document.createElement('div');

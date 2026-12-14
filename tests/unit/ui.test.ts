@@ -193,6 +193,7 @@ describe("sticker label persistence", () => {
     const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
     Object.defineProperty(globalThis, "localStorage", {configurable: true, get() { throw new Error("denied"); }});
     try {
+      expect(loadStickerLabels("wg-fresh").size).toBe(0);
       saveStickerLabels("wg", new Map([["a/U", "δ"]]));
       expect(loadStickerLabels("wg").get("a/U")).toBe("δ");
       saveStickerLabels("wg", new Map());
