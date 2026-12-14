@@ -9,6 +9,7 @@ export type SyncedWorkspace = {
   name: string;
   background: string;
   stickerColors?: StickerColors;
+  category?: string;
   defaultView: string;
   primitives: Primitive[];
   libraryKey: string;
@@ -51,6 +52,7 @@ export function decodeSyncedWorkspace(raw: unknown, known = true): SyncedWorkspa
   const w = object(raw);
   const keys = ['id', 'puzzleId', 'name', 'background', 'defaultView', 'primitives', 'libraryKey'];
   if (Object.hasOwn(w, 'stickerColors')) keys.push('stickerColors');
+  if (Object.hasOwn(w, 'category')) keys.push('category');
   fields(w, keys);
   uuid(w.id);
   if (typeof w.puzzleId !== 'string') throw new Error('unsupported puzzle');
@@ -67,6 +69,9 @@ export function decodeSyncedWorkspace(raw: unknown, known = true): SyncedWorkspa
     }
   }
   const stickerColors = normalizeStickerColors(colors, puzzle?.defaultStickerColors);
+  if (Object.hasOwn(w, 'category') && (typeof w.category !== 'string' || w.category !== w.category.trim() || !w.category.length || w.category.length > 60))
+    throw new Error('invalid workspace category');
+  const category = Object.hasOwn(w, 'category') ? (w.category as string) : undefined;
   if (typeof w.defaultView !== 'string' || !w.defaultView.length || w.defaultView.length > 64) throw new Error('invalid workspace view');
   if (!Array.isArray(w.primitives) || w.primitives.length > 100) throw new Error('invalid workspace primitives');
   const primitives: Primitive[] = [];
@@ -86,6 +91,7 @@ export function decodeSyncedWorkspace(raw: unknown, known = true): SyncedWorkspa
     name: w.name,
     background: w.background,
     ...(stickerColors && {stickerColors}),
+    ...(category !== undefined && {category}),
     defaultView: w.defaultView,
     primitives,
     libraryKey: w.libraryKey,

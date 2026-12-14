@@ -18,10 +18,11 @@ export type Workspace = Omit<SyncedWorkspace, 'libraryKey'> & {
 
 export const workspaceLibraryKey = (w: Pick<Workspace, 'id' | 'puzzleId' | 'libraryKey'>) => w.libraryKey ?? `${w.puzzleId}:${w.id}`;
 
-export function toSynced({id, puzzleId, name, background, stickerColors, defaultView, primitives, libraryKey}: Workspace, known = true) {
+export function toSynced({id, puzzleId, name, background, stickerColors, category, defaultView, primitives, libraryKey}: Workspace, known = true) {
   return decodeSyncedWorkspace({
     id, puzzleId, name, background, defaultView, primitives, libraryKey: libraryKey ?? `${puzzleId}:${id}`,
     ...(stickerColors !== undefined && {stickerColors}),
+    ...(category !== undefined && {category}),
   }, known);
 }
 

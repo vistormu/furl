@@ -298,6 +298,59 @@ async function collection(page: Page, url: string, workspaceName: string) {
   await page.locator('.sequences').waitFor();
 }
 
+async function collectionCategories(page: Page, url: string, wsPath: string, workspaceName: string) {
+  const heads = () => page.locator('.collection-category h2, .box.collection h2').allTextContents();
+  const section = (name: string) => page.locator('section.box').filter({has: page.locator('h2', {hasText: new RegExp(`^${name}$`)})});
+  const tileIn = (name: string) => section(name).locator('.tile').filter({hasText: workspaceName});
+  const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const addCategory = async (name: string) => {
+    await page.getByLabel('new category name').fill(name);
+    await page.getByRole('button', {name: '+ new category'}).click();
+  };
+  await go(page, url, 'collection');
+  assert.deepEqual(await heads(), ['collection'], 'no custom categories keeps the single window');
+  assert.equal(await page.getByRole('button', {name: 'organize', exact: true}).count(), 1);
+  assert.equal(await page.locator('.tile-category').count(), 0, 'normal mode has no category selects');
+  await page.getByRole('button', {name: 'organize', exact: true}).click();
+  await addCategory('alpha');
+  await addCategory('beta');
+  assert.deepEqual(await heads(), ['alpha', 'beta', 'uncategorized']);
+  assert.equal(await tileIn('uncategorized').count(), 1);
+  await page.getByLabel(`category for ${workspaceName}`).selectOption('alpha');
+  assert.equal(await tileIn('alpha').count(), 1);
+  await page.getByRole('button', {name: 'move beta up'}).click();
+  assert.deepEqual(await heads(), ['beta', 'alpha', 'uncategorized']);
+  await page.getByLabel('rename alpha').fill('gamma');
+  await page.locator('.category-tools').filter({has: page.getByLabel('rename alpha')}).getByRole('button', {name: 'rename'}).click();
+  assert.deepEqual(await heads(), ['beta', 'gamma', 'uncategorized']);
+  assert.equal(await tileIn('gamma').count(), 1, 'rename moves the workspaces with the category');
+  assert.equal(await overflow() <= 0, true, 'no horizontal overflow with categories');
+  await page.getByRole('button', {name: 'done', exact: true}).click();
+  assert.equal(await page.locator('.tile-category').count(), 0);
+  assert.equal(await tileIn('gamma').count(), 1);
+  // reload keeps categories and the assignment
+  await go(page, url, 'collection');
+  assert.deepEqual(await heads(), ['beta', 'gamma', 'uncategorized']);
+  assert.equal(await tileIn('gamma').count(), 1);
+  // workspace settings assign a category too
+  await go(page, url, `${wsPath.slice(1)}/settings`);
+  const select = page.getByLabel('category', {exact: true});
+  assert.deepEqual(await select.locator('option').allTextContents(), ['uncategorized', 'beta', 'gamma']);
+  await select.selectOption('beta');
+  await go(page, url, 'collection');
+  assert.equal(await tileIn('beta').count(), 1);
+  // deleting a category keeps its workspaces
+  await page.getByRole('button', {name: 'organize', exact: true}).click();
+  await page.getByRole('button', {name: 'delete category beta'}).click();
+  assert.equal(await tileIn('uncategorized').count(), 1, 'deleted category sends workspaces to uncategorized');
+  await page.getByRole('button', {name: 'delete category gamma'}).click();
+  assert.deepEqual(await heads(), ['collection']);
+  assert.equal(await tileIn('collection').count(), 1);
+  await page.getByRole('button', {name: 'done', exact: true}).click();
+  assert.equal(await overflow() <= 0, true);
+  await go(page, url, wsPath.slice(1));
+}
+
 async function settingsPage(page: Page, url: string, wsPath: string, workspaceName: string, server: Server) {
   const mobile = isMobile(page);
   await page.locator('.breadcrumb').getByRole('link', {name: 'settings', exact: true}).click();
@@ -685,6 +738,7 @@ export default async function site(page: Page, url: string, errors: string[], se
   await until('workspace on the server', async () => (await serverWorkspaces(server)).find(w => w.id === wsId)?.workspace?.name, n => n === workspaceName, 15000);
   await workspaceUsesSetup(page, url, wsPath);
   await collection(page, url, workspaceName);
+  await collectionCategories(page, url, wsPath, workspaceName);
   await settingsPage(page, url, wsPath, workspaceName, server);
   assert.deepEqual(errors, []);
 }

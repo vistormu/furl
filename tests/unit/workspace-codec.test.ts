@@ -3,6 +3,7 @@ import {BOX_2X3X4, CUBE_3X3X3, hexColor, STICKER_FACES} from '../../src/domain/i
 import {decodeSyncOp} from '../../src/storage/sync-codec.ts';
 import {decodeSyncedWorkspace} from '../../src/storage/workspace-codec.ts';
 import {toSynced} from '../../src/storage/workspaces.ts';
+import {addCategory, CATEGORIES_KEY, loadCategoryList, mergeCategories, moveCategory, removeCategory, renameCategory, saveCategoryList} from '../../src/storage/categories.ts';
 
 const workspace = {
   id: 'a89f7c7b-56da-4ed1-b121-3c2d2ecadb21',
@@ -38,4 +39,52 @@ test('workspace color decoding rejects invalid shapes, keys and values', () => {
     {F: '#12345678'}, {F: '#ffffff\n'}, {F: 1}, {F: null}, {F: undefined}, JSON.parse('{"__proto__":"#ffffff"}')]) {
     expect(() => decodeSyncedWorkspace({...encoded, stickerColors})).toThrow();
   }
+});
+
+test('workspace category is optional, trimmed, non-empty and at most 60 characters', () => {
+  const encoded = toSynced({...workspace, category: 'speed'});
+  expect(encoded.category).toBe('speed');
+  expect(decodeSyncedWorkspace(encoded)).toEqual(encoded);
+  expect(toSynced(workspace)).not.toHaveProperty('category');
+  expect(decodeSyncedWorkspace(toSynced(workspace))).not.toHaveProperty('category');
+  expect(decodeSyncedWorkspace({...encoded, category: 'x'.repeat(60)}).category).toHaveLength(60);
+  for (const category of [undefined, null, '', ' ', ' speed', 'speed ', 'x'.repeat(61), 3, []])
+    expect(() => decodeSyncedWorkspace({...encoded, category})).toThrow();
+  expect(() => toSynced({...workspace, category: ''})).toThrow();
+});
+
+test('category helpers create, rename, reorder, delete and merge', () => {
+  expect(addCategory([], '  one ')).toEqual(['one']);
+  expect(addCategory(['one'], 'ONE')).toEqual(['one']);
+  expect(addCategory(['one'], '  ')).toEqual(['one']);
+  expect(addCategory([], 'x'.repeat(61))).toEqual([]);
+  expect(renameCategory(['a', 'b'], 'a', 'c')).toEqual(['c', 'b']);
+  expect(renameCategory(['a', 'b'], 'a', 'b')).toEqual(['a', 'b']);
+  expect(renameCategory(['a', 'b'], 'a', ' ')).toEqual(['a', 'b']);
+  expect(moveCategory(['a', 'b', 'c'], 'c', -1)).toEqual(['a', 'c', 'b']);
+  expect(moveCategory(['a', 'b', 'c'], 'a', -1)).toEqual(['a', 'b', 'c']);
+  expect(moveCategory(['a', 'b', 'c'], 'c', 1)).toEqual(['a', 'b', 'c']);
+  expect(removeCategory(['a', 'b'], 'a')).toEqual(['b']);
+  expect(mergeCategories(['b', 'a'], [{category: 'c'}, {}, {category: 'a'}, {category: 'c'}])).toEqual(['b', 'a', 'c']);
+});
+
+test('category list persists in localStorage and falls back to memory', () => {
+  const store = new Map<string, string>();
+  let fail = false;
+  (globalThis as any).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { if (fail) throw new Error('quota'); store.set(k, v); },
+  };
+  saveCategoryList(['a', ' b ', 'a', '']);
+  expect(JSON.parse(store.get(CATEGORIES_KEY)!)).toEqual(['a', 'b']);
+  expect(loadCategoryList()).toEqual(['a', 'b']);
+  fail = true;
+  saveCategoryList(['z']);
+  expect(loadCategoryList()).toEqual(['z']);
+  fail = false;
+  saveCategoryList(['y']);
+  expect(loadCategoryList()).toEqual(['y']);
+  store.set(CATEGORIES_KEY, '{bad');
+  expect(loadCategoryList()).toEqual([]);
+  delete (globalThis as any).localStorage;
 });

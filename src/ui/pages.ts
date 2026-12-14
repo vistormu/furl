@@ -1,5 +1,5 @@
 import * as D from '../domain/index.ts';
-import {loadWorkspaces, loadGuides, loadGuideDrafts, createGuide, guideTitleFromBody} from '../storage/index.ts';
+import {addCategory, listCategories, loadWorkspaces, loadGuides, moveCategory, putWorkspace, removeCategory, renameCategory, saveCategoryList, type Workspace, loadGuideDrafts, createGuide, guideTitleFromBody} from '../storage/index.ts';
 import type {Page, PageContext} from './app.ts';
 import {GITHUB_URL} from './links.ts';
 import {version} from '../../package.json';
@@ -154,28 +154,160 @@ export function mountPuzzles(ctx: PageContext): Page {
 }
 
 export function mountCollection(ctx: PageContext): Page {
-  ctx.root.innerHTML = `<section class="box collection" aria-label="collection"><h2>collection</h2><div class="box-body"><div class="grid"></div><div class="grid-actions"><a class="btn" href="/puzzles" data-link>+ new puzzle</a></div></div></section>`;
-  const grid = ctx.root.querySelector('.grid')!;
-  for (const workspace of loadWorkspaces()) {
+  let organize = false;
+  let notice = '';
+  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') => {
+    const e = document.createElement(tag);
+    if (className) e.className = className;
+    if (text) e.textContent = text;
+    return e;
+  };
+  const button = (label: string, onclick: () => void, className = '', aria = '') => {
+    const b = el('button', className, label);
+    b.type = 'button';
+    if (aria) b.setAttribute('aria-label', aria);
+    b.onclick = onclick;
+    return b;
+  };
+  const setCategory = (workspace: Workspace, category: string | undefined) => {
+    const next = {...workspace};
+    if (category) next.category = category; else delete next.category;
+    putWorkspace(next);
+  };
+
+  const tile = (workspace: Workspace, categories: string[]) => {
     const puzzle = D.getPuzzle(workspace.puzzleId)!;
-    const link = document.createElement('a');
-    link.className = 'tile';
+    const cell = el('div', 'tile-cell');
+    const link = el('a', 'tile');
     link.href = `/workspace/${workspace.id}`;
     link.dataset.link = '';
     link.dataset.workspace = workspace.id;
     link.append(thumbnailWell(puzzle, workspace.defaultView, workspace.background, {stickerColors: workspace.stickerColors}));
-    const row = document.createElement('span');
-    row.className = 'tile-row';
-    const name = document.createElement('span');
-    name.className = 'tile-name';
-    name.textContent = workspace.name;
-    const tag = document.createElement('span');
-    tag.className = 'tile-tag';
-    tag.textContent = puzzle.name;
-    row.append(name, tag);
+    const row = el('span', 'tile-row');
+    row.append(el('span', 'tile-name', workspace.name), el('span', 'tile-tag', puzzle.name));
     link.append(row);
-    grid.append(link);
-  }
+    cell.append(link);
+    if (organize) {
+      const select = el('select', 'select tile-category');
+      select.setAttribute('aria-label', `category for ${workspace.name}`);
+      select.innerHTML = '<option value="">uncategorized</option>';
+      for (const name of categories) select.append(new Option(name, name));
+      select.value = workspace.category ?? '';
+      select.onchange = () => { setCategory(workspace, select.value || undefined); render(); };
+      cell.append(select);
+    }
+    return cell;
+  };
+
+  const windowOf = (title: string, className: string) => {
+    const section = el('section', `box ${className}`);
+    section.setAttribute('aria-label', title);
+    const body = el('div', 'box-body');
+    section.append(el('h2', '', title), body);
+    return {section, body};
+  };
+
+  const render = () => {
+    const workspaces = loadWorkspaces();
+    const categories = listCategories(workspaces);
+    const custom = categories.length > 0;
+    ctx.root.replaceChildren();
+
+    const actions = el('div', 'grid-actions');
+    actions.append(button(organize ? 'done' : 'organize', () => { organize = !organize; notice = ''; render(); }, 'organize-toggle'));
+    const add = el('a', 'btn', '+ new puzzle');
+    add.href = '/puzzles';
+    add.dataset.link = '';
+    actions.append(add);
+
+    const organizer = el('form', 'category-add');
+    if (organize) {
+      const input = el('input');
+      input.setAttribute('aria-label', 'new category name');
+      input.placeholder = 'new category';
+      input.maxLength = 60;
+      input.autocomplete = 'off';
+      const submit = el('button', '', '+ new category');
+      submit.type = 'submit';
+      const status = el('span', 'category-status', notice);
+      status.setAttribute('role', 'status');
+      organizer.onsubmit = e => {
+        e.preventDefault();
+        const next = addCategory(categories, input.value);
+        if (next.length === categories.length) { notice = input.value.trim() ? 'that category already exists' : 'enter a category name'; render(); return; }
+        saveCategoryList(next);
+        notice = '';
+        render();
+      };
+      organizer.append(input, submit, status);
+    }
+
+    const fill = (body: HTMLElement, list: Workspace[]) => {
+      if (!list.length) { body.append(el('p', 'category-empty', 'no puzzles here yet')); return; }
+      const grid = el('div', 'grid');
+      for (const w of list) grid.append(tile(w, categories));
+      body.append(grid);
+    };
+
+    if (!custom) {
+      const {section, body} = windowOf('collection', 'collection');
+      if (organize) body.append(organizer);
+      const grid = el('div', 'grid');
+      for (const w of workspaces) grid.append(tile(w, categories));
+      body.append(grid, actions);
+      ctx.root.append(section);
+      return;
+    }
+
+    const bar = el('div', 'collection-bar');
+    if (organize) bar.append(organizer);
+    bar.append(actions);
+    ctx.root.append(bar);
+
+    const groups = [...categories.map(name => ({name, own: true})), {name: 'uncategorized', own: false}];
+    for (const {name, own} of groups) {
+      const list = workspaces.filter(w => (own ? w.category === name : !w.category));
+      if (!own && !list.length) continue;
+      const {section, body} = windowOf(name, 'collection-category');
+      if (own && organize) {
+        const index = categories.indexOf(name);
+        const tools = el('form', 'category-tools');
+        const input = el('input');
+        input.value = name;
+        input.maxLength = 60;
+        input.autocomplete = 'off';
+        input.setAttribute('aria-label', `rename ${name}`);
+        const rename = el('button', '', 'rename');
+        rename.type = 'submit';
+        tools.onsubmit = e => {
+          e.preventDefault();
+          const to = input.value.trim();
+          const next = renameCategory(categories, name, to);
+          if (to === name) return;
+          if (next.join('\n') === categories.join('\n')) { notice = 'that name is empty or already used'; render(); return; }
+          saveCategoryList(next);
+          for (const w of list) setCategory(w, to);
+          notice = '';
+          render();
+        };
+        const up = button('▲', () => { saveCategoryList(moveCategory(categories, name, -1)); render(); }, '', `move ${name} up`);
+        const down = button('▼', () => { saveCategoryList(moveCategory(categories, name, 1)); render(); }, '', `move ${name} down`);
+        up.disabled = index === 0;
+        down.disabled = index === categories.length - 1;
+        const del = button('delete', () => {
+          saveCategoryList(removeCategory(categories, name));
+          for (const w of list) setCategory(w, undefined);
+          render();
+        }, 'danger', `delete category ${name}`);
+        tools.append(input, rename, up, down, del);
+        body.append(tools);
+      }
+      fill(body, list);
+      ctx.root.append(section);
+    }
+  };
+
+  render();
 }
 
 export function mountNotFound(ctx: PageContext): Page {
