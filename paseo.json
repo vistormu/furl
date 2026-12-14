@@ -1,0 +1,10 @@
+{
+  "$schema": "https://paseo.sh/schemas/paseo.json.v1.json",
+  "scripts": {
+    "dev": {
+      "type": "service",
+      "command": "just dev",
+      "port": 5173
+    }
+  }
+}
