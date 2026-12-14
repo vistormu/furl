@@ -24,6 +24,8 @@ the workspace has no page title and no save or discard buttons. it consists of t
 
 `flat view` sits directly below `cube view` in an orange-header `A5` box with a sunken well matching the workspace background color. it is read-only (no pointer or keyboard interaction), dims in place alongside `cube view` when notation is invalid, and renders all six faces in canonical orientation (`U` top, `L F R B` middle row, `D` bottom) as a shared-scale 6-view orthographic projection from the puzzle's 3d geometry (preserving bandaged fused stickers, super center circles/wedges, and shape-shifted overhangs/45° slices). it stays live-synced with `cube view` for playback, sticker labels, and `analytics` (matching focus/unaffected dimming, per-face orientation arcs, and a single shared cross-face 2d overlay for cycle arrows and open paths).
 
+the workspace box in setup and settings has a stickers row with six raised face swatches and a reset colors action. a swatch opens the shared hsv picker with sticker presets, and changes immediately recolor the primitive preview. reset colors and reset defaults both restore the puzzle palette.
+
 ## responsive layout
 
 phone (`390px` reference) keeps the same 2000s chrome and stacked `sequences` / `cube view` / `flat view` boxes with an 8px navy margin around the outer `A5` page frame, a compact banner, horizontally scrollable tabs and turn strip, the compact d-pad in the cube well, the single-row control bar (`|◄`, `◄|`, `►`, `|►`, `07/14`, `1× ▾`, sticker swatch, label field, `analytics`), and the three 88×31 footer badges.

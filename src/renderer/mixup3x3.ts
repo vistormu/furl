@@ -425,6 +425,7 @@ export function createMixupVisualSpec(): PuzzleVisualSpec {
   };
 
   return {
+    defaultStickerColors: CUBOID_STICKER_COLORS,
     solvedState: () => SOLVED_MIXUP,
     applyMove: applyMoveMixup,
     viewHalf: 2.75,

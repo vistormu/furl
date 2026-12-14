@@ -366,6 +366,7 @@ export const SUPER_3X3X3: PuzzleDefinition = Object.freeze({
   category: '3x3x3 modifications',
   defaultWorkspaceName: 'my super 3×3×3',
   defaultBackground: '#f3e8fa',
+  defaultStickerColors: CUBOID_STICKER_COLORS,
   defaultView: 'iso-ufr',
   views: CUBOID_VIEWS,
   legalMoves: SUPER_LEGAL_MOVES,

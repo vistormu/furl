@@ -1,6 +1,6 @@
 # sticker colors cannot be changed in workspace settings
 
-status: open
+status: done
 
 a workspace uses fixed default sticker colors for its puzzle with no way to customize them.
 

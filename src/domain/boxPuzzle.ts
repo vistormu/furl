@@ -410,6 +410,7 @@ export function createBoxPuzzle(mechanism: BoxMechanismSpec, options: BoxPuzzleO
     category: 'cuboids' as const,
     defaultWorkspaceName: `my ${name}`,
     defaultBackground: options.background ?? '#eaf6ee',
+    defaultStickerColors: BOX_STICKER_COLORS,
     defaultView: 'iso-ufr',
     views: CUBOID_VIEWS,
     legalMoves,

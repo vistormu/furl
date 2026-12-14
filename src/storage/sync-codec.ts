@@ -47,8 +47,10 @@ export function decodeSyncOp(raw: unknown, known = true): SyncOp {
     toRecordOperation(op, '3x3x3', known);
   } else if (op.table === 'guides') {
     if (op.kind === 'put' && decodeGuide(op.fields).id !== op.rowId) throw new Error('mismatched guide id');
-  } else if (op.kind === 'put' && decodeSyncedWorkspace(op.fields, known).id !== op.rowId) {
-    throw new Error('mismatched workspace id');
+  } else if (op.kind === 'put') {
+    const fields = decodeSyncedWorkspace(op.fields, known);
+    if (fields.id !== op.rowId) throw new Error('mismatched workspace id');
+    return {...op, fields};
   }
   return op;
 }

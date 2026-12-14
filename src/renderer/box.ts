@@ -264,6 +264,7 @@ export function createBoxVisualSpec(puzzle: BoxPuzzleImpl): PuzzleVisualSpec {
   };
 
   return {
+    defaultStickerColors: BOX_STICKER_COLORS,
     solvedState: () => puzzle.solved,
     applyMove: puzzle.applyMove,
     viewHalf: Math.max(...solvedHalf) * 1.7,

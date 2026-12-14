@@ -1,15 +1,17 @@
 // Three.js 26-piece cube: rigid layer-turn animation, independent camera orbit, piece picking and the analytics overlay.
 import * as THREE from 'three';
 import {applyMove, PIECES_3X3, SOLVED_3X3, type CubeState3x3, type Move, type PieceId} from '../domain/index.ts';
+import {CUBOID_STICKER_COLORS, type StickerColors} from '../domain/cuboid.ts';
 import {activeFocusId, filterOverlayForSelection, computeOverlay, overlayVisible, fadeOpacity, focusSet, type AnalyticsOverlayState} from './analytics.ts';
 import {CAMERA_DISTANCE, canonicalUp, nearestCanonicalPose, stepPose, type CameraPose, type CameraStep} from './camera.ts';
 import type {FlatFrame, FlatSlot} from './flat.ts';
 import {itemsToSvg, projector} from './overlay.ts';
 import {centerUp, clampProgress, computePiecePoses, normalOf, slotLabel, slotPosition, type TurnPose} from './poses.ts';
 import {parseSticker, stickerId, type StickerId} from './stickers.ts';
+import {paintStickerColors} from './sticker-colors.ts';
 
 /** Sticker colors: yellow up, blue front, red right, white down, green back, orange left. */
-export const STICKER_COLORS: Readonly<Record<string, number>> = {U: 0xf2c200, F: 0x2457d6, R: 0xd8342c, D: 0xf4f4f4, B: 0x1e9e4a, L: 0xf08a00};
+export const STICKER_COLORS = CUBOID_STICKER_COLORS;
 const BODY_COLOR = 0x1a1a2e, GRID_COLOR = 0x1a1a2e;
 
 /** A turn applied to `from`, shown at `progress` in [0, 1] (clamped). */
@@ -19,6 +21,7 @@ export type CubeRendererOptions = {
   /** element the renderer fills; it is made `position: relative` when static */
   readonly container: HTMLElement;
   readonly state?: CubeState3x3;
+  readonly stickerColors?: StickerColors;
   /** pointer is over a piece (mouse) or null when it leaves; never changes puzzle state */
   readonly onHoverPiece?: (id: PieceId | null) => void;
   /** a tap or click selected a piece, or null when it cleared the selection */
@@ -156,6 +159,7 @@ export class CubeRenderer {
       this.scene.add(group);
       this.pieces.set(info.id, {id: info.id, group, body, outline, materials, stickers, patches: []});
     }
+    if (options.stickerColors) paintStickerColors(this.pieces.values(), STICKER_COLORS, BODY_COLOR, options.stickerColors);
     this.solvedOutline = new THREE.LineSegments(outlineEdges, this.track(new THREE.LineBasicMaterial({color: 0x19c3e6})));
     this.solvedOutline.visible = false;
     this.scene.add(this.solvedOutline);
@@ -227,6 +231,11 @@ export class CubeRenderer {
   /** While continuous playback runs the analytics overlay stays hidden: it would otherwise flash between consecutive turn animations. */
   setPlaying(playing: boolean): void { this.playing = playing; this.invalidate(); }
   /** Display labels per sticker, shown as paper patches fixed at the dead center of that sticker in 3D. */
+  setStickerColors(colors?: StickerColors): void {
+    paintStickerColors(this.pieces.values(), STICKER_COLORS, BODY_COLOR, colors);
+    this.invalidate();
+  }
+
   setStickerLabels(labels: ReadonlyMap<StickerId, string> | Readonly<Record<string, string>>): void {
     this.labels = labels instanceof Map ? new Map(labels) : new Map(Object.entries(labels) as [StickerId, string][]);
     for (const view of this.pieces.values()) {

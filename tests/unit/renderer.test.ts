@@ -9,6 +9,40 @@ import {
 } from '../../src/renderer/index.ts';
 import {slotLabel, slotPosition} from '../../src/renderer/poses.ts';
 import {itemsToSvg} from '../../src/renderer/overlay.ts';
+import {BOX_2X3X4, CUBOID_2X2X2, POCKET_CUBE, resolveStickerColor} from '../../src/domain/index.ts';
+import {createBandaged3x3VisualSpec, createBoxVisualSpec, createCuboidPuzzleVisualSpec, createMixupVisualSpec, createSuperVisualSpec} from '../../src/renderer/index.ts';
+import {paintStickerColors} from '../../src/renderer/sticker-colors.ts';
+
+test('scene sticker colors update home faces and center ticks and restore each puzzle palette', () => {
+  for (const spec of [createCuboidPuzzleVisualSpec(CUBOID_2X2X2), createBoxVisualSpec(BOX_2X3X4),
+    createSuperVisualSpec(), createMixupVisualSpec(), createBandaged3x3VisualSpec(POCKET_CUBE)]) {
+    const disposables: {dispose(): void}[] = [];
+    const {pieces} = spec.buildPieces(new THREE.Scene(), item => { disposables.push(item); return item; });
+    const body = 0x1a1a2e;
+    try {
+      paintStickerColors(pieces.values(), spec.defaultStickerColors, body, {F: '#e5489b'});
+      const readColors = (face: string) => [...pieces.values()].flatMap(piece => {
+        const sticker = piece.stickers.get(face);
+        return sticker ? [(sticker.material as THREE.MeshBasicMaterial).color.getHex()] : [];
+      });
+      expect(new Set(readColors('F'))).toEqual(new Set([0xe5489b]));
+      expect(new Set(readColors('U'))).toEqual(new Set([spec.defaultStickerColors.U!]));
+      for (const piece of pieces.values()) {
+        for (const child of piece.group.children) {
+          if (child.userData.tick !== 'F') continue;
+          const tick = child as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+          expect(tick.material.color.getHex()).toBe(new THREE.Color(0xe5489b).lerp(new THREE.Color(body), 0.38).getHex());
+        }
+      }
+      paintStickerColors(pieces.values(), spec.defaultStickerColors, body);
+      expect(new Set(readColors('F'))).toEqual(new Set([spec.defaultStickerColors.F!]));
+    } finally {
+      disposables.forEach(item => item.dispose());
+    }
+  }
+  expect(resolveStickerColor('F', '#2457d6', {F: '#e5489b'})).toBe('#e5489b');
+  expect(resolveStickerColor('F', '#2457d6', {U: '#e5489b'})).toBe('#2457d6');
+});
 
 const moves = (text: string): Move[] => {
   const result = compileComposerText(text);

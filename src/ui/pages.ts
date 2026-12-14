@@ -163,7 +163,7 @@ export function mountCollection(ctx: PageContext): Page {
     link.href = `/workspace/${workspace.id}`;
     link.dataset.link = '';
     link.dataset.workspace = workspace.id;
-    link.append(thumbnailWell(puzzle, workspace.defaultView, workspace.background));
+    link.append(thumbnailWell(puzzle, workspace.defaultView, workspace.background, {stickerColors: workspace.stickerColors}));
     const row = document.createElement('span');
     row.className = 'tile-row';
     const name = document.createElement('span');
@@ -197,7 +197,7 @@ export function mountGuides(ctx: PageContext): Page {
     if (!workspace) continue;
     const puzzle = D.getPuzzle(workspace.puzzleId); if (!puzzle) continue;
     const link = document.createElement('a'); link.className = 'tile'; link.href = `/guides/${guide.id}`; link.dataset.link = '';
-    link.append(thumbnailWell(puzzle, workspace.defaultView, workspace.background));
+    link.append(thumbnailWell(puzzle, workspace.defaultView, workspace.background, {stickerColors: workspace.stickerColors}));
     const row = document.createElement('span'); row.className = 'tile-row';
     const title = document.createElement('span'); title.className = 'tile-name'; title.textContent = guideTitleFromBody(drafts.find(d => d.id === guide.id)?.body ?? guide.body) ?? 'untitled';
     const tag = document.createElement('span'); tag.className = 'tile-tag'; tag.textContent = workspace.name;

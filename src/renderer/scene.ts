@@ -2,13 +2,14 @@
 // piece/sticker picking, 3D paper label patches, uniform focus fading, rigid animation and SVG analytics overlay.
 // Each puzzle supplies a `PuzzleVisualSpec` (or uses `createCuboidVisualSpec` for cuboid puzzles).
 import * as THREE from 'three';
-import type {Move, PuzzleAnalysis, PuzzleState} from '../domain/index.ts';
+import type {Move, PuzzleAnalysis, PuzzleRendererOptions, PuzzleState, StickerColors} from '../domain/index.ts';
 import type {GenericPieceInfo} from '../domain/cuboid.ts';
 import {activeFocusId, filterOverlayForSelection, fadeOpacity, FADE_OPACITY, overlayVisible, type OverlayItem} from './analytics.ts';
 import {CAMERA_DISTANCE, canonicalUp, nearestCanonicalPose, stepPose, type CameraPose, type CameraStep} from './camera.ts';
 import type {FlatFrame, FlatSlot} from './flat.ts';
 import {itemsToSvg, projector} from './overlay.ts';
 import {centerUp, clampProgress, normalOf, type Pose} from './poses.ts';
+import {paintStickerColors} from './sticker-colors.ts';
 
 const BODY_COLOR = 0x1a1a2e;
 const GRID_COLOR = 0x1a1a2e;
@@ -23,14 +24,7 @@ const SNAP_MS = 160;
 export type SceneTurn = {readonly from: PuzzleState; readonly move: Move; readonly progress: number};
 export type SceneAnalytics = {readonly analysis: PuzzleAnalysis};
 
-export type SceneRendererOptions = {
-  readonly container: HTMLElement;
-  readonly state?: PuzzleState;
-  readonly onHoverPiece?: (id: string | null) => void;
-  readonly onSelectPiece?: (id: string | null) => void;
-  readonly onSelectSticker?: (id: string | null) => void;
-  readonly pixelRatio?: number;
-};
+export type SceneRendererOptions = PuzzleRendererOptions;
 
 export type PieceVisual = {
   readonly id: string;
@@ -48,6 +42,7 @@ export type PieceVisual = {
 };
 
 export type PuzzleVisualSpec = {
+  readonly defaultStickerColors: Readonly<Record<string, number>>;
   readonly solvedState: () => PuzzleState;
   readonly applyMove: (state: PuzzleState, move: Move) => PuzzleState;
   readonly buildPieces: (
@@ -169,6 +164,7 @@ export class PuzzleSceneRenderer {
     this.pieces = built.pieces;
     this.solvedOutline = built.solvedOutline;
     this.stickerOutline = built.stickerOutline;
+    if (options.stickerColors) paintStickerColors(this.pieces.values(), spec.defaultStickerColors, BODY_COLOR, options.stickerColors);
 
     this.listen(this.canvas, 'pointerdown', e => this.onPointerDown(e as PointerEvent));
     this.listen(this.canvas, 'pointermove', e => this.onPointerMove(e as PointerEvent));
@@ -222,6 +218,11 @@ export class PuzzleSceneRenderer {
 
   setAnalytics(overlay: SceneAnalytics | null): void { this.analytics = overlay; this.invalidate(); }
   setPlaying(playing: boolean): void { this.playing = playing; this.invalidate(); }
+
+  setStickerColors(colors?: StickerColors): void {
+    paintStickerColors(this.pieces.values(), this.spec.defaultStickerColors, BODY_COLOR, colors);
+    this.invalidate();
+  }
 
   setStickerLabels(labels: ReadonlyMap<string, string> | Readonly<Record<string, string>>): void {
     this.labels = labels instanceof Map ? new Map(labels) : new Map(Object.entries(labels));
@@ -810,6 +811,7 @@ export function createCuboidVisualSpec(config: CuboidVisualConfig): PuzzleVisual
   };
 
   return {
+    defaultStickerColors: colors,
     solvedState,
     applyMove,
     viewHalf: config.viewHalf,

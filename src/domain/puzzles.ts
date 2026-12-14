@@ -1,7 +1,7 @@
 // Puzzle-agnostic registry. Every puzzle (3×3×3, 3×3×2, 4×4×4, megaminx, square-1, ...) implements PuzzleDefinition;
 // UI, storage, and the scene renderer talk only to these interfaces.
 import {CUBE_3X3_FAMILIES} from './catalog.ts';
-import {CUBOID_STICKER_COLORS, CUBOID_VIEWS, makeStickerDescriber} from './cuboid.ts';
+import {CUBOID_STICKER_COLORS, CUBOID_VIEWS, makeStickerDescriber, type StickerColors} from './cuboid.ts';
 import {CUBE_3X3_MIRROR_PLANES, mapCubeMove, unmapCubeMove} from './orientation.ts';
 import {analyzeEffect, applyMoves, PIECE_BY_ID, SOLVED_3X3, type CubeState3x3, type OrbitState} from './puzzle3x3.ts';
 import type {Move, PrimitiveCatalog} from './sequence-types.ts';
@@ -47,6 +47,7 @@ export type StickerMeta = {
 export type PuzzleRendererOptions = {
   readonly container: HTMLElement;
   readonly state?: PuzzleState;
+  readonly stickerColors?: StickerColors;
   readonly onHoverPiece?: (id: string | null) => void;
   readonly onSelectPiece?: (id: string | null) => void;
   readonly onSelectSticker?: (id: string | null) => void;
@@ -62,6 +63,7 @@ export type PuzzleRenderer = {
   animateTurn(from: PuzzleState, move: Move, durationMs?: number): Promise<boolean>;
   setAnalytics(overlay: {readonly analysis: PuzzleAnalysis} | null): void;
   setPlaying(playing: boolean): void;
+  setStickerColors(colors?: StickerColors): void;
   setStickerLabels(labels: ReadonlyMap<string, string> | Readonly<Record<string, string>>): void;
   refreshPatches(): void;
   setSelectedSticker(id: string | null): void;
@@ -109,6 +111,7 @@ export type PuzzleDefinition = {
   readonly category: PuzzleCategory;
   readonly defaultWorkspaceName: string;
   readonly defaultBackground: string;
+  readonly defaultStickerColors: Readonly<Record<string, number>>;
   readonly defaultView: string;
   readonly views: readonly PuzzleView[];
   readonly legalMoves: readonly LegalMove[];
@@ -168,6 +171,7 @@ export const CUBE_3X3X3: PuzzleDefinition = Object.freeze({
   category: 'nxnxn',
   defaultWorkspaceName: 'my 3×3×3',
   defaultBackground: '#e7f0fb',
+  defaultStickerColors: CUBOID_STICKER_COLORS,
   defaultView: 'iso-ufr',
   views: CUBOID_VIEWS,
   legalMoves: cubeLegalMoves,

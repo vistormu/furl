@@ -325,7 +325,8 @@ button.danger {
   width: 72px;
   color: var(--color-ink);
 }
-.field-row:nth-child(2) .field-label:first-child {
+.field-row:nth-child(2) .field-label:first-child,
+.sticker-row > .field-label {
   width: 72px;
 }
 .view-label {
@@ -351,6 +352,25 @@ button.danger {
 }
 .color-trigger .caret {
   font-size: 8px;
+}
+.sticker-controls,
+.sticker-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+.sticker-buttons {
+  gap: 4px;
+}
+.sticker-trigger {
+  width: 36px;
+  padding: 0 4px;
+  gap: 4px;
+}
+.sticker-trigger[aria-expanded="true"] {
+  box-shadow: var(--sunken);
 }
 .select {
   height: 28px;
@@ -413,13 +433,12 @@ button.danger {
 }
 .sv {
   position: relative;
-  flex: none;
-  width: 156px;
+  flex: 0 1 156px;
+  min-width: 0;
   height: 136px;
   box-shadow: var(--sunken);
   cursor: crosshair;
   touch-action: none;
-  flex: none;
 }
 .sv-dot {
   position: absolute;
@@ -741,8 +760,15 @@ button.danger {
     gap: 10px;
   }
   .field-row:first-child .field-label,
-  .field-row:nth-child(2) .field-label:first-child {
+  .field-row:nth-child(2) .field-label:first-child,
+  .sticker-row > .field-label {
     width: 40px;
+  }
+  .sticker-row {
+    align-items: flex-start;
+  }
+  .sticker-row > .field-label {
+    padding-top: 6px;
   }
   .field-row:nth-child(2) {
     flex-wrap: wrap;

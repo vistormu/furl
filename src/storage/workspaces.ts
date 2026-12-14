@@ -18,8 +18,11 @@ export type Workspace = Omit<SyncedWorkspace, 'libraryKey'> & {
 
 export const workspaceLibraryKey = (w: Pick<Workspace, 'id' | 'puzzleId' | 'libraryKey'>) => w.libraryKey ?? `${w.puzzleId}:${w.id}`;
 
-export function toSynced({id, puzzleId, name, background, defaultView, primitives, libraryKey}: Workspace, known = true) {
-  return decodeSyncedWorkspace({id, puzzleId, name, background, defaultView, primitives, libraryKey: libraryKey ?? `${puzzleId}:${id}`}, known);
+export function toSynced({id, puzzleId, name, background, stickerColors, defaultView, primitives, libraryKey}: Workspace, known = true) {
+  return decodeSyncedWorkspace({
+    id, puzzleId, name, background, defaultView, primitives, libraryKey: libraryKey ?? `${puzzleId}:${id}`,
+    ...(stickerColors !== undefined && {stickerColors}),
+  }, known);
 }
 
 const tabs = new Map<string, unknown>();

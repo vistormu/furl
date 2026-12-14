@@ -3,7 +3,7 @@
 import {strict as assert} from 'node:assert';
 import type {Browser, Page} from 'playwright';
 import {applyMoves, compileComposerText, SOLVED_3X3, statesEqual} from '../../src/domain/index.ts';
-import {chooseSimplify, App, controlWithServiceWorker, isMobile, press, putEntry, serverEntry, serverRecords, uniqueName, until, type Server} from './kit.mts';
+import {chooseSimplify, App, controlWithServiceWorker, isMobile, press, putEntry, serverEntry, serverRecords, serverWorkspaces, uniqueName, until, type Server} from './kit.mts';
 
 const finalState = (turns: string) => {
   const result = compileComposerText(turns);
@@ -918,6 +918,70 @@ export default async function acceptance(page: Page, url: string, errors: string
     await app.button('invert').click();
     assert.equal(await app.simplified.isHidden(), true);
     await app.waitExpansion("R U U' F");
+  });
+
+  await section('workspace sticker colors persist in the cube and reset to the puzzle palette', async () => {
+    await page.goto(new URL('puzzles/3x3x3/setup', url).href);
+    await page.locator('#ws-view').selectOption('front');
+    const face = page.getByRole('button', {name: 'F sticker color', exact: true});
+    const picker = page.getByRole('dialog', {name: 'F sticker color'});
+    const preview = page.locator('.prim-well canvas');
+    const canvasHas = (selector: string, rgb: number[]) => page.locator(selector).evaluate((element, [r, g, b]) => {
+      const source = element as HTMLCanvasElement;
+      const copy = document.createElement('canvas');
+      copy.width = source.width;
+      copy.height = source.height;
+      const ctx = copy.getContext('2d')!;
+      ctx.drawImage(source, 0, 0);
+      const {data} = ctx.getImageData(0, 0, copy.width, copy.height);
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] === r && data[i + 1] === g && data[i + 2] === b && data[i + 3] === 255) return true;
+      }
+      return false;
+    }, rgb);
+    const custom = [229, 72, 155], standard = [36, 87, 214];
+    const previewColor = (rgb: number[]) => canvasHas('.prim-well canvas', rgb);
+    const cubeColor = (rgb: number[]) => canvasHas('.cube-well:not(.prim-well) canvas', rgb);
+    const flatColor = (rgb: number[]) => canvasHas('.flat-well canvas', rgb);
+    const chooseColor = async () => {
+      await face.click();
+      await picker.getByRole('button', {name: 'preset #e5489b'}).click();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+      await picker.getByRole('button', {name: 'Close color picker'}).click();
+    };
+    await preview.waitFor();
+    await until('default preview color', () => previewColor(standard), Boolean);
+    await chooseColor();
+    await until('custom preview color', () => previewColor(custom), Boolean);
+    await page.getByRole('button', {name: 'create workspace »'}).click();
+    await page.waitForURL(/\/workspace\/[^/]+$/);
+    const workspaceUrl = page.url();
+    const workspaceId = new URL(workspaceUrl).pathname.split('/').at(-1);
+    const syncedColors = async () => {
+      const workspace = (await serverWorkspaces(server)).find(w => w.id === workspaceId)?.workspace;
+      return workspace ? workspace.stickerColors ?? {} : null;
+    };
+    await until('setup color carried to the cube', () => cubeColor(custom), Boolean);
+    await until('setup color synced', syncedColors, colors => colors?.F === '#e5489b');
+    await page.getByRole('link', {name: 'settings', exact: true}).click();
+    await page.getByRole('button', {name: 'reset colors', exact: true}).click();
+    await until('reset preview color', () => previewColor(standard), Boolean);
+    await until('reset colors synced', syncedColors, colors => !!colors && Object.keys(colors).length === 0);
+    await chooseColor();
+    await until('custom settings color synced', syncedColors, colors => colors?.F === '#e5489b');
+    await page.reload();
+    await until('settings color persisted', () => previewColor(custom), Boolean);
+    await page.goto(workspaceUrl);
+    await until('custom cube color', () => cubeColor(custom), Boolean);
+    await until('custom flat view color', () => flatColor(custom), Boolean);
+    assert.match(await app.pickCubeSticker(), /\/F$/);
+    assert.equal(await page.getByTestId('piece-swatches').evaluate(e => (e as HTMLElement).style.backgroundColor), 'rgb(229, 72, 155)');
+    await page.getByRole('link', {name: 'settings', exact: true}).click();
+    await page.getByRole('button', {name: 'reset defaults', exact: true}).click();
+    await until('reset defaults synced', syncedColors, colors => !!colors && Object.keys(colors).length === 0);
+    await page.goto(workspaceUrl);
+    await until('default cube color restored', () => cubeColor(standard), Boolean);
+    assert.equal(await cubeColor(custom), false);
   });
 
   assert.equal(isMobile(page) ? await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth) : true, true);

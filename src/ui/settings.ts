@@ -8,6 +8,7 @@ export type SettingsMode = {mode: 'setup'; puzzle: D.PuzzleDefinition} | {mode: 
 
 const esc = (text: string) => text.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!);
 const MAX_PRIMITIVES = 40;
+const EXTRA_STICKER_PRESETS = ['#9b55d3', '#e5489b'];
 
 /** Setup (a draft that `create workspace »` saves) and workspace settings (every change saves) share one layout. */
 export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
@@ -31,20 +32,29 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
         <div class="field-row"><label class="field-label" for="ws-name">name</label><input id="ws-name" class="grow" autocomplete="off" spellcheck="false" maxlength="60" /></div>
         <div class="field-row">
           <span class="field-label" id="bg-label"><span class="long">background</span><span class="short">bg</span></span>
-          <button type="button" class="color-trigger" aria-labelledby="bg-label" aria-haspopup="dialog" aria-expanded="false" data-testid="color-trigger"><span class="swatch"></span><span class="caret" aria-hidden="true">▾</span></button>
+          <button type="button" class="color-trigger" aria-labelledby="bg-label" aria-haspopup="dialog" aria-expanded="false" aria-controls="workspace-picker" data-testid="color-trigger"><span class="swatch"></span><span class="caret" aria-hidden="true">▾</span></button>
           <span class="row-break" aria-hidden="true"></span>
           <label class="field-label view-label" for="ws-view"><span class="long">default view</span><span class="short">view</span></label>
           <select id="ws-view" class="select grow-mobile">${puzzle.views.map(v => `<option value="${v.id}">${esc(v.label)}</option>`).join('')}</select>
         </div>
-        <div class="picker" role="dialog" aria-label="background color" hidden>
-          <div class="picker-head"><span>background color</span><button type="button" class="picker-close" aria-label="Close color picker">×</button></div>
+        <div class="field-row sticker-row">
+          <span class="field-label" id="sticker-label">stickers</span>
+          <div class="sticker-controls">
+            <div class="sticker-buttons" role="group" aria-labelledby="sticker-label">
+              ${D.STICKER_FACES.map(face => `<button type="button" class="color-trigger sticker-trigger" data-face="${face}" aria-label="${face} sticker color" aria-haspopup="dialog" aria-expanded="false" aria-controls="workspace-picker">${face}<span class="swatch"></span></button>`).join('')}
+            </div>
+            <button type="button" class="reset-colors">reset colors</button>
+          </div>
+        </div>
+        <div class="picker" id="workspace-picker" role="dialog" aria-labelledby="picker-title" hidden>
+          <div class="picker-head"><span id="picker-title">background color</span><button type="button" class="picker-close" aria-label="Close color picker">×</button></div>
           <div class="picker-body">
             <div class="sv" tabindex="0" role="slider" aria-label="saturation and brightness" aria-valuemin="0" aria-valuemax="100"><i class="sv-dot"></i></div>
             <div class="hue" tabindex="0" role="slider" aria-label="hue" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="359"><i class="hue-handle"></i></div>
             <div class="picker-side">
               <output class="picker-swatch" aria-label="selected color"></output>
               <span class="picker-presets-label">presets</span>
-              <div class="presets">${PRESET_BACKGROUNDS.map(c => `<button type="button" class="preset" style="background:${c}" data-color="${c}" aria-label="preset ${c}"></button>`).join('')}</div>
+              <div class="presets"></div>
             </div>
           </div>
         </div>
@@ -83,6 +93,9 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   const q = <T extends HTMLElement>(s: string) => ctx.root.querySelector<T>(s)!;
   const nameInput = q<HTMLInputElement>('#ws-name'), viewSelect = q<HTMLSelectElement>('#ws-view');
   const trigger = q<HTMLButtonElement>('.color-trigger'), picker = q('.picker'), well = q('.prim-well');
+  const faceButtons = D.STICKER_FACES.map(face => ({face, button: q<HTMLButtonElement>(`[data-face="${face}"]`)}));
+  const defaultColor = (face: D.StickerFace) => D.hexColor(puzzle.defaultStickerColors[face]!);
+  const faceColor = (face: D.StickerFace) => D.resolveStickerColor(face, defaultColor(face), draft.stickerColors);
   nameInput.value = draft.name;
   viewSelect.value = draft.defaultView;
 
@@ -108,12 +121,15 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
     const reset = button('reset defaults');
     reset.onclick = () => {
       const before = structuredClone(draft.primitives);
+      const beforeColors = draft.stickerColors;
       draft.primitives = structuredClone([...puzzle.defaultPrimitives]);
+      setStickerColors(undefined);
       selected = draft.primitives[0]?.symbol ?? '';
       save();
       renderList();
-      ctx.undo.show('primitives reset to defaults', () => {
+      ctx.undo.show(beforeColors ? 'primitives and sticker colors reset to defaults' : 'primitives reset to defaults', () => {
         draft.primitives = before;
+        setStickerColors(beforeColors);
         selected = before[0]?.symbol ?? '';
         save();
         renderList();
@@ -144,13 +160,22 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   };
 
   // ---- preview ----------------------------------------------------------
-  const renderer = puzzle.createRenderer({container: well});
+  const renderer = puzzle.createRenderer({container: well, stickerColors: draft.stickerColors});
   renderer.setCameraView(D.getView(puzzle, draft.defaultView).direction);
   const applyBackground = () => {
     trigger.querySelector<HTMLElement>('.swatch')!.style.background = draft.background;
     well.style.background = draft.background;
   };
   applyBackground();
+  const paintFaceButtons = () => {
+    for (const {face, button} of faceButtons) button.querySelector<HTMLElement>('.swatch')!.style.background = faceColor(face);
+  };
+  const setStickerColors = (colors: D.StickerColors | undefined) => {
+    draft.stickerColors = colors;
+    renderer.setStickerColors(colors);
+    paintFaceButtons();
+  };
+  paintFaceButtons();
   ctx.root.querySelectorAll<HTMLElement>('[data-step]').forEach(b => (b.onclick = () => renderer.stepCamera(b.dataset.step as CameraStep)));
   const readout = q('.readout');
   const selectedMove = () => {
@@ -294,6 +319,9 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
 
   // ---- colour picker ----------------------------------------------------
   const sv = q('.sv'), hue = q('.hue'), swatch = q('.picker-swatch');
+  const presets = q('.presets');
+  let activeTrigger: HTMLButtonElement | null = null;
+  let activeFace: D.StickerFace | undefined;
   let hsv: Hsv = hexToHsv(draft.background);
   const paintPicker = () => {
     const color = hsvToHex(hsv);
@@ -309,9 +337,16 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   };
   const setColor = (next: Hsv) => {
     hsv = next;
-    draft.background = hsvToHex(hsv);
-    applyBackground();
+    const color = hsvToHex(hsv);
     paintPicker();
+    if (activeFace) {
+      if (color === faceColor(activeFace)) return;
+      setStickerColors(D.normalizeStickerColors({...draft.stickerColors, [activeFace]: color}, puzzle.defaultStickerColors));
+    } else {
+      if (color === draft.background) return;
+      draft.background = color;
+      applyBackground();
+    }
     save();
   };
   const drag = (el: HTMLElement, move: (x: number, y: number) => void) => {
@@ -337,30 +372,62 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
     e.preventDefault();
     setColor({...hsv, h: Math.min(359.9, Math.max(0, hsv.h + d))});
   };
-  ctx.root.querySelectorAll<HTMLButtonElement>('.preset').forEach(b => (b.onclick = () => {
-    const color = b.dataset.color!;
-    if (isHex(color)) setColor(hexToHsv(color));
-  }));
-  const closePicker = () => { picker.hidden = true; trigger.setAttribute('aria-expanded', 'false'); };
-  trigger.onclick = () => {
-    const open = picker.hidden;
-    picker.hidden = !open;
-    trigger.setAttribute('aria-expanded', String(open));
-    if (open) {
-      hsv = hexToHsv(draft.background);
-      paintPicker();
-      const body = picker.parentElement!;
-      picker.style.top = `${trigger.offsetTop + trigger.offsetHeight + 4}px`;
-      picker.style.left = `${Math.max(0, Math.min(trigger.offsetLeft, body.clientWidth - picker.offsetWidth))}px`;
-    }
+  presets.onclick = e => {
+    const color = (e.target as HTMLElement).dataset.color;
+    if (color && isHex(color)) setColor(hexToHsv(color));
   };
-  q('.picker-close').onclick = () => { closePicker(); trigger.focus(); };
-  const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !picker.hidden) { closePicker(); trigger.focus(); } };
+  const closePicker = (restoreFocus = false) => {
+    picker.hidden = true;
+    activeTrigger?.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) activeTrigger?.focus();
+    activeTrigger = null;
+    activeFace = undefined;
+  };
+  const positionPicker = () => {
+    if (!activeTrigger) return;
+    const body = picker.parentElement!;
+    picker.style.top = `${activeTrigger.offsetTop + activeTrigger.offsetHeight + 4}px`;
+    picker.style.left = `${Math.max(0, Math.min(activeTrigger.offsetLeft, body.clientWidth - picker.offsetWidth))}px`;
+  };
+  const togglePicker = (button: HTMLButtonElement, face?: D.StickerFace) => {
+    const wasOpen = activeTrigger === button;
+    closePicker();
+    if (wasOpen) return;
+    activeTrigger = button;
+    activeFace = face;
+    q('#picker-title').textContent = face ? `${face} sticker color` : 'background color';
+    const palette = face ? [...D.STICKER_FACES.map(defaultColor), ...EXTRA_STICKER_PRESETS] : PRESET_BACKGROUNDS;
+    presets.innerHTML = palette.map(c => `<button type="button" class="preset" style="background:${c}" data-color="${c}" aria-label="preset ${c}"></button>`).join('');
+    hsv = hexToHsv(face ? faceColor(face) : draft.background);
+    paintPicker();
+    picker.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    positionPicker();
+    sv.focus();
+  };
+  trigger.onclick = () => togglePicker(trigger);
+  for (const {face, button} of faceButtons) button.onclick = () => togglePicker(button, face);
+  q('.reset-colors').onclick = () => {
+    const before = draft.stickerColors;
+    closePicker();
+    if (!before) return;
+    setStickerColors(undefined);
+    save();
+    ctx.undo.show('sticker colors reset to defaults', () => {
+      closePicker();
+      setStickerColors(before);
+      save();
+    });
+  };
+  q('.picker-close').onclick = () => closePicker(true);
+  const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !picker.hidden) closePicker(true); };
   document.addEventListener('keydown', onKey);
+  window.addEventListener('resize', positionPicker);
 
   return () => {
     playing++;
     document.removeEventListener('keydown', onKey);
+    window.removeEventListener('resize', positionPicker);
     renderer.dispose();
   };
 }

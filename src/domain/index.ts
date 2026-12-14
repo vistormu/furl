@@ -21,6 +21,7 @@ export {
   type PieceId, type PieceInfo, type PieceKind,
 } from './puzzle3x3.ts';
 export {simplifyMoves} from './simplify.ts';
+export {hexColor, normalizeStickerColors, resolveStickerColor, STICKER_FACES, type StickerColors, type StickerFace} from './cuboid.ts';
 export {CUBE_3X3_MIRROR_PLANES, mapCubeMove, unmapCubeMove} from './orientation.ts';
 export {
   completeStep, createPlaybackState, editInvalid, editValid, pause, play, PLAYBACK_SPEEDS, reset, scrub, setSimplified, setSpeed, stepNext, stepPrev,

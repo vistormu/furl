@@ -35,7 +35,7 @@ const pad = (n: number) => String(n).padStart(2, '0');
 
 export type EmbedContext = {
   readonly puzzle: D.PuzzleDefinition | undefined;
-  readonly workspace: D.GuideEmbedWorkspace & {readonly background: string};
+  readonly workspace: D.GuideEmbedWorkspace & {readonly background: string; readonly stickerColors?: D.StickerColors};
 };
 
 /** The source with the faulty range marked and a Helix-style `■` diagnostic right-aligned on its line. */
@@ -101,7 +101,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
   const snapshot = (e: Embed) => {
     if (e.live || e.still) return;
     e.still = snapshotter.render({
-      puzzle: puzzle!, state: shown(e), viewId: workspace.defaultView,
+      puzzle: puzzle!, state: shown(e), viewId: workspace.defaultView, stickerColors: workspace.stickerColors,
       width: Math.max(1, e.well.clientWidth), height: Math.max(1, e.well.clientHeight), analysis: analysis(e),
     });
     showStill(e);
@@ -138,7 +138,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
       host.style.cssText = 'position:absolute;inset:0';
       e.well.append(host);
       try {
-        e.live = {host, renderer: puzzle!.createRenderer({container: host, state: shown(e)})};
+        e.live = {host, renderer: puzzle!.createRenderer({container: host, state: shown(e), stickerColors: workspace.stickerColors})};
       } catch {
         host.remove();
         pool.release(e);

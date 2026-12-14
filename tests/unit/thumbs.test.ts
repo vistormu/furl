@@ -27,3 +27,26 @@ test('solved thumbnails use solved state and cache independently of previews in 
     else Reflect.deleteProperty(globalThis, 'document');
   }
 });
+
+test('thumbnail cache distinguishes palettes and reuses equivalent overrides', () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const element = () => ({style: {}, append() {}, remove() {}, className: ''});
+  Object.defineProperty(globalThis, 'document', {configurable: true, value: {createElement: element, body: element()}});
+  try {
+    const palettes: (D.StickerColors | undefined)[] = [];
+    const puzzle = {...D.CUBE_3X3X3, id: 'thumbnail-test-colors', createRenderer({stickerColors}: D.PuzzleRendererOptions) {
+      palettes.push(stickerColors);
+      return {setCameraView() {}, renderNow() {}, dispose() {}, canvas: {toDataURL: () => `image-${palettes.length}`}} as unknown as D.PuzzleRenderer;
+    }};
+    const view = puzzle.defaultView;
+    expect(thumbnail(puzzle, view)).toBe('image-1');
+    expect(thumbnail(puzzle, view, {stickerColors: {U: '#123456', F: '#e5489b'}})).toBe('image-2');
+    expect(thumbnail(puzzle, view, {stickerColors: {U: '#123456', F: '#9b55d3'}})).toBe('image-3');
+    expect(thumbnail(puzzle, view, {stickerColors: {F: '#E5489B', U: '#123456', D: '#f4f4f4'}})).toBe('image-2');
+    expect(thumbnail(puzzle, view, {stickerColors: {F: '#2457d6'}})).toBe('image-1');
+    expect(palettes).toEqual([undefined, {U: '#123456', F: '#e5489b'}, {U: '#123456', F: '#9b55d3'}]);
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'document', original);
+    else Reflect.deleteProperty(globalThis, 'document');
+  }
+});

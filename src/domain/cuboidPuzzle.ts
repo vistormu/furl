@@ -259,6 +259,7 @@ export function createCuboidPuzzle(nx: number, ny: number, nz: number, options: 
     category: options.category ?? (nx === ny && ny === nz ? 'nxnxn' : 'cuboids'),
     defaultWorkspaceName: `my ${name}`,
     defaultBackground: options.background ?? '#eef2f7',
+    defaultStickerColors: CUBOID_STICKER_COLORS,
     defaultView: 'iso-ufr',
     views: CUBOID_VIEWS,
     legalMoves,
