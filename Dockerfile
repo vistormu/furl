@@ -27,6 +27,7 @@ RUN bun install --frozen-lockfile
 
 COPY index.html tsconfig.json vite.config.ts ./
 COPY bend ./bend
+COPY docs/changelog/*.md ./docs/changelog/
 COPY public ./public
 COPY scripts/emit-bend.ts ./scripts/emit-bend.ts
 COPY server ./server

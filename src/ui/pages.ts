@@ -5,6 +5,7 @@ import type {Page, PageContext} from './app.ts';
 import {GITHUB_URL} from './links.ts';
 import {version} from '../../package.json';
 import {previewState, thumbnailWell} from './thumbs.ts';
+import {changelogHeadings, loadChangelog, type Release} from '../domain/changelog.ts';
 
 const VISITED_KEY = 'furl.visited.v1';
 const COUNT_KEY = 'furl.visitors.v1';
@@ -32,7 +33,107 @@ async function visitorCount(): Promise<number | null> {
 }
 const led = (count: number | null) => (count === null ? '——————' : String(Math.min(count, 999_999)).padStart(6, '0'));
 
+const releaseTitle = ({version, date}: Release) => `${version} (${date})`;
+const changelogHash = '#changelog';
+let onHomeHistory: ((event: PopStateEvent) => void) | undefined;
+
+// app.ts imports this module before registering its popstate router. Handle the home hash first to keep the portal mounted.
+if (typeof window !== 'undefined') {
+  window.addEventListener('popstate', event => onHomeHistory?.(event));
+}
+
+function mountHomeChangelog(root: HTMLElement, releases: Release[]): () => void {
+  const latest = releases[0];
+  if (!latest) {
+    root.querySelector('.portal-news')?.remove();
+    return () => {};
+  }
+  const main = root.querySelector<HTMLElement>('.portal-main')!;
+  const toggle = root.querySelector<HTMLButtonElement>('.news-toggle')!;
+  root.querySelector('.news-title')!.textContent = releaseTitle(latest);
+  root.querySelector('.news-summary')!.textContent = latest.summary;
+
+  const view = document.createElement('section');
+  view.className = 'box changelog';
+  view.setAttribute('aria-label', 'changelog');
+  view.innerHTML = `
+    <header class="changelog-header">
+      <h2 tabindex="-1">changelog</h2>
+      <button type="button">back</button>
+    </header>
+    <div class="box-body changelog-releases"></div>`;
+  const heading = view.querySelector('h2')!;
+  const body = view.querySelector('.changelog-releases')!;
+  for (const release of releases) {
+    const article = document.createElement('article');
+    const title = document.createElement('h3');
+    title.textContent = releaseTitle(release);
+    const summary = document.createElement('p');
+    summary.textContent = release.summary;
+    article.append(title, summary);
+    for (const category of changelogHeadings) {
+      const entries = release.sections[category];
+      if (!entries) continue;
+      const categoryTitle = document.createElement('h4');
+      categoryTitle.textContent = category;
+      const list = document.createElement('ul');
+      for (const entry of entries) {
+        const item = document.createElement('li');
+        item.textContent = entry;
+        list.append(item);
+      }
+      article.append(categoryTitle, list);
+    }
+    body.append(article);
+  }
+
+  const overview = [...main.children];
+  const route = location.pathname + location.search;
+  const urlShowsChangelog = () => location.hash === changelogHash;
+  const showCurrentView = () => {
+    const open = urlShowsChangelog();
+    const hadFocus = main.contains(document.activeElement);
+    if (open !== view.isConnected) main.replaceChildren(...(open ? [view] : overview));
+    toggle.textContent = open ? 'back' : 'see more';
+    toggle.setAttribute('aria-expanded', String(open));
+    if (hadFocus && !open) toggle.focus({preventScroll: true});
+  };
+  const close = () => {
+    if (history.state?.homeChangelog) {
+      history.back();
+    } else {
+      history.replaceState(history.state, '', route);
+      showCurrentView();
+    }
+  };
+  toggle.onclick = () => {
+    if (urlShowsChangelog()) {
+      close();
+    } else {
+      history.pushState({homeChangelog: true}, '', route + changelogHash);
+      showCurrentView();
+      heading.focus();
+    }
+  };
+  view.querySelector('button')!.onclick = close;
+
+  // Handle same-page history before the app's document-wide route renderer.
+  const onPopState = (event: PopStateEvent) => {
+    if (location.pathname + location.search !== route || view.isConnected === urlShowsChangelog()) return;
+    event.stopImmediatePropagation();
+    showCurrentView();
+  };
+  onHomeHistory = onPopState;
+  window.addEventListener('hashchange', showCurrentView);
+  showCurrentView();
+  return () => {
+    if (onHomeHistory === onPopState) onHomeHistory = undefined;
+    window.removeEventListener('hashchange', showCurrentView);
+  };
+}
+
 export async function mountHome(ctx: PageContext): Promise<Page> {
+  const releases = loadChangelog();
   const cube = D.PUZZLES[0]!;
   ctx.root.innerHTML = `
     <section class="box hero" aria-label="welcome to furl">
@@ -49,7 +150,7 @@ export async function mountHome(ctx: PageContext): Promise<Page> {
       </div>
     </section>
     <div class="portal">
-      <div class="portal-main">
+      <div class="portal-main" id="home-portal-main">
         <section class="box does" aria-label="what furl does">
           <h2>what furl does</h2>
           <div class="box-body cards">
@@ -77,13 +178,16 @@ export async function mountHome(ctx: PageContext): Promise<Page> {
         </section>
       </div>
       <aside class="portal-side">
-        <section class="box news" aria-label="news">
-          <h2>news</h2>
-          <div class="box-body">
-            <p class="news-title">v0.6.0 (dec 2026)</p>
-            <p>added the unfolded flat view below the 3d cube (with synced analytics, labels and shape-shifted states) and updated the 2×3×4 and 3×4×5 face colors to match the physical puzzles.</p>
-          </div>
-        </section>
+        <div class="portal-news">
+          <section class="box news" aria-label="news">
+            <h2>news</h2>
+            <div class="box-body">
+              <p class="news-title"></p>
+              <p class="news-summary"></p>
+            </div>
+          </section>
+          <button type="button" class="news-toggle" aria-controls="home-portal-main">see more</button>
+        </div>
         <section class="box specs" aria-label="specs">
           <h2>specs</h2>
           <div class="box-body">
@@ -115,13 +219,14 @@ export async function mountHome(ctx: PageContext): Promise<Page> {
   renderer.setAnalytics({analysis: cube.analyzeEffect(previewState(cube, cube.heroSequence))});
   renderer.setZoom(0.78);
   renderer.renderNow();
+  const disposeChangelog = mountHomeChangelog(ctx.root, releases);
 
   let alive = true;
   void visitorCount().then(count => {
     const out = ctx.root.querySelector<HTMLElement>('.led');
     if (alive && out) out.textContent = led(count);
   });
-  return () => { alive = false; renderer.dispose(); };
+  return () => { alive = false; disposeChangelog(); renderer.dispose(); };
 }
 
 export function mountPuzzles(ctx: PageContext): Page {

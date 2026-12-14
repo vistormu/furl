@@ -3,7 +3,9 @@
 node_modules
 dist
 src/generated
-docs
+docs/**
+!docs/changelog/
+!docs/changelog/*.md
 research
 tests
 test-results

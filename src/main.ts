@@ -3,6 +3,7 @@ import { mountApp } from "./ui/app.ts";
 import "./styles/fonts.css";
 import "./styles/workspace.css";
 import "./styles/pages.css";
+import "./styles/changelog.css";
 
 const DATABASE = "furl-v1";
 
