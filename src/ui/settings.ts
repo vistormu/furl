@@ -120,6 +120,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   } else {
     const reset = button('reset defaults');
     reset.onclick = () => {
+      closePicker();
       const before = structuredClone(draft.primitives);
       const beforeColors = draft.stickerColors;
       draft.primitives = structuredClone([...puzzle.defaultPrimitives]);
@@ -128,6 +129,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
       save();
       renderList();
       ctx.undo.show(beforeColors ? 'primitives and sticker colors reset to defaults' : 'primitives reset to defaults', () => {
+        closePicker();
         draft.primitives = before;
         setStickerColors(beforeColors);
         selected = before[0]?.symbol ?? '';

@@ -78,7 +78,7 @@ export function overlayImage(svg: SVGSVGElement, width: number, height: number):
  * request instead of created per image), so a page of embeds costs one context however long it is.
  */
 export function createSnapshotter(): Snapshotter {
-  const shared = new Map<string, {host: HTMLElement; renderer: D.PuzzleRenderer}>();
+  const shared = new Map<string, {host: HTMLElement; renderer: D.PuzzleRenderer; colorKey?: string}>();
   return {
     render({puzzle, state, viewId, width, height, analysis, stickerColors}) {
       let slot = shared.get(puzzle.id);
@@ -100,7 +100,12 @@ export function createSnapshotter(): Snapshotter {
         host.style.height = `${height}px`;
         (renderer as {resize?: () => void}).resize?.();
         renderer.setState(state);
-        renderer.setStickerColors(stickerColors);
+        const colors = D.normalizeStickerColors(stickerColors, puzzle.defaultStickerColors);
+        const colorKey = JSON.stringify(colors);
+        if (slot.colorKey !== colorKey) {
+          renderer.setStickerColors(colors);
+          slot.colorKey = colorKey;
+        }
         renderer.setCameraView(D.getView(puzzle, viewId).direction);
         renderer.setAnalytics(analysis ? {analysis} : null);
         renderer.renderNow();

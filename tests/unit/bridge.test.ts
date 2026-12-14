@@ -20,6 +20,16 @@ function fixture(){
 test('discovery includes open views, unopened workspaces and later additions',async()=>{const f=fixture();let r=await f.call('list_targets');expect(r.result.workspaces).toHaveLength(3);expect(r.result.views.map((v:any)=>v.workspace_id)).toEqual(['a','b']);f.workspaces.push(w('later'));expect((await f.call('list_targets')).result.workspaces).toHaveLength(4);});
 test('live snapshot preserves invalid draft, selected sticker and in-flight turn',async()=>{const f=fixture();const r=await f.call('inspect_cube',{workspace_id:'a'});expect(r.result.editor.expression).toBe('(');expect(r.result.editor.valid).toBe(false);expect(r.result.editor.diagnostics[0]).toMatchObject({owner:'a',start:0,end:1});expect(r.result.selection.sticker).toBe('CORNERS:0/U');expect(r.result.playback.step).toBe(0);expect(r.result.playback.pending_turn.index).toBe(0);expect(r.result.tab_id).toBe('tab-a');expect((await f.call('inspect_cube',{workspace_id:'b'})).result.editor.expression).toBe('R');});
 test('storage snapshot has no view and explicit view requests fail',async()=>{const f=fixture();const r=await f.call('inspect_cube',{workspace_id:'closed'});expect(r.result.tab_id).toBeNull();expect(r.result.position.solved).toBe(true);expect(r.result.unavailable_sections).toEqual(['selection','view','playback']);expect((await f.call('inspect_cube',{workspace_id:'closed',sections:['selection']})).error.reason).toBe('no_open_view');});
+test('sticker inspection reports workspace overrides and tracks palette changes in the revision', async () => {
+ const f = fixture();
+ const inspect = async () => (await f.call('inspect_cube', {workspace_id: 'a', sections: ['stickers']})).result;
+ const original = await inspect();
+ f.workspaces[0]!.stickerColors = {U: '#123456'};
+ const custom = await inspect();
+ expect(custom.revision).not.toBe(original.revision);
+ expect(custom.stickers).toEqual(original.stickers.map((sticker: {location: {face: string}}) =>
+  sticker.location.face === 'U' ? {...sticker, color: '#123456'} : sticker));
+});
 test('each reserved write is denied before schema validation',async()=>{const f=fixture();for(const op of reservedWriteOps){expect((await f.call(op)).error).toMatchObject({code:'access_denied',reason:'observe_grant'});expect((await f.call(op,{access:'edit'})).error.reason).toBe('bad_frame');}});
 test('revisions change for visible state and stay equal across pending animation progress',async()=>{const f=fixture();const rev=async()=>(await f.call('inspect_cube',{workspace_id:'a'})).result.revision;let old=await rev();expect(await rev()).toBe(old);f.live.playback.pending_turn=null;expect(await rev()).toBe(old);for(const mutate of [()=>f.live.expression='?',()=>f.live.selected=null,()=>f.live.editor.speed=2,()=>f.live.playback.playing=false,()=>f.live.playback.step=1,()=>f.live.labels=new Map([['CORNERS:0/U','x']])]){mutate();const next=await rev();expect(next).not.toBe(old);old=next;}});
 

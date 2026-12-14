@@ -977,7 +977,10 @@ export default async function acceptance(page: Page, url: string, errors: string
     assert.match(await app.pickCubeSticker(), /\/F$/);
     assert.equal(await page.getByTestId('piece-swatches').evaluate(e => (e as HTMLElement).style.backgroundColor), 'rgb(229, 72, 155)');
     await page.getByRole('link', {name: 'settings', exact: true}).click();
-    await page.getByRole('button', {name: 'reset defaults', exact: true}).click();
+    await face.click();
+    await picker.waitFor({state: 'visible'});
+    await page.getByRole('button', {name: 'reset defaults', exact: true}).press('Enter');
+    assert.equal(await picker.isHidden(), true);
     await until('reset defaults synced', syncedColors, colors => !!colors && Object.keys(colors).length === 0);
     await page.goto(workspaceUrl);
     await until('default cube color restored', () => cubeColor(standard), Boolean);
