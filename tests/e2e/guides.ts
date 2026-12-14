@@ -1,7 +1,7 @@
 import {chooseDropdown} from './dropdown.mts';
 import {strict as assert} from 'node:assert';
 import type {Locator, Page} from 'playwright';
-import {App, chooseSimplify, furlOp, NAV, serverEntry, type Server, until} from './kit.mts';
+import {App, chooseSimplify, furlOp, NAV, serverEntry, settledPose, type Server, until} from './kit.mts';
 
 const turnsText = async (embed: Locator) => (await embed.locator('.turns button').allTextContents()).join(' ');
 
@@ -138,6 +138,12 @@ export default async function guides(page: Page, url: string, errors: string[], 
   const start = await playerWell.locator('[data-cube]').getAttribute('data-cube');
   assert.ok(start, 'the player renders its setup state');
   assert.equal(await step.textContent(), '00/07');
+  // d-pad: reset view returns the embed camera to the workspace default view after stepping
+  const guideHome = await settledPose(page, playerWell);
+  await player.getByRole('button', {name: 'Rotate view right', exact: true}).click();
+  assert.notEqual(await settledPose(page, playerWell), guideHome, 'the embed d-pad moves the camera');
+  await player.getByRole('button', {name: 'Reset view', exact: true}).click();
+  assert.equal(await settledPose(page, playerWell), guideHome, 'reset view returns the embed to the default view');
   for (const [action, counter] of [['Next turn', '01/07'], ['Go to end', '07/07'], ['Reset to start', '00/07']]) {
     await player.getByRole('button', {name: action, exact: true}).click();
     assert.equal(await step.textContent(), counter);

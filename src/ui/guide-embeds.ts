@@ -4,6 +4,7 @@
 import * as D from '../domain/index.ts';
 import {createLivePool} from '../renderer/pool.ts';
 import type {CameraStep} from '../renderer/index.ts';
+import {dpadHtml} from './dpad.ts';
 import {diagnosticTitle, escapeHtml as esc} from './helpers.ts';
 import {bindSequenceActions, paintTurnStrip, sequenceActionsHtml} from './sequence-controls.ts';
 import {createSnapshotter, overlayImage, type Snapshot} from './thumbs.ts';
@@ -23,13 +24,6 @@ const ICONS = {
   next: icon('<rect x="2" y="3" width="2.5" height="10"/><path d="M5 3v10l9-5z"/>'),
   end: icon('<path d="M2 3v10L10.5 8z"/><rect x="11.5" y="3" width="2.5" height="10"/>'),
 };
-
-const DPAD = `<div class="dpad" role="group" aria-label="Rotate view">
-  <button type="button" class="dpad-up" data-step="up" aria-label="Rotate view up">▲</button>
-  <button type="button" class="dpad-left" data-step="left" aria-label="Rotate view left">◄</button>
-  <button type="button" class="dpad-right" data-step="right" aria-label="Rotate view right">►</button>
-  <button type="button" class="dpad-down" data-step="down" aria-label="Rotate view down">▼</button>
-</div>`;
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -166,7 +160,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
     const cleanup: (() => void)[] = [];
     const player = compiled.kind === 'player';
     viewer.innerHTML = `
-      <div class="cube-well guide-well" aria-label="${player ? 'Cube player' : 'Cube result with analytics'}">${DPAD}</div>
+      <div class="cube-well guide-well" aria-label="${player ? 'Cube player' : 'Cube result with analytics'}">${dpadHtml()}</div>
       ${player ? `<div class="controls">
         <button type="button" class="icon" data-action="reset" aria-label="Reset to start">${ICONS.reset}</button>
         <button type="button" class="icon" data-action="previous" aria-label="Previous turn">${ICONS.previous}</button>
@@ -266,6 +260,10 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
       promote(e);
       e.live?.renderer.stepCamera(b.dataset.step as CameraStep);
     }));
+    viewer.querySelector<HTMLElement>('[data-reset-view]')?.addEventListener('click', () => {
+      promote(e);
+      if (puzzle) e.live?.renderer.setCameraView(D.getView(puzzle, workspace.defaultView).direction, true);
+    });
     if (player) {
       const menu = el('.speed-menu'), btn = el('.speed-btn');
       const closeMenu = () => { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); };

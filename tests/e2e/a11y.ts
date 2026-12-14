@@ -1,7 +1,7 @@
 // docs/design.md: keyboard, focus, pointer/touch and accessibility checks.
 import {strict as assert} from 'node:assert';
 import type {Page} from 'playwright';
-import {chooseSimplify, App, isMobile, uniqueName, until} from './kit.mts';
+import {chooseSimplify, settledPose, App, isMobile, uniqueName, until} from './kit.mts';
 
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 
@@ -27,7 +27,34 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
     assert.equal((await app.button(name).textContent())!.trim(), glyph, `${name} glyph`);
   }
   assert.equal(await page.locator('.cube-well .dpad').count(), 1, 'd-pad sits inside the cube well');
-  assert.equal(await page.getByRole('button', {name: /reset camera/i}).count(), 0, 'no camera reset button');
+  const reset = page.getByRole('button', {name: 'Reset view', exact: true});
+  assert.equal(await reset.count(), 1, 'd-pad has one reset view button');
+  assert.equal(await reset.getAttribute('title'), 'Reset view');
+  assert.equal((await reset.textContent())!.trim(), '', 'reset view carries an svg icon, not text');
+  assert.equal(await reset.locator('svg[aria-hidden="true"]').count(), 1, 'reset view svg icon');
+  assert.equal(await page.locator('.cube-well .dpad > button').count(), 5, 'd-pad is 3×3 with four arrows and the center reset');
+  const well = page.locator('.cube-well').first();
+  const pose = () => settledPose(page, well);
+  const home = await pose();
+  await app.button('Rotate view right').click();
+  assert.notEqual(await pose(), home, 'stepping the d-pad moves the camera');
+  await reset.click();
+  assert.equal(await pose(), home, 'reset view returns the camera to the default view');
+  // keyboard: the center key is a focusable button and Enter and Space both reset the view
+  assert.ok(await reset.evaluate(e => (e as HTMLButtonElement).tabIndex >= 0 && !(e as HTMLButtonElement).disabled), 'reset view is keyboard reachable');
+  for (const key of ['Enter', 'Space']) {
+    await app.button('Rotate view down').click();
+    assert.notEqual(await pose(), home, `stepping before ${key}`);
+    if (touch) await reset.focus();
+    else {
+      await app.button('Rotate view left').focus();
+      await page.keyboard.press(tabKey); // the center key follows the left key in tab order
+      assert.ok(await reset.evaluate(e => e.matches(':focus-visible') && getComputedStyle(e).outlineStyle !== 'none'), 'reset view shows a visible focus ring');
+    }
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Reset view', 'reset view takes focus');
+    await page.keyboard.press(key);
+    assert.equal(await pose(), home, `${key} on reset view returns to the default view`);
+  }
   assert.equal(await page.getByRole('button', {name: 'Close New sequence', exact: true}).first().textContent(), '×');
   assert.equal(await app.tab('Open library').textContent(), '+');
   for (const label of ['Sequence name', 'Sequence notation', 'Playback speed', 'Playback step', 'Sticker label']) assert.ok(await page.getByLabel(label, {exact: true}).count() >= 1, label);

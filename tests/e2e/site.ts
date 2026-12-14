@@ -3,7 +3,7 @@ import {chooseDropdown} from './dropdown.mts';
 import {strict as assert} from 'node:assert';
 import type {Browser, Locator, Page} from 'playwright';
 import * as D from '../../src/domain/index.ts';
-import {App, chooseSimplify, NAV, deleteEntry, furlOp, isMobile, putEntry, ready, serverWorkspaces, suffix, until, type Server} from './kit.mts';
+import {App, chooseSimplify, NAV, deleteEntry, furlOp, isMobile, putEntry, ready, serverWorkspaces, settledPose, suffix, until, type Server} from './kit.mts';
 
 const rgb = (hex: string) => `rgb(${[1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
 const columns = (page: Page, selector: string) => page.locator(selector).evaluate(e => getComputedStyle(e).gridTemplateColumns.split(' ').length);
@@ -527,6 +527,12 @@ async function primitivePreviewAndEditing(page: Page, url: string) {
   assert.deepEqual(await cubeOf(preview), after(), 'a different primitive resets the preview');
   // the primitive is read relative to the default view: in the right view F turns the world R face
   await chooseDropdown(viewSelect(page), 'right');
+  // reset view returns the preview camera to the updated draft default view after stepping the d-pad
+  const previewHome = await settledPose(page, preview);
+  await page.getByRole('button', {name: 'Rotate view down', exact: true}).click();
+  assert.notEqual(await settledPose(page, preview), previewHome, 'the d-pad moves the preview camera');
+  await page.getByRole('button', {name: 'Reset view', exact: true}).click();
+  assert.equal(await settledPose(page, preview), previewHome, 'reset view returns the preview to the draft default view');
   await page.locator('.prim-row[data-symbol="F"]').click();
   await play.click();
   await until('F played in the right view', () => cubeOf(preview), s => JSON.stringify(s) === JSON.stringify(after(turn('R'))));
