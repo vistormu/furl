@@ -84,7 +84,7 @@ the visualizer starts with the puzzle solved. play a sequence, control playback 
 
 playback navigation provides reset to the starting state, previous and next turn, go to the end, play/pause, speed selection and scrubbing via the turn strip. each open sequence tab keeps its own playback position and inverse toggle, so switching tabs does not restart the sequence and positions can be compared across sequences.
 
-the viewing camera is independent of the puzzle state. moving the camera changes neither the sequence nor the piece-effect analysis. dragging orbits the cube freely and snaps on release to the nearest canonical isometric or face angle; a d-pad in the cube well also steps the camera between canonical angles. whole-puzzle rotations written in a sequence are puzzle operations, separate from camera controls.
+the viewing camera is independent of the puzzle state. moving the camera changes neither the sequence nor the piece-effect analysis. dragging orbits the cube freely and snaps on release to the nearest canonical isometric or face angle; a d-pad in the cube well steps the camera between canonical angles and includes a central reset-view button that returns to the workspace's default view. whole-puzzle rotations written in a sequence are puzzle operations, separate from camera controls.
 
 animate explicit `x`, `y` and `z` rotations as turns of the entire puzzle; on the 3×3×3 they rotate all three layers together. analytics includes their effects relative to the fixed starting frame rather than factoring out whole-puzzle orientation.
 

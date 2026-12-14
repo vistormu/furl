@@ -35,7 +35,7 @@ a sequence may contain at most one line consisting solely of `---` (ignoring sur
 - **`invert` / `simplify` / `mirror`**: transform only the main section, preserving the setup.
 - more than one `---` line is a syntax diagnostic.
 
-in markdown guide embeds (` ```player ` and ` ```result `), `$name` references resolve against the linked workspace's saved library by exact name or slugified name (lowercase alphanumeric words joined by `-`, e.g. `"T Perm"` → `$t-perm`); colliding slugs report an ambiguous-reference diagnostic.
+in markdown guide embeds (` ```player `, ` ```result `, and the single-line `::scratchpad` directive), `$name` references resolve against the linked workspace's saved library by exact name or slugified name (lowercase alphanumeric words joined by `-`, e.g. `"T Perm"` → `$t-perm`); colliding slugs report an ambiguous-reference diagnostic. `::scratchpad` takes no fenced body; in read mode the reader enters any sequence `x`, which compiles as `x' --- x` (setup = `x'`, main = `x`, validated from solved) so the cube starts scrambled by `x'` and stepping through `x` is always legal back to solved.
 
 variables live only inside their sequence definition. each definition has one binding scope, shared by its local expressions and linked-library aliases. a referenced saved sequence keeps its own bindings; the caller's variables cannot change their meaning. there are no global variables; saved sequences in the puzzle's library are the shared reusable definitions.
 
