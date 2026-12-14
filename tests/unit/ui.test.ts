@@ -10,6 +10,7 @@ import {
   referenceAlias,
   escapeHtml,
 } from "../../src/ui/helpers.ts";
+import { loadStickerLabels, saveStickerLabels } from "../../src/ui/workspace.ts";
 import { createBanner } from "../../src/ui/undo.ts";
 import type { SequenceErrorCode } from "../../src/domain/index.ts";
 import type { Entry } from "../../src/storage/index.ts";
@@ -162,5 +163,35 @@ describe("generic notice banner", () => {
     } finally {
       restore();
     }
+  });
+});
+
+describe("sticker label persistence", () => {
+  const memory = () => {
+    const m = new Map<string, string>();
+    return {getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k), m};
+  };
+  test("round-trips labels per workspace without leaking", () => {
+    const s = memory();
+    saveStickerLabels("w1", new Map([["a/U", "α"]]), s);
+    saveStickerLabels("w2", new Map([["b/R", "β"]]), s);
+    expect([...loadStickerLabels("w1", s)]).toEqual([["a/U", "α"]]);
+    expect([...loadStickerLabels("w2", s)]).toEqual([["b/R", "β"]]);
+    expect(loadStickerLabels("w3", s).size).toBe(0);
+  });
+  test("removes the key when emptied", () => {
+    const s = memory();
+    saveStickerLabels("w1", new Map([["a/U", "α"]]), s);
+    saveStickerLabels("w1", new Map(), s);
+    expect(s.m.size).toBe(0);
+    expect(loadStickerLabels("w1", s).size).toBe(0);
+  });
+  test("ignores corrupt storage and falls back to memory when storage throws", () => {
+    expect(loadStickerLabels("w1", {getItem: () => "{nope"}).size).toBe(0);
+    const broken = {getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("full"); }, removeItem: () => { throw new Error("denied"); }};
+    saveStickerLabels("wm", new Map([["a/U", "γ"]]), broken);
+    expect(loadStickerLabels("wm", broken).get("a/U")).toBe("γ");
+    saveStickerLabels("wm", new Map(), broken);
+    expect(loadStickerLabels("wm", broken).size).toBe(0);
   });
 });

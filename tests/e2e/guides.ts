@@ -50,6 +50,14 @@ export default async function guides(page: Page, url: string, errors: string[], 
   await app.name('Sune', sune);
   await until('saved Sune reaches SQLite', () => serverEntry(server, 'Sune'), entry => entry?.expression === sune);
 
+  // regression 0046: sticker labels survive workspace -> guide -> workspace and a reload
+  const stickerLabel = page.getByRole('textbox', {name: 'Sticker label', exact: true});
+  const stickerId = await app.pickCubeSticker();
+  await stickerLabel.fill('alpha');
+  assert.equal(await stickerLabel.inputValue(), 'α');
+  const storedLabels = () => page.evaluate(id => localStorage.getItem('furl:sticker-labels:' + id), workspaceId);
+  await until('label persisted', storedLabels, v => v !== null && JSON.parse(v)[stickerId] === 'α');
+
   const nav = page.getByRole('navigation', {name: 'Main navigation'});
   const guidesLink = nav.getByRole('link', {name: 'guides', exact: true});
   await guidesLink.click();
@@ -192,6 +200,16 @@ export default async function guides(page: Page, url: string, errors: string[], 
   assert.equal(await step.count(), 0);
   await app.tab('edit').click();
   assert.equal(await editor.inputValue(), body);
+
+  await page.getByRole('link', {name: /^« /}).click();
+  await page.waitForURL(u => u.pathname === workspacePath);
+  assert.equal(await app.pickCubeSticker(), stickerId);
+  await until('label restored after the guide', () => stickerLabel.inputValue(), v => v === 'α');
+  await page.reload(NAV);
+  assert.equal(await app.pickCubeSticker(), stickerId);
+  await until('label restored after reload', () => stickerLabel.inputValue(), v => v === 'α');
+  await stickerLabel.fill('');
+  await until('empty label clears storage', storedLabels, v => v === null);
 
   const banner = page.locator('.undo-banner');
   const card = page.locator(`main a[href="${guidePath}"]`);

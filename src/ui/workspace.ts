@@ -47,6 +47,32 @@ const fresh = (puzzleKey: string): Tab => ({
 
 export {blockedMoveMessage};
 
+const LABELS_PREFIX = "furl:sticker-labels:";
+const memoryLabels = new Map<string, Record<string, string>>();
+
+/** Sticker labels are per workspace and outlive the mount: they survive route changes and reloads. */
+export function loadStickerLabels(id: string, storage: Pick<Storage, "getItem"> | undefined = globalThis.localStorage): Map<string, string> {
+  let raw: unknown = memoryLabels.get(id);
+  try {
+    const text = storage?.getItem(LABELS_PREFIX + id);
+    if (text != null) raw = JSON.parse(text);
+  } catch { /* unavailable or corrupt storage falls back to memory */ }
+  const labels = new Map<string, string>();
+  if (raw && typeof raw === "object" && !Array.isArray(raw))
+    for (const [k, v] of Object.entries(raw)) if (typeof v === "string" && v) labels.set(k, v);
+  return labels;
+}
+
+export function saveStickerLabels(id: string, labels: ReadonlyMap<string, string>, storage: Pick<Storage, "setItem" | "removeItem"> | undefined = globalThis.localStorage) {
+  const record = Object.fromEntries(labels);
+  if (labels.size) memoryLabels.set(id, record);
+  else memoryLabels.delete(id);
+  try {
+    if (labels.size) storage?.setItem(LABELS_PREFIX + id, JSON.stringify(record));
+    else storage?.removeItem(LABELS_PREFIX + id);
+  } catch { /* the in-memory copy still carries the labels across routes */ }
+}
+
 export type WorkspaceHooks = { setCrumb(text: string): void };
 
 /**
@@ -154,7 +180,7 @@ async function mountWorkspaceParts(
   let lastCursor = 0, direction: 1 | -1 = 1;
   let shownId = "";
   let selected: string | null = null,
-    labels = new Map<string, string>(),
+    labels = loadStickerLabels(workspace.id),
     popupChoices: Entry[] = [],
     popupIndex = -1,
     popupStart = -1,
@@ -272,6 +298,7 @@ async function mountWorkspaceParts(
   el(".flat-well").style.background = workspace.background;
   el(".cube-well").dataset.view = workspace.defaultView;
   renderer.setCameraView(D.getView(puzzle, workspace.defaultView).direction);
+  if (labels.size) renderer.setStickerLabels(labels);
   void document.fonts?.load("700 16px Cousine", "Aα").then(() => renderer.refreshPatches()).catch(() => {});
 
   el<HTMLInputElement>("#piece-label").oninput = (e) => {
@@ -280,6 +307,7 @@ async function mountWorkspaceParts(
     if (selected) {
       if (input.value) labels.set(selected, input.value);
       else labels.delete(selected);
+      saveStickerLabels(workspace.id, labels);
       renderer.setStickerLabels(labels);
     }
   };

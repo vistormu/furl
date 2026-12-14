@@ -1,6 +1,6 @@
 # sticker labels disappear after visiting a guide and returning to the workspace
 
-status: open
+status: done
 
 when sticker labels are set in a workspace, navigating to a guide and then going back to the workspace causes the labels to disappear.
 
