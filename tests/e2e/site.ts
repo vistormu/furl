@@ -190,7 +190,12 @@ async function puzzlesAndSetup(page: Page, url: string) {
   assert.equal(await picker.locator('.sv').count(), 1);
   assert.equal(await picker.locator('.hue').count(), 1);
   const swatch = picker.getByLabel('selected color');
+  const hex = picker.getByLabel('hex color');
+  await hex.fill('123456');
+  assert.equal(await swatch.getAttribute('data-color'), '#123456');
+  assert.equal(await page.getByTestId('color-trigger').locator('.swatch').evaluate(e => getComputedStyle(e).backgroundColor), rgb('#123456'));
   await picker.getByRole('button', {name: 'preset #def0e4', exact: true}).click();
+  assert.equal(await hex.inputValue(), '#def0e4');
   assert.equal(await page.getByTestId('color-trigger').locator('.swatch').evaluate(e => getComputedStyle(e).backgroundColor), rgb('#def0e4'));
   assert.equal(await page.getByTestId('primitive-preview').evaluate(e => getComputedStyle(e).backgroundColor), rgb('#def0e4'), 'preview well takes the background');
   const sv = (await picker.locator('.sv').boundingBox())!;
@@ -299,13 +304,13 @@ async function collection(page: Page, url: string, workspaceName: string) {
 }
 
 async function collectionCategories(page: Page, url: string, wsPath: string, workspaceName: string) {
-  const heads = () => page.locator('.collection-category h2, .box.collection h2').allTextContents();
-  const section = (name: string) => page.locator('section.box').filter({has: page.locator('h2', {hasText: new RegExp(`^${name}$`)})});
+  const heads = () => page.locator('.collection-category h2 .category-title, .box.collection h2 .category-title').allTextContents();
+  const section = (name: string) => page.locator('section.box').filter({has: page.locator('h2 .category-title', {hasText: new RegExp(`^${name}$`)})});
   const tileIn = (name: string) => section(name).locator('.tile').filter({hasText: workspaceName});
   const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   const addCategory = async (name: string) => {
     await page.getByLabel('new category name').fill(name);
-    await page.getByRole('button', {name: '+ new category'}).click();
+    await page.getByRole('button', {name: 'add category'}).click();
   };
   await go(page, url, 'collection');
   assert.deepEqual(await heads(), ['collection'], 'no custom categories keeps the single window');

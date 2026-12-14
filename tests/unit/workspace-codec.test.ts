@@ -75,6 +75,8 @@ test('category helpers create, rename, reorder, delete and merge', () => {
 });
 
 test('category list persists in localStorage and falls back to memory', () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  try {
   const store = new Map<string, string>();
   let fail = false;
   (globalThis as any).localStorage = {
@@ -92,7 +94,9 @@ test('category list persists in localStorage and falls back to memory', () => {
   expect(loadCategoryList()).toEqual(['y']);
   store.set(CATEGORIES_KEY, '{bad');
   expect(loadCategoryList()).toEqual([]);
-  delete (globalThis as any).localStorage;
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original); else delete (globalThis as any).localStorage;
+  }
 });
 
 test('category list survives a throwing localStorage getter and failing writes', () => {
@@ -109,9 +113,12 @@ test('category list survives a throwing localStorage getter and failing writes',
   } finally {
     if (original) Object.defineProperty(globalThis, 'localStorage', original); else delete (globalThis as any).localStorage;
   }
+  try {
   const store = new Map<string, string>();
   (globalThis as any).localStorage = {getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }};
   saveCategoryList(['ok']);
   expect(loadCategoryList()).toEqual(['ok']);
-  delete (globalThis as any).localStorage;
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original); else delete (globalThis as any).localStorage;
+  }
 });

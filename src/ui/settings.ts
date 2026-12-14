@@ -54,7 +54,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
             <div class="hue" tabindex="0" role="slider" aria-label="hue" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="359"><i class="hue-handle"></i></div>
             <div class="picker-side">
               <output class="picker-swatch" aria-label="selected color"></output>
-              <span class="picker-presets-label">presets</span>
+              <input class="picker-hex" aria-label="hex color" maxlength="7" spellcheck="false" />
               <div class="presets"></div>
             </div>
           </div>
@@ -335,6 +335,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   // ---- colour picker ----------------------------------------------------
   const sv = q('.sv'), hue = q('.hue'), swatch = q('.picker-swatch');
   const presets = q('.presets');
+  const hex = q<HTMLInputElement>('.picker-hex');
   let activeTrigger: HTMLButtonElement | null = null;
   let activeFace: D.StickerFace | undefined;
   let hsv: Hsv = hexToHsv(draft.background);
@@ -349,6 +350,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
     sv.setAttribute('aria-valuenow', String(Math.round(hsv.v * 100)));
     hue.setAttribute('aria-valuenow', String(Math.round(hsv.h) % 360));
     swatch.dataset.color = color;
+    hex.value = color;
   };
   const setColor = (next: Hsv) => {
     hsv = next;
@@ -363,6 +365,10 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
       applyBackground();
     }
     save();
+  };
+  hex.oninput = () => {
+    const value = hex.value.startsWith('#') ? hex.value : `#${hex.value}`;
+    if (isHex(value)) setColor(hexToHsv(value));
   };
   const drag = (el: HTMLElement, move: (x: number, y: number) => void) => {
     const at = (e: PointerEvent) => {

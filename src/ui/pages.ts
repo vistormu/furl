@@ -154,6 +154,7 @@ export function mountPuzzles(ctx: PageContext): Page {
 }
 
 export function mountCollection(ctx: PageContext): Page {
+  let alive = true;
   let organize = false;
   let notice = '';
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') => {
@@ -176,7 +177,7 @@ export function mountCollection(ctx: PageContext): Page {
   };
   /** Workspace writes go first; the category list is only saved once they all committed. */
   const commit = (writes: Promise<unknown>[], list: string[]) => {
-    void Promise.all(writes).then(() => saveCategoryList(list), () => { notice = 'could not save, try again'; }).finally(render);
+    void Promise.all(writes).then(() => saveCategoryList(list), () => { notice = 'could not save, try again'; }).finally(() => { if (alive) render(); });
   };
 
   const tile = (workspace: Workspace, categories: string[]) => {
@@ -196,8 +197,8 @@ export function mountCollection(ctx: PageContext): Page {
       select.setAttribute('aria-label', `category for ${workspace.name}`);
       select.innerHTML = '<option value="">uncategorized</option>';
       for (const name of categories) select.append(new Option(name, name));
-      select.value = workspace.category ?? '';
-      select.onchange = () => { void setCategory(workspace, select.value || undefined).catch(() => { notice = 'could not save, try again'; }).finally(render); };
+      select.value = categories.find(name => sameCategory(name, workspace.category)) ?? '';
+      select.onchange = () => { void setCategory(workspace, select.value || undefined).catch(() => { notice = 'could not save, try again'; }).finally(() => { if (alive) render(); }); };
       cell.append(select);
     }
     return cell;
@@ -207,7 +208,9 @@ export function mountCollection(ctx: PageContext): Page {
     const section = el('section', `box ${className}`);
     section.setAttribute('aria-label', title);
     const body = el('div', 'box-body');
-    section.append(el('h2', '', title), body);
+    const heading = el('h2');
+    heading.append(el('span', 'category-title', title));
+    section.append(heading, body);
     return {section, body};
   };
 
@@ -231,8 +234,9 @@ export function mountCollection(ctx: PageContext): Page {
       input.placeholder = 'new category';
       input.maxLength = 60;
       input.autocomplete = 'off';
-      const submit = el('button', '', '+ new category');
+      const submit = el('button', '', '+');
       submit.type = 'submit';
+      submit.setAttribute('aria-label', 'add category');
       const status = el('span', 'category-status', notice);
       status.setAttribute('role', 'status');
       organizer.onsubmit = e => {
@@ -247,26 +251,25 @@ export function mountCollection(ctx: PageContext): Page {
     }
 
     const fill = (body: HTMLElement, list: Workspace[]) => {
-      if (!list.length) { body.append(el('p', 'category-empty', 'no puzzles here yet')); return; }
+      if (!list.length) return;
       const grid = el('div', 'grid');
       for (const w of list) grid.append(tile(w, categories));
       body.append(grid);
     };
 
-    if (!custom) {
-      const {section, body} = windowOf('collection', 'collection');
-      if (organize) body.append(organizer);
-      const grid = el('div', 'grid');
-      for (const w of workspaces) grid.append(tile(w, categories));
-      body.append(grid, actions);
-      ctx.root.append(section);
-      return;
-    }
-
     const bar = el('div', 'collection-bar');
     if (organize) bar.append(organizer);
     bar.append(actions);
     ctx.root.append(bar);
+
+    if (!custom) {
+      const {section, body} = windowOf('collection', 'collection');
+      const grid = el('div', 'grid');
+      for (const w of workspaces) grid.append(tile(w, categories));
+      body.append(grid);
+      ctx.root.append(section);
+      return;
+    }
 
     const groups = [...categories.map(name => ({name, own: true})), {name: 'uncategorized', own: false}];
     for (const {name, own} of groups) {
@@ -296,11 +299,11 @@ export function mountCollection(ctx: PageContext): Page {
         const down = button('▼', () => { saveCategoryList(moveCategory(categories, name, 1)); render(); }, '', `move ${name} down`);
         up.disabled = index === 0;
         down.disabled = index === categories.length - 1;
-        const del = button('delete', () => {
+        const del = button('×', () => {
           commit(list.map(w => setCategory(w, undefined)), removeCategory(categories, name));
         }, 'danger', `delete category ${name}`);
         tools.append(input, rename, up, down, del);
-        body.append(tools);
+        section.querySelector('h2')!.append(tools);
       }
       fill(body, list);
       ctx.root.append(section);
@@ -308,6 +311,7 @@ export function mountCollection(ctx: PageContext): Page {
   };
 
   render();
+  return () => { alive = false; };
 }
 
 export function mountNotFound(ctx: PageContext): Page {
