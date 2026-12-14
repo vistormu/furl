@@ -12,19 +12,21 @@ import {mountGuideEmbeds} from './guide-embeds.ts';
 
 const DRAFT_MS = 250, SYNC_MS = 800;
 
-/** Guide markdown as sanitized HTML; each embed fence becomes an empty `[data-embed-slot]` placeholder. */
+/** Guide markdown as sanitized HTML; each embed fence and `::scratchpad` line becomes an empty `[data-embed-slot]` placeholder. */
 export function renderGuideMarkdown(body: string): {html: string; blocks: D.GuideEmbedBlock[]} {
   const blocks: D.GuideEmbedBlock[] = [];
   // placeholders carry a per-render nonce, and author HTML may not carry slot attributes, so raw HTML in the markdown
   // can never stand in for (or reorder) an embed
   const nonce = crypto.randomUUID();
-  const md = new Marked({gfm: true}).use({
+  const slot = (kind: D.GuideEmbedKind, source: string) => {
+    blocks.push({index: blocks.length, kind, source});
+    return `<div class="embed-slot" data-embed-nonce="${nonce}:${blocks.length - 1}"></div>\n`;
+  };
+  const md = new Marked({gfm: true}).use(D.scratchpadMarked(() => slot('scratchpad', ''))).use({
     renderer: {
       code(token: Tokens.Code) {
         const kind = token.codeBlockStyle === 'indented' ? null : D.guideEmbedKind(token.lang);
-        if (!kind) return false;
-        blocks.push({index: blocks.length, kind, source: token.text});
-        return `<div class="embed-slot" data-embed-nonce="${nonce}:${blocks.length - 1}"></div>\n`;
+        return kind ? slot(kind, token.text) : false;
       },
     },
   });
@@ -84,6 +86,12 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
     return changed;
   };
   const renderRead = () => {
+    // a re-render (library, workspace or body sync) keeps what the reader typed into each scratchpad, by scratchpad
+    // order, and the caret of a focused one
+    const scratchpads = () => [...panel.querySelectorAll<HTMLTextAreaElement>('.embed-scratchpad textarea')];
+    const typed = scratchpads().map(area => area.value);
+    const focused = scratchpads().findIndex(area => area === document.activeElement);
+    const caret = focused < 0 ? null : {start: scratchpads()[focused]!.selectionStart, end: scratchpads()[focused]!.selectionEnd};
     disposeEmbeds?.();
     disposeEmbeds = undefined;
     const {html, blocks} = renderGuideMarkdown(body);
@@ -98,7 +106,18 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
       const slot = article.querySelector<HTMLElement>(`[data-embed-slot="${b.index}"]`);
       return slot ? [{slot, compiled: D.compileGuideEmbed(b, target, library)}] : [];
     });
-    disposeEmbeds = mountGuideEmbeds(pairs.map(p => p.slot), pairs.map(p => p.compiled), {puzzle, workspace: target});
+    disposeEmbeds = mountGuideEmbeds(pairs.map(p => p.slot), pairs.map(p => p.compiled), {puzzle, workspace: target, library});
+    scratchpads().forEach((area, k) => {
+      const value = typed[k];
+      if (value) {
+        area.value = value;
+        area.dispatchEvent(new Event('input'));
+      }
+      if (k === focused && caret) {
+        area.focus({preventScroll: true});
+        area.setSelectionRange(caret.start, caret.end);
+      }
+    });
   };
 
   const flush = () => {

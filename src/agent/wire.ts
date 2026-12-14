@@ -131,7 +131,7 @@ const playbackState = z.object({step: nint, length: nint, direction: z.union([z.
 const guide = {guide_id:id,...workspace,title:z.string(),revision:rev};
 const guideSummary = z.object({...guide,updated_at:nint}).strict();
 const embeds = z.array(z.object({
-  index:nint,kind:z.enum(['player','result']),ok:z.boolean(),
+  index:nint,kind:z.enum(['player','result','scratchpad']),ok:z.boolean(),
   diagnostics:z.array(z.object({code:z.string(),message:z.string(),start:nint,end:nint}).strict()),
 }).strict());
 

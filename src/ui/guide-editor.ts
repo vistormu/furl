@@ -70,7 +70,8 @@ export function highlightGuideMarkdown(text: string, catalog?: D.PrimitiveCatalo
     if (open && !(open[1]![0] === '`' && open[2]!.includes('`'))) {
       fence = {marker: open[1]!, furl: D.guideEmbedKind(open[2]) !== null, body: []};
       out.push(span(fence.furl ? 'md-fence' : 'md-fence-plain', line));
-    } else if (/^ {0,3}#{1,6}([ \t]|$)/.test(line)) out.push(span('md-heading', line));
+    } else if (D.isScratchpadLine(line)) out.push(span('md-fence', line));
+    else if (/^ {0,3}#{1,6}([ \t]|$)/.test(line)) out.push(span('md-heading', line));
     else if (/^ {0,3}(-[ \t]*){3,}$/.test(line)) out.push(span('md-separator', line));
     else out.push(inline(line));
   }

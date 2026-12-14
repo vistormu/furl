@@ -161,9 +161,84 @@ export default async function guides(page: Page, url: string, errors: string[], 
   await playerTurns.getByRole('button', {name: /^Turn 4:/}).click();
   assert.equal(await step.textContent(), '04/07');
   assert.match((await playerTurns.locator('.active').getAttribute('aria-label'))!, /^Turn 4:/);
+  // the unified viewer: player opens at 0 with analytics off; toggling analytics keeps the step
+  const analyticsToggle = (embed: Locator) => embed.getByRole('button', {name: 'analytics', exact: true});
+  assert.equal(await analyticsToggle(player).getAttribute('aria-pressed'), 'false');
+  assert.equal(await player.locator('g[data-kind]').count(), 0);
+  await analyticsToggle(player).click();
+  assert.equal(await analyticsToggle(player).getAttribute('aria-pressed'), 'true');
+  assert.equal(await step.textContent(), '04/07');
+  await player.locator('g[data-kind]').first().waitFor({state: 'attached'});
+  await analyticsToggle(player).click();
+  await player.locator('g[data-kind]').first().waitFor({state: 'detached'});
   await result.getByRole('button', {name: 'Show viewer', exact: true}).click();
   const canvas = result.locator('canvas');
-  await scrollToLiveWell(result.getByLabel('Cube result with analytics'));
+  await scrollToLiveWell(result.getByLabel('Cube result'));
+  // result opens at the end with analytics on, and its turn strip scrubs like the player's
+  const resultStep = result.getByLabel('Playback step');
+  assert.equal(await resultStep.textContent(), '07/07');
+  assert.equal(await analyticsToggle(result).getAttribute('aria-pressed'), 'true');
+  const resultTurns = result.getByLabel('Expanded turns');
+  await resultTurns.getByRole('button', {name: /^Turn 3:/}).click();
+  assert.equal(await resultStep.textContent(), '03/07');
+  assert.equal(await analyticsToggle(result).getAttribute('aria-pressed'), 'true');
+  await analyticsToggle(result).click();
+  assert.equal(await resultStep.textContent(), '03/07');
+  await result.locator('g[data-kind]').first().waitFor({state: 'detached'});
+  await analyticsToggle(result).click();
+  await result.getByRole('button', {name: 'Go to end', exact: true}).click();
+  assert.equal(await resultStep.textContent(), '07/07');
+  // analytics draws the effect of the played prefix relative to each embed's own start: the player (setup sune') and the
+  // result (no setup) play the same main turns, so at every step, and after the same transform, they draw the same overlay
+  const overlay = (embed: Locator) => embed.locator('[data-furl="overlay"] g[data-kind]').evaluateAll(groups => groups
+    .map(g => [(g as HTMLElement).dataset.kind, (g as HTMLElement).dataset.orbit, (g as HTMLElement).dataset.cycle ?? (g as HTMLElement).dataset.piece].join(':'))
+    .sort().join('|'));
+  const seek = async (embed: Locator, k: number) => {
+    if (k === 0) await embed.getByRole('button', {name: 'Reset to start', exact: true}).click();
+    else await embed.getByLabel('Expanded turns').getByRole('button', {name: new RegExp(`^Turn ${k}:`)}).click();
+  };
+  const mirrorPlane = async (embed: Locator, plane: string) => {
+    await embed.locator('.mirror-btn').click();
+    await embed.locator('.mirror-menu').getByRole('option', {name: plane, exact: true}).click();
+  };
+  const agree = (what: string, check: (sig: string) => boolean) =>
+    until(`overlays agree ${what}`, async () => [await overlay(player), await overlay(result)] as const, ([a, b]) => a === b && check(a));
+  await scrollToLiveWell(playerWell);
+  await analyticsToggle(player).click();
+  const signatures: string[] = [];
+  for (const k of [0, 3, 7]) {
+    await seek(player, k);
+    await seek(result, k);
+    assert.equal(await step.textContent(), `0${k}/07`);
+    assert.equal(await resultStep.textContent(), `0${k}/07`);
+    // step 0 draws nothing although the player's cube is scrambled by its setup
+    const [a] = await agree(`at step ${k}`, sig => k === 0 ? sig === '' : sig !== '');
+    signatures.push(a);
+  }
+  assert.notEqual(signatures[1], signatures[2], 'the overlay follows the playback step');
+  // invert and mirror change the effect; simplify keeps it (the Sune is already minimal) but still recomputes the overlay
+  for (const [name, apply, undo, changes] of [
+    ['invert', (e: Locator) => e.getByRole('button', {name: 'invert', exact: true}).click(), (e: Locator) => e.getByRole('button', {name: 'invert', exact: true}).click(), true],
+    ['mirror', (e: Locator) => mirrorPlane(e, 'left–right'), (e: Locator) => mirrorPlane(e, 'off'), true],
+    ['simplify', (e: Locator) => chooseSimplify(e, 'keep rotations'), (e: Locator) => chooseSimplify(e, 'off'), false],
+  ] as const) {
+    for (const embed of [player, result]) {
+      await apply(embed);
+      assert.equal(await analyticsToggle(embed).getAttribute('aria-pressed'), 'true', `${name} keeps analytics on`);
+      await embed.getByRole('button', {name: 'Go to end', exact: true}).click();
+    }
+    await agree(`after ${name}`, sig => sig !== '' && (sig !== signatures[2]) === changes);
+    if (name === 'simplify') {
+      // the simplified strip controls playback: stepping back redraws the shorter prefix
+      for (const embed of [player, result]) await seek(embed, 0);
+      await agree('at the simplified start', sig => sig === '');
+    }
+    for (const embed of [player, result]) await undo(embed);
+  }
+  for (const embed of [player, result]) await embed.getByRole('button', {name: 'Go to end', exact: true}).click();
+  await agree('back at the end', sig => sig === signatures[2]);
+  await analyticsToggle(player).click();
+  assert.equal(await resultStep.textContent(), '07/07');
   const cycleDot = result.locator('g[data-kind="cycle"] circle[r="3.3"]').first();
   await cycleDot.waitFor({state: 'attached'});
   const position = await cycleDot.evaluate(dot => ({x: Number(dot.getAttribute('cx')), y: Number(dot.getAttribute('cy'))}));
@@ -319,6 +394,61 @@ export default async function guides(page: Page, url: string, errors: string[], 
     }
   }
   await page.setViewportSize(viewport);
+
+  // ::scratchpad: the reader's x plays from x' back to solved
+  await app.tab('edit').click();
+  await editor.fill('# Scratch guide\n\n::scratchpad\n');
+  await app.tab('read').click();
+  const scratch = page.getByRole('region', {name: 'scratchpad', exact: true});
+  const input = scratch.getByRole('textbox', {name: 'Scratchpad sequence'});
+  await input.waitFor({state: 'visible'});
+  assert.equal(await scratch.getByLabel('Expanded turns').textContent(), '(empty)');
+  assert.equal(await scratch.locator('.guide-well').count(), 0);
+  await scratch.getByRole('button', {name: 'Show viewer', exact: true}).click();
+  const scratchWell = scratch.getByLabel('Cube scratchpad');
+  await scrollToLiveWell(scratchWell);
+  const scratchCube = scratchWell.locator('[data-cube]');
+  const scratchStep = scratch.getByLabel('Playback step');
+  const solved = await scratchCube.getAttribute('data-cube');
+  assert.equal(await scratchStep.textContent(), '00/00');
+  assert.equal(await analyticsToggle(scratch).getAttribute('aria-pressed'), 'false');
+  await input.fill('$sune');
+  assert.equal(await turnsText(scratch), sune);
+  assert.equal(await scratchStep.textContent(), '00/07');
+  await until('scratchpad starts at the inverse', () => scratchCube.getAttribute('data-cube'), state => !!state && state !== solved);
+  await scratch.getByRole('button', {name: 'Play', exact: true}).click();
+  await until('scratchpad plays to the end', () => scratchStep.textContent(), text => text === '07/07', 12000);
+  await until('scratchpad returns to solved', () => scratchCube.getAttribute('data-cube'), state => state === solved);
+  await scratch.getByLabel('Expanded turns').getByRole('button', {name: /^Turn 2:/}).click();
+  assert.equal(await scratchStep.textContent(), '02/07');
+  await input.fill('R (');
+  const scratchDiagnostic = scratch.locator('.scratchpad-input .diagnostic');
+  assert.equal(await scratchDiagnostic.textContent(), '■ missing close');
+  assert.equal(await input.getAttribute('aria-invalid'), 'true');
+  assert.equal(await scratch.getByRole('button', {name: 'Play', exact: true}).isDisabled(), true);
+  assert.ok(await scratch.getByLabel('Expanded turns').evaluate(node => node.classList.contains('muted')));
+  assert.equal(await scratchWell.evaluate(node => node.classList.contains('is-stale')), true);
+  // a long x wraps on a phone; the input grows to its wrapped lines instead of clipping them
+  const long = Array.from({length: 6}, () => "R U R' U' R' F R2 U' R' U' R U R' F'").join(' ');
+  const fits = () => input.evaluate(area => area.scrollHeight <= area.clientHeight + 1 && area.scrollTop === 0);
+  await page.setViewportSize({width: 390, height: viewport.height});
+  await input.fill(long);
+  assert.ok(await input.evaluate(area => area.clientHeight > 60), 'the long input wraps to several lines');
+  await until('long input fits at 390px', fits);
+  await input.fill(long + ' (');
+  await until('long input with a diagnostic fits at 390px', fits);
+  await page.setViewportSize(viewport);
+  await until('long input fits on desktop', fits);
+  await input.fill("R U R'");
+  assert.ok(await input.evaluate(area => area.clientHeight < 40), 'the input shrinks back to one line');
+  assert.equal(await scratchDiagnostic.textContent(), '');
+  assert.equal(await turnsText(scratch), "R U R'");
+  assert.equal(await scratchStep.textContent(), '00/03');
+  await scratch.getByRole('button', {name: 'Hide viewer', exact: true}).click();
+  await scratch.getByLabel('Expanded turns').getByRole('button', {name: /^Turn 3:/}).click();
+  assert.equal(await scratchStep.textContent(), '03/03');
+  await until('scratchpad end is solved', () => scratchCube.getAttribute('data-cube'), state => state === solved);
+
   await app.tab('edit').click();
   const blocks = Array.from({length: 18}, (_, i) => `\n## Example ${i + 1}\n\n\`\`\`${i % 2 ? 'result' : 'player'}\n$sune\n\`\`\`\n`).join('');
   await editor.fill('# Long guide\n' + blocks);

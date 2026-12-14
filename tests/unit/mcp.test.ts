@@ -177,7 +177,7 @@ test('hosted guide schemas and access', async () => {
  const {ToolRouter,hostedTools,liveInputs,liveOutputs}=await import('../../src/mcp/live.ts');
  const names=['list_guides','read_guide','write_guide','open_guide','delete_guide'] as const;
  const schemas=names.map(name=>({name,input:z.toJSONSchema(liveInputs[name]),output:z.toJSONSchema(liveOutputs[name]!)}));
- expect(Bun.hash(JSON.stringify(schemas)).toString()).toMatchInlineSnapshot(`"17634819977399267159"`);
+ expect(Bun.hash(JSON.stringify(schemas)).toString()).toMatchInlineSnapshot(`"5601073921744193671"`);
  for(const name of names)expect(hostedTools).toContain(name);
  const calls:unknown[]=[];
  const router=new ToolRouter(undefined,{access:'observe',connection:'connected',async call(command){
@@ -189,6 +189,33 @@ test('hosted guide schemas and access', async () => {
  expect((await router.call('list_guides',{target:'workspace'})).result.guides).toEqual([]);
  expect(calls).toEqual([{op:'list_guides',workspace_id:'workspace'}]);
  expect((await router.call('list_guides',{target:'private:session'})).error.code).toBe('unknown_id');
+});
+
+test('hosted read_guide and write_guide carry player, scratchpad and result embeds in document order', async () => {
+ const {ToolRouter,liveOutputs}=await import('../../src/mcp/live.ts');
+ const {compileGuideEmbeds,getPuzzle}=await import('../../src/domain/index.ts');
+ const P=getPuzzle('3x3x3')!;
+ const body="# Mixed\n\n```player\nR U\n```\n\n::scratchpad\n\n```result\nR (\n```\n";
+ // the browser bridge's mapping of compiled embeds onto the wire
+ const embeds=compileGuideEmbeds(body,{puzzleId:P.id,primitives:P.defaultPrimitives,defaultView:P.defaultView},[])
+  .map(e=>({index:e.index,kind:e.kind,ok:e.ok,diagnostics:e.ok?[]:e.diagnostics}));
+ const guide={guide_id:'g1',workspace_id:'w1',title:'Mixed',revision:'r1'};
+ const router=new ToolRouter(undefined,{access:'edit',connection:'connected',async call(command){
+  return command.op==='read_guide'
+   ?{ok:true,op:command.op,result:{...guide,updated_at:1,body,embeds}}
+   :{ok:true,op:command.op,result:{...guide,receipt:{request_id:'q1',replayed:false},embeds}};
+ }});
+ const read=await router.call('read_guide',{guide_id:'g1'});
+ expect(read.error).toBeUndefined();
+ expect(read.result.embeds.map((e:any)=>[e.index,e.kind,e.ok])).toEqual([[0,'player',true],[1,'scratchpad',true],[2,'result',false]]);
+ expect(read.result.embeds[1].diagnostics).toEqual([]);
+ expect(read.result.embeds[2].diagnostics[0].code).toBe('missing-close');
+ // the advertised output schema accepts the scratchpad kind
+ expect(liveOutputs.read_guide!.safeParse(read).success).toBe(true);
+ const written=await router.call('write_guide',{guide_id:'g1',expected_revision:'r1',request_id:'q1',body});
+ expect(written.error).toBeUndefined();
+ expect(written.result.embeds.map((e:any)=>e.kind)).toEqual(['player','scratchpad','result']);
+ expect(liveOutputs.write_guide!.safeParse(written).success).toBe(true);
 });
 
 test('editor settings decode legacy simplify booleans and publish canonical modes', () => {

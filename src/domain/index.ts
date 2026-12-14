@@ -4,7 +4,7 @@ export {
   parseComposerText, splitSequenceSections, type ComposerDefinition, type ParsedComposer, type SeparatorRange, type SequenceSections,
 } from './composer.ts';
 export {
-  compileGuideEmbed, compileGuideEmbeds, extractGuideEmbeds, guideEmbedKind, guideLibrarySource,
+  compileGuideEmbed, compileGuideEmbeds, compileScratchpadSequence, extractGuideEmbeds, guideEmbedKind, guideLibrarySource, isScratchpadLine, scratchpadExtension, scratchpadMarked,
   type CompiledGuideEmbed, type GuideEmbedBlock, type GuideEmbedDiagnostic, type GuideEmbedDiagnosticCode, type GuideEmbedKind,
   type GuideEmbedLibraryEntry, type GuideEmbedWorkspace,
 } from './guide-embeds.ts';
