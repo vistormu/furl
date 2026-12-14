@@ -177,7 +177,7 @@ test('hosted guide schemas and access', async () => {
  const {ToolRouter,hostedTools,liveInputs,liveOutputs}=await import('../../src/mcp/live.ts');
  const names=['list_guides','read_guide','write_guide','open_guide','delete_guide'] as const;
  const schemas=names.map(name=>({name,input:z.toJSONSchema(liveInputs[name]),output:z.toJSONSchema(liveOutputs[name]!)}));
- expect(Bun.hash(JSON.stringify(schemas)).toString()).toMatchInlineSnapshot(`"17634819977399267159"`);
+ expect(Bun.hash(JSON.stringify(schemas)).toString()).toMatchInlineSnapshot(`"5601073921744193671"`);
  for(const name of names)expect(hostedTools).toContain(name);
  const calls:unknown[]=[];
  const router=new ToolRouter(undefined,{access:'observe',connection:'connected',async call(command){

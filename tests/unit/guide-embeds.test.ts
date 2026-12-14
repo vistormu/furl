@@ -1,5 +1,5 @@
 import {describe, expect, test} from 'bun:test';
-import {compileGuideEmbed, compileGuideEmbeds, extractGuideEmbeds, getPuzzle, MIXUP_3X3X3, type GuideEmbedLibraryEntry} from '../../src/domain/index.ts';
+import {compileGuideEmbed, compileGuideEmbeds, compileScratchpadSequence, extractGuideEmbeds, getPuzzle, invertMoves, MIXUP_3X3X3, type GuideEmbedLibraryEntry} from '../../src/domain/index.ts';
 import {createLivePool} from '../../src/renderer/pool.ts';
 import {guideTitleFromBody} from '../../src/storage/guide-codec.ts';
 import {guideDefaultTab, guideTitleProblem, highlightGuideMarkdown} from '../../src/ui/guide-editor.ts';
@@ -19,6 +19,18 @@ describe('embed extraction', () => {
       {index: 1, kind: 'result', source: 'R U'},
       {index: 2, kind: 'result', source: 'F'},
     ]);
+  });
+
+  test('::scratchpad lines keep document order with fences', () => {
+    const body = '# T\n\n```player\nR\n```\n\n  ::scratchpad  \n\ntext\n::scratchpad\nmore\n\n```result\nU\n```\n\n```md\n::scratchpad\n```\n\n- ::scratchpad\n';
+    expect(extractGuideEmbeds(body)).toEqual([
+      {index: 0, kind: 'player', source: 'R'},
+      {index: 1, kind: 'scratchpad', source: ''},
+      {index: 2, kind: 'scratchpad', source: ''},
+      {index: 3, kind: 'result', source: 'U'},
+      {index: 4, kind: 'scratchpad', source: ''},
+    ]);
+    expect(extractGuideEmbeds('# T\n\n::scratchpad x\n`::scratchpad`\n    ::scratchpad\n')).toEqual([]);
   });
 
   test('a fence inside a longer fence is text, not an embed', () => {
@@ -119,6 +131,53 @@ describe('guide title and editor', () => {
     expect(html).toContain('<span class="token-linked">$sune</span><span class="token-inverse">\'</span>');
     expect(html).toContain('<span class="md-separator">---</span>');
     expect(html).toContain('R<span class="token-count">2</span>');
+    expect(highlightGuideMarkdown('# T\n::scratchpad\n')).toContain('<span class="md-fence">::scratchpad</span>');
+  });
+});
+
+describe('scratchpad', () => {
+  const sune = entry('Sune', "R U R' U R U2 R'");
+
+  test('the block compiles empty, so guide tools never fail on it', () => {
+    expect(compileGuideEmbeds('# T\n::scratchpad\n', workspace, [])).toEqual([{index: 0, kind: 'scratchpad', source: '', ok: true, setup: [], moves: [], labels: []}]);
+  });
+
+  test("input x compiles as x' --- x", () => {
+    expect(compileScratchpadSequence('  \n ', workspace, [])).toEqual({ok: true, setup: [], moves: [], labels: []});
+    const r = compileScratchpadSequence("R U R'", workspace, []);
+    if (!r.ok) throw new Error(JSON.stringify(r));
+    expect(r.labels).toEqual(['R', 'U', "R'"]);
+    expect(r.setup).toEqual(invertMoves(r.moves));
+    expect(P.applyMoves(P.applyMoves(P.solvedState(), r.setup), r.moves)).toEqual(P.solvedState());
+  });
+
+  test('$name resolves locals and the library by name or slug', () => {
+    const linked = compileScratchpadSequence('$sune', workspace, [sune]);
+    expect(linked.ok && linked.labels).toEqual(['R', 'U', "R'", 'U', 'R', 'U2', "R'"]);
+    const local = compileScratchpadSequence('$a = R U\n$a $a', workspace, []);
+    expect(local.ok && local.labels).toEqual(['R', 'U', 'R', 'U']);
+    const missing = compileScratchpadSequence('R $nope', workspace, []);
+    expect(missing.ok ? null : missing.diagnostics[0]).toMatchObject({start: 2, end: 7});
+  });
+
+  test('diagnostics for bad input and an explicit ---, never throwing', () => {
+    const separator = compileScratchpadSequence('R\n---\nU', workspace, []);
+    expect(separator.ok ? null : separator.diagnostics[0]).toMatchObject({code: 'duplicate-separator', start: 2, end: 5});
+    for (const text of ['R (', 'Q', '$', "'", '(((']) expect(compileScratchpadSequence(text, workspace, []).ok).toBe(false);
+    expect(compileScratchpadSequence('R', {...workspace, puzzleId: 'nope'}, [])).toMatchObject({ok: false});
+  });
+
+  test('bandaged: x only needs to be legal after its inverse', () => {
+    const pocket = getPuzzle('pocket-cube')!;
+    const ws = {puzzleId: pocket.id, primitives: pocket.defaultPrimitives, defaultView: pocket.defaultView};
+    // L D' is blocked from solved at D', but legal after its inverse D L'
+    expect(compileGuideEmbed({index: 0, kind: 'player', source: "L D'"}, ws, []).ok).toBe(false);
+    const legal = compileScratchpadSequence("L D'", ws, []);
+    expect(legal.ok).toBe(true);
+    // D L' needs L D' as setup, which is blocked at its second turn
+    const blocked = compileScratchpadSequence("D L'", ws, []);
+    expect(blocked.ok ? null : blocked.diagnostics[0]).toMatchObject({code: 'blocked-move'});
+    expect(blocked.ok ? '' : blocked.diagnostics[0]!.message).toContain('setup');
   });
 });
 

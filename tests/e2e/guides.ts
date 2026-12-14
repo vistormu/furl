@@ -161,9 +161,33 @@ export default async function guides(page: Page, url: string, errors: string[], 
   await playerTurns.getByRole('button', {name: /^Turn 4:/}).click();
   assert.equal(await step.textContent(), '04/07');
   assert.match((await playerTurns.locator('.active').getAttribute('aria-label'))!, /^Turn 4:/);
+  // the unified viewer: player opens at 0 with analytics off; toggling analytics keeps the step
+  const analyticsToggle = (embed: Locator) => embed.getByRole('button', {name: 'analytics', exact: true});
+  assert.equal(await analyticsToggle(player).getAttribute('aria-pressed'), 'false');
+  assert.equal(await player.locator('g[data-kind]').count(), 0);
+  await analyticsToggle(player).click();
+  assert.equal(await analyticsToggle(player).getAttribute('aria-pressed'), 'true');
+  assert.equal(await step.textContent(), '04/07');
+  await player.locator('g[data-kind]').first().waitFor({state: 'attached'});
+  await analyticsToggle(player).click();
+  await player.locator('g[data-kind]').first().waitFor({state: 'detached'});
   await result.getByRole('button', {name: 'Show viewer', exact: true}).click();
   const canvas = result.locator('canvas');
-  await scrollToLiveWell(result.getByLabel('Cube result with analytics'));
+  await scrollToLiveWell(result.getByLabel('Cube result'));
+  // result opens at the end with analytics on, and its turn strip scrubs like the player's
+  const resultStep = result.getByLabel('Playback step');
+  assert.equal(await resultStep.textContent(), '07/07');
+  assert.equal(await analyticsToggle(result).getAttribute('aria-pressed'), 'true');
+  const resultTurns = result.getByLabel('Expanded turns');
+  await resultTurns.getByRole('button', {name: /^Turn 3:/}).click();
+  assert.equal(await resultStep.textContent(), '03/07');
+  assert.equal(await analyticsToggle(result).getAttribute('aria-pressed'), 'true');
+  await analyticsToggle(result).click();
+  assert.equal(await resultStep.textContent(), '03/07');
+  await result.locator('g[data-kind]').first().waitFor({state: 'detached'});
+  await analyticsToggle(result).click();
+  await result.getByRole('button', {name: 'Go to end', exact: true}).click();
+  assert.equal(await resultStep.textContent(), '07/07');
   const cycleDot = result.locator('g[data-kind="cycle"] circle[r="3.3"]').first();
   await cycleDot.waitFor({state: 'attached'});
   const position = await cycleDot.evaluate(dot => ({x: Number(dot.getAttribute('cx')), y: Number(dot.getAttribute('cy'))}));
@@ -319,6 +343,49 @@ export default async function guides(page: Page, url: string, errors: string[], 
     }
   }
   await page.setViewportSize(viewport);
+
+  // ::scratchpad: the reader's x plays from x' back to solved
+  await app.tab('edit').click();
+  await editor.fill('# Scratch guide\n\n::scratchpad\n');
+  await app.tab('read').click();
+  const scratch = page.getByRole('region', {name: 'scratchpad', exact: true});
+  const input = scratch.getByRole('textbox', {name: 'Scratchpad sequence'});
+  await input.waitFor({state: 'visible'});
+  assert.equal(await scratch.getByLabel('Expanded turns').textContent(), '(empty)');
+  assert.equal(await scratch.locator('.guide-well').count(), 0);
+  await scratch.getByRole('button', {name: 'Show viewer', exact: true}).click();
+  const scratchWell = scratch.getByLabel('Cube scratchpad');
+  await scrollToLiveWell(scratchWell);
+  const scratchCube = scratchWell.locator('[data-cube]');
+  const scratchStep = scratch.getByLabel('Playback step');
+  const solved = await scratchCube.getAttribute('data-cube');
+  assert.equal(await scratchStep.textContent(), '00/00');
+  assert.equal(await analyticsToggle(scratch).getAttribute('aria-pressed'), 'false');
+  await input.fill('$sune');
+  assert.equal(await turnsText(scratch), sune);
+  assert.equal(await scratchStep.textContent(), '00/07');
+  await until('scratchpad starts at the inverse', () => scratchCube.getAttribute('data-cube'), state => !!state && state !== solved);
+  await scratch.getByRole('button', {name: 'Play', exact: true}).click();
+  await until('scratchpad plays to the end', () => scratchStep.textContent(), text => text === '07/07', 12000);
+  await until('scratchpad returns to solved', () => scratchCube.getAttribute('data-cube'), state => state === solved);
+  await scratch.getByLabel('Expanded turns').getByRole('button', {name: /^Turn 2:/}).click();
+  assert.equal(await scratchStep.textContent(), '02/07');
+  await input.fill('R (');
+  const scratchDiagnostic = scratch.locator('.scratchpad-input .diagnostic');
+  assert.equal(await scratchDiagnostic.textContent(), '■ missing close');
+  assert.equal(await input.getAttribute('aria-invalid'), 'true');
+  assert.equal(await scratch.getByRole('button', {name: 'Play', exact: true}).isDisabled(), true);
+  assert.ok(await scratch.getByLabel('Expanded turns').evaluate(node => node.classList.contains('muted')));
+  assert.equal(await scratchWell.evaluate(node => node.classList.contains('is-stale')), true);
+  await input.fill("R U R'");
+  assert.equal(await scratchDiagnostic.textContent(), '');
+  assert.equal(await turnsText(scratch), "R U R'");
+  assert.equal(await scratchStep.textContent(), '00/03');
+  await scratch.getByRole('button', {name: 'Hide viewer', exact: true}).click();
+  await scratch.getByLabel('Expanded turns').getByRole('button', {name: /^Turn 3:/}).click();
+  assert.equal(await scratchStep.textContent(), '03/03');
+  await until('scratchpad end is solved', () => scratchCube.getAttribute('data-cube'), state => state === solved);
+
   await app.tab('edit').click();
   const blocks = Array.from({length: 18}, (_, i) => `\n## Example ${i + 1}\n\n\`\`\`${i % 2 ? 'result' : 'player'}\n$sune\n\`\`\`\n`).join('');
   await editor.fill('# Long guide\n' + blocks);

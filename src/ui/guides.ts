@@ -12,19 +12,22 @@ import {mountGuideEmbeds} from './guide-embeds.ts';
 
 const DRAFT_MS = 250, SYNC_MS = 800;
 
-/** Guide markdown as sanitized HTML; each embed fence becomes an empty `[data-embed-slot]` placeholder. */
+/** Guide markdown as sanitized HTML; each embed fence and `::scratchpad` line becomes an empty `[data-embed-slot]` placeholder. */
 export function renderGuideMarkdown(body: string): {html: string; blocks: D.GuideEmbedBlock[]} {
   const blocks: D.GuideEmbedBlock[] = [];
   // placeholders carry a per-render nonce, and author HTML may not carry slot attributes, so raw HTML in the markdown
   // can never stand in for (or reorder) an embed
   const nonce = crypto.randomUUID();
+  const slot = (kind: D.GuideEmbedKind, source: string) => {
+    blocks.push({index: blocks.length, kind, source});
+    return `<div class="embed-slot" data-embed-nonce="${nonce}:${blocks.length - 1}"></div>\n`;
+  };
   const md = new Marked({gfm: true}).use({
+    extensions: [{...D.scratchpadExtension, renderer: () => slot('scratchpad', '')}],
     renderer: {
       code(token: Tokens.Code) {
         const kind = token.codeBlockStyle === 'indented' ? null : D.guideEmbedKind(token.lang);
-        if (!kind) return false;
-        blocks.push({index: blocks.length, kind, source: token.text});
-        return `<div class="embed-slot" data-embed-nonce="${nonce}:${blocks.length - 1}"></div>\n`;
+        return kind ? slot(kind, token.text) : false;
       },
     },
   });
@@ -84,6 +87,9 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
     return changed;
   };
   const renderRead = () => {
+    // a re-render (library, workspace or body sync) keeps what the reader typed into each scratchpad
+    const typed = new Map([...panel.querySelectorAll<HTMLTextAreaElement>('.embed-scratchpad textarea')]
+      .map(area => [area.closest<HTMLElement>('[data-embed]')?.dataset.embed, area.value] as const));
     disposeEmbeds?.();
     disposeEmbeds = undefined;
     const {html, blocks} = renderGuideMarkdown(body);
@@ -98,7 +104,13 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
       const slot = article.querySelector<HTMLElement>(`[data-embed-slot="${b.index}"]`);
       return slot ? [{slot, compiled: D.compileGuideEmbed(b, target, library)}] : [];
     });
-    disposeEmbeds = mountGuideEmbeds(pairs.map(p => p.slot), pairs.map(p => p.compiled), {puzzle, workspace: target});
+    disposeEmbeds = mountGuideEmbeds(pairs.map(p => p.slot), pairs.map(p => p.compiled), {puzzle, workspace: target, library});
+    for (const area of article.querySelectorAll<HTMLTextAreaElement>('.embed-scratchpad textarea')) {
+      const value = typed.get(area.closest<HTMLElement>('[data-embed]')?.dataset.embed);
+      if (!value) continue;
+      area.value = value;
+      area.dispatchEvent(new Event('input'));
+    }
   };
 
   const flush = () => {
