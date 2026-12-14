@@ -1,8 +1,8 @@
 import {uuid} from '../src/storage/codec';
-import type {SyncTable} from '../src/storage/sync-codec';
+import {SYNC_TABLES, type SyncTable} from '../src/storage/sync-codec';
 import {Store} from './store';
 
-const usage = 'usage: furl op [--db <path>] list [records|workspaces|guides] | get <table> <id> | put <table> <id> <json|-> | del <table> <id>';
+const usage = 'usage: furl op [--db <path>] list [records|workspaces|guides|guide_assets] | get <table> <id> | put <table> <id> <json|-> | del <table> <id>';
 
 export async function runOp(args: string[]) {
   let db = process.env.FURL_DB ?? '/data/furl.db';
@@ -14,7 +14,7 @@ export async function runOp(args: string[]) {
     args.splice(flag, 2);
   }
   const [command, table, rowId, json] = args;
-  if (table !== undefined && table !== 'records' && table !== 'workspaces' && table !== 'guides') throw new Error(usage);
+  if (table !== undefined && !SYNC_TABLES.includes(table as SyncTable)) throw new Error(usage);
   if (command === 'list') {
     if (args.length > 2) throw new Error(usage);
   } else {
@@ -25,7 +25,7 @@ export async function runOp(args: string[]) {
   const fields: unknown = command === 'put' ? JSON.parse(json === '-' ? await Bun.stdin.text() : json!) : undefined;
   const store = new Store(db);
   try {
-    if (command === 'list') return store.list(table);
+    if (command === 'list') return store.list(table as SyncTable | undefined);
     if (command === 'get') {
       const [row] = store.list(table as SyncTable, rowId);
       if (!row) throw new Error('row not found');

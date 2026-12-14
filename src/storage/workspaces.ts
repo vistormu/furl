@@ -3,6 +3,7 @@ import {canonical} from './codec.ts';
 import type {StorageClient} from './client.ts';
 import {bindGuides} from './guides.ts';
 import type {GuideRecord} from './guide-codec.ts';
+import type {GuideAsset} from './guide-asset-codec.ts';
 import {decodeSyncedWorkspace, type SyncedWorkspace} from './workspace-codec.ts';
 
 export const WORKSPACES_KEY = 'furl.workspaces.v1';
@@ -92,11 +93,11 @@ export function loadWorkspaces(): Workspace[] {
 
 export const getWorkspace = (id: string): Workspace | undefined => loadWorkspaces().find(w => w.id === id);
 
-function editWorkspace(edit: Edit, guides: readonly GuideRecord[] = [], deleted?: GuideRecord[]) {
+function editWorkspace(edit: Edit, guides: readonly GuideRecord[] = [], deleted?: GuideRecord[], assets: readonly GuideAsset[] = [], deletedAssets?: GuideAsset[]) {
   if (!storage) throw new Error('workspace storage is not open');
   const client = storage;
   edits.add(edit);
-  const committed = client.writeWorkspace(edit.id, edit.workspace, edit.index, false, guides, deleted).then(() => {});
+  const committed = client.writeWorkspace(edit.id, edit.workspace, edit.index, false, guides, deleted, assets, deletedAssets).then(() => {});
   // Synchronous UI callers see the edit immediately. Roll it back if IndexedDB aborts.
   void committed.then(() => edits.delete(edit), error => {
     edits.delete(edit);
@@ -124,18 +125,27 @@ export function deleteWorkspace(id: string) {
   const index = workspaces.findIndex(w => w.id === id);
   if (index < 0) return undefined;
   // The client queues the cascade-delete of these guides in the same local transaction as the workspace delete.
-  const collected: GuideRecord[] = [];
-  const committed = editWorkspace({id}, [], collected);
-  return {workspace:workspaces[index]!, index, committed, guides:committed.then(() => collected as readonly GuideRecord[])};
+  const collected: GuideRecord[] = [], assets: GuideAsset[] = [];
+  const committed = editWorkspace({id}, [], collected, [], assets);
+  return {
+    workspace:workspaces[index]!, index, committed,
+    guides:committed.then(() => collected as readonly GuideRecord[]),
+    assets:committed.then(() => assets as readonly GuideAsset[]),
+  };
 }
 
-/** Undo of `deleteWorkspace`: puts the workspace and its guides back in one local transaction. */
-export async function restoreWorkspace(removed: {workspace: Workspace; index: number; guides: readonly GuideRecord[] | Promise<readonly GuideRecord[]>}) {
+/** Undo of `deleteWorkspace`: puts the workspace, its guides and their assets back in one local transaction. */
+export async function restoreWorkspace(removed: {
+  workspace: Workspace; index: number;
+  guides: readonly GuideRecord[] | Promise<readonly GuideRecord[]>;
+  assets?: readonly GuideAsset[] | Promise<readonly GuideAsset[]>;
+}) {
   const {workspace, index} = removed;
   const guides = await removed.guides;
+  const assets = await removed.assets ?? [];
   const fields = toSynced(workspace);
   if (workspace.tabState !== undefined) setTabState(workspace.id, workspace.tabState);
-  return editWorkspace({id:fields.id, workspace:fields, index}, guides);
+  return editWorkspace({id:fields.id, workspace:fields, index}, guides, undefined, assets);
 }
 
 export const MAX_CATEGORY_LENGTH = 60;

@@ -1032,7 +1032,12 @@ button.danger {
 .md-fence-plain { color: var(--color-shade); font-weight: 700; }
 .md-separator { color: var(--color-shade); font-weight: 700; }
 .md-code { color: #1e56c5; font-weight: 700; }
-.guide-actions { display: flex; justify-content: flex-end; }
+.guide-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.guide-actions .guide-upload { margin-right: auto; }
+.guide-editor .md-image { color: #1e56c5; }
+/* uploaded images and svgs: framed like a 2000s photo, never wider than the column */
+.guide-doc .guide-image { display: inline-block; max-width: 100%; height: auto; vertical-align: top; box-sizing: border-box; border: 1px solid var(--color-shade); background: #fff; }
+.guide-doc .guide-image-missing { display: inline-block; padding: 4px 8px; border: 1px dashed var(--color-shade); background: var(--color-recess); color: #be2225; font: 400 12px/18px Cousine, Consolas, monospace; overflow-wrap: anywhere; }
 
 @media (max-width: 600px), (hover: none) and (pointer: coarse) {
   .guide-editor .highlight, .guide-editor textarea { font-size: 16px; }

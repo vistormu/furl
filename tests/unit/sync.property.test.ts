@@ -15,10 +15,13 @@ import type {SyncChange, SyncOp, SyncResponse} from '../../src/storage/sync-code
 import {storageFixture} from './storage-fixture';
 
 const id = (prefix: string, n: number) => `${prefix}-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
-const ROWS = 5, WORKSPACES = 3, GUIDES = 4;
+const ROWS = 5, WORKSPACES = 3, GUIDES = 4, ASSETS = 3;
 const rowId = (n: number) => id('00000001', n);
 const wsId = (n: number) => id('00000002', n);
 const guideId = (n: number) => id('00000004', n);
+const assetId = (n: number) => id('00000005', n);
+// the smallest payload a deep asset check accepts: the eight png signature bytes
+const PNG = 'iVBORw0KGgo=';
 const BODIES = ['# one', '# two', 'no title'];
 const KEYS = ['3x3x3', `3x3x2:${wsId(0)}`];
 const DEVICE = id('00000003', 0);
@@ -32,6 +35,8 @@ type Intent =
   | {t:'wdel'; ws:number}
   | {t:'gput'; g:number; ws:number; body:number}
   | {t:'gdel'; g:number}
+  | {t:'aput'; a:number; g:number}
+  | {t:'adel'; a:number}
   | {t:'replay'; back:number}
   | {t:'reuse'; back:number};
 
@@ -45,6 +50,8 @@ const intent: fc.Arbitrary<Intent> = fc.oneof(
   {weight:2, arbitrary:fc.record({t:fc.constant('wdel' as const), ws:fc.nat(WORKSPACES - 1)})},
   {weight:3, arbitrary:fc.record({t:fc.constant('gput' as const), g:fc.nat(GUIDES - 1), ws:fc.nat(WORKSPACES - 1), body:fc.nat(BODIES.length - 1)})},
   {weight:2, arbitrary:fc.record({t:fc.constant('gdel' as const), g:fc.nat(GUIDES - 1)})},
+  {weight:3, arbitrary:fc.record({t:fc.constant('aput' as const), a:fc.nat(ASSETS - 1), g:fc.nat(GUIDES - 1)})},
+  {weight:1, arbitrary:fc.record({t:fc.constant('adel' as const), a:fc.nat(ASSETS - 1)})},
   {weight:2, arbitrary:fc.record({t:fc.constant('replay' as const), back:fc.nat(20)})},
   {weight:1, arbitrary:fc.record({t:fc.constant('reuse' as const), back:fc.nat(20)})},
 );
@@ -69,12 +76,14 @@ function materialize(intents: Intent[], history: SyncOp[], next: () => string): 
     else if (i.t === 'wdel') op = {table:'workspaces', id:next(), rowId:wsId(i.ws), kind:'del'};
     else if (i.t === 'gput') op = {table:'guides', id:next(), rowId:guideId(i.g), kind:'put', fields:{id:guideId(i.g), workspaceId:wsId(i.ws), body:BODIES[i.body]!, updatedAt:i.body}};
     else if (i.t === 'gdel') op = {table:'guides', id:next(), rowId:guideId(i.g), kind:'del'};
+    else if (i.t === 'aput') op = {table:'guide_assets', id:next(), rowId:assetId(i.a), kind:'put', fields:{id:assetId(i.a), guideId:guideId(i.g), name:'a.png', mime:'image/png', data:PNG, updatedAt:1}};
+    else if (i.t === 'adel') op = {table:'guide_assets', id:next(), rowId:assetId(i.a), kind:'del'};
     else if (history.length) {
       const old = history[history.length - 1 - (i.back % history.length)]!;
       if (i.t === 'replay') op = structuredClone(old);
       else op = old.kind === 'put'
         ? {...old, fields:{...old.fields, ...(old.table === 'guides' ? {body:'# reused'} : {name:`reused ${(old.fields as {name:string}).name}`})}} as SyncOp
-        : {...old, rowId:old.table === 'records' ? rowId(ROWS) : old.table === 'guides' ? guideId(GUIDES) : wsId(WORKSPACES)};
+        : {...old, rowId:old.table === 'records' ? rowId(ROWS) : old.table === 'guides' ? guideId(GUIDES) : old.table === 'guide_assets' ? assetId(ASSETS) : wsId(WORKSPACES)};
     }
     if (op) { ops.push(op); history.push(op); }
   }
@@ -83,7 +92,7 @@ function materialize(intents: Intent[], history: SyncOp[], next: () => string): 
 
 // ---- reference model of docs/storage.md, written without the bend domain ----
 
-type Row = {table:'records'|'workspaces'|'guides'; id:string; workspace?:string; rev:number; deleted:boolean; puzzle?:string; data:unknown};
+type Row = {table:'records'|'workspaces'|'guides'|'guide_assets'; id:string; workspace?:string; guide?:string; rev:number; deleted:boolean; puzzle?:string; data:unknown};
 type Rejection = {id:string|null; reason:string; dependents:string[]};
 
 class Model {
@@ -108,6 +117,12 @@ class Model {
     return library.every(e => e.bindings.every(b => b.kind !== 'saved' || library.some(t => t.id === b.targetId && t.puzzle === e.puzzle)));
   }
   private write(row: Row) { this.rows.set(`${row.table}:${row.id}`, row); }
+  /** Tombstones a live guide, then its live assets in table order. */
+  private dropGuide(g: Row) {
+    this.write({table:'guides', id:g.id, rev:++this.rev, deleted:true, workspace:g.workspace, data:null});
+    for (const a of [...this.rows.values()].filter(r => r.table === 'guide_assets' && !r.deleted && r.guide === g.id))
+      this.write({table:'guide_assets', id:a.id, rev:++this.rev, deleted:true, guide:a.guide, data:null});
+  }
 
   private fresh(op: SyncOp): Rejection | undefined {
     const key = `${op.table}:${op.rowId}`, current = this.rows.get(key);
@@ -119,7 +134,7 @@ class Model {
         this.write({table:'workspaces', id:op.rowId, rev:++this.rev, deleted:true, data:null});
         // deleting a workspace deletes its live guides, in table order
         for (const g of [...this.rows.values()].filter(r => r.table === 'guides' && !r.deleted && r.workspace === op.rowId))
-          this.write({table:'guides', id:g.id, rev:++this.rev, deleted:true, workspace:g.workspace, data:null});
+          this.dropGuide(g);
       }
       return;
     }
@@ -129,7 +144,16 @@ class Model {
         if (!owner || owner.deleted) return {id:op.id, reason:'missing workspace', dependents:[]};
         if (current && current.workspace !== op.fields.workspaceId) return {id:op.id, reason:'guide workspace is immutable', dependents:[]};
         this.write({table:'guides', id:op.rowId, rev:++this.rev, deleted:false, workspace:op.fields.workspaceId, data:op.fields});
-      } else if (current && !current.deleted) this.write({table:'guides', id:op.rowId, rev:++this.rev, deleted:true, workspace:current.workspace, data:null});
+      } else if (current && !current.deleted) this.dropGuide(current);
+      return;
+    }
+    if (op.table === 'guide_assets') {
+      if (op.kind === 'put') {
+        const owner = this.rows.get(`guides:${op.fields.guideId}`);
+        if (!owner || owner.deleted) return {id:op.id, reason:'missing guide', dependents:[]};
+        if (current && current.guide !== op.fields.guideId) return {id:op.id, reason:'asset guide is immutable', dependents:[]};
+        this.write({table:'guide_assets', id:op.rowId, rev:++this.rev, deleted:false, guide:op.fields.guideId, data:op.fields});
+      } else if (current && !current.deleted) this.write({table:'guide_assets', id:op.rowId, rev:++this.rev, deleted:true, guide:current.guide, data:null});
       return;
     }
     const library = this.live('records').map(r => r.data as Entry);
@@ -175,7 +199,7 @@ class Model {
 
 const view = (rows: {table:string; id:string; rev:number; deleted:boolean; data:unknown}[]) =>
   rows.map(r => canonical({table:r.table, id:r.id, rev:r.rev, deleted:r.deleted, data:r.data})).sort();
-const dataOf = (c: SyncChange) => c.table === 'records' ? c.entry : c.table === 'workspaces' ? c.workspace : c.guide;
+const dataOf = (c: SyncChange) => c.table === 'records' ? c.entry : c.table === 'workspaces' ? c.workspace : c.table === 'guides' ? c.guide : c.asset;
 const changeView = (changes: SyncChange[]) =>
   view(changes.map(c => ({...c, data:dataOf(c)})));
 const rejectionView = (rejected: SyncResponse['rejected'] | Rejection[]) =>
@@ -402,7 +426,11 @@ test('tombstones: deletes of absent rows are free, live deletes advance once and
       for (const table of ['records', 'workspaces', 'guides'] as const) {
         const target = table === 'records' ? rowId(row) : table === 'guides' ? guideId(ws) : wsId(ws);
         const live = store.list(table, target)[0] as {entry?:Entry} | undefined;
-        const cascade = table === 'workspaces' ? store.list('guides').filter(g => (g as {guide:{workspaceId:string}}).guide.workspaceId === target).map(g => g.id) : [];
+        // a workspace delete takes its guides and their assets, a guide delete its assets
+        const guides = table === 'workspaces' ? store.list('guides').filter(g => (g as {guide:{workspaceId:string}}).guide.workspaceId === target).map(g => g.id)
+          : table === 'guides' ? [target] : [];
+        const assets = store.list('guide_assets').filter(a => guides.includes((a as {asset:{guideId:string}}).asset.guideId)).map(a => a.id);
+        const cascade = [...table === 'workspaces' ? guides : [], ...assets];
         const del = (): SyncOp => table === 'records'
           ? {table, id:next(), rowId:target, deviceId:DEVICE, kind:'del'}
           : {table, id:next(), rowId:target, kind:'del'};
