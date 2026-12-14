@@ -14,6 +14,7 @@ const TRANSPORT_ICONS = {
   next: icon('<rect x="2" y="3" width="2.5" height="10"/><path d="M5 3v10l9-5z"/>'),
   end: icon('<path d="M2 3v10L10.5 8z"/><rect x="11.5" y="3" width="2.5" height="10"/>'),
 };
+import { dpadHtml } from "./dpad.ts";
 import type { CameraStep } from "../renderer/index.ts";
 import { createFlatView } from "../renderer/flat.ts";
 import { StorageClient, projection, getWorkspace, setTabState, putWorkspace, loadWorkspaces, workspaceLibraryKey, type Entry, type Workspace } from "../storage/index.ts";
@@ -227,12 +228,7 @@ async function mountWorkspaceParts(
       <h2>cube view</h2>
       <div class="box-body">
         <div class="cube-well" data-testid="cube-well" aria-label="Interactive cube">
-          <div class="dpad" role="group" aria-label="Rotate view">
-            <button type="button" class="dpad-up" data-step="up" aria-label="Rotate view up">▲</button>
-            <button type="button" class="dpad-left" data-step="left" aria-label="Rotate view left">◄</button>
-            <button type="button" class="dpad-right" data-step="right" aria-label="Rotate view right">►</button>
-            <button type="button" class="dpad-down" data-step="down" aria-label="Rotate view down">▼</button>
-          </div>
+          ${dpadHtml()}
         </div>
         <div class="controls">
           <button type="button" class="icon" data-action="reset" aria-label="Reset to start">${TRANSPORT_ICONS.reset}</button>
@@ -327,6 +323,7 @@ async function mountWorkspaceParts(
   root.querySelectorAll<HTMLElement>("[data-step]").forEach(
     (b) => (b.onclick = () => renderer.stepCamera(b.dataset.step as CameraStep)),
   );
+  el("[data-reset-view]").onclick = () => renderer.setCameraView(D.getView(puzzle, workspace.defaultView).direction, true);
 
   let disposed = false;
   function fail(e: unknown) {

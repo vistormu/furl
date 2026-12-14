@@ -27,7 +27,30 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
     assert.equal((await app.button(name).textContent())!.trim(), glyph, `${name} glyph`);
   }
   assert.equal(await page.locator('.cube-well .dpad').count(), 1, 'd-pad sits inside the cube well');
-  assert.equal(await page.getByRole('button', {name: /reset camera/i}).count(), 0, 'no camera reset button');
+  const reset = page.getByRole('button', {name: 'Reset view', exact: true});
+  assert.equal(await reset.count(), 1, 'd-pad has one reset view button');
+  assert.equal(await reset.getAttribute('title'), 'Reset view');
+  assert.equal((await reset.textContent())!.trim(), '', 'reset view carries an svg icon, not text');
+  assert.equal(await reset.locator('svg[aria-hidden="true"]').count(), 1, 'reset view svg icon');
+  assert.equal(await page.locator('.cube-well .dpad > button').count(), 5, 'd-pad is 3×3 with four arrows and the center reset');
+  const well = page.locator('.cube-well').first();
+  // the snap tween ends on its own: sample the well (focus ring cleared) until two frames in a row match
+  const pose = async () => {
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    let last = '';
+    for (let i = 0; i < 20; i++) {
+      await page.waitForTimeout(250);
+      const now = (await well.screenshot()).toString('base64');
+      if (now === last) return now;
+      last = now;
+    }
+    return last;
+  };
+  const home = await pose();
+  await app.button('Rotate view right').click();
+  assert.notEqual(await pose(), home, 'stepping the d-pad moves the camera');
+  await reset.click();
+  assert.equal(await pose(), home, 'reset view returns the camera to the default view');
   assert.equal(await page.getByRole('button', {name: 'Close New sequence', exact: true}).first().textContent(), '×');
   assert.equal(await app.tab('Open library').textContent(), '+');
   for (const label of ['Sequence name', 'Sequence notation', 'Playback speed', 'Playback step', 'Sticker label']) assert.ok(await page.getByLabel(label, {exact: true}).count() >= 1, label);

@@ -1159,6 +1159,14 @@ textarea {
 .dpad-down {
   grid-area: 3 / 2;
 }
+.dpad-reset {
+  grid-area: 2 / 2;
+}
+.dpad-reset svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
 
 /* Footer strip inside page frame with 3 retro 88x31 badges */
 .page-footer {

@@ -1,3 +1,4 @@
+import {dpadHtml} from './dpad.ts';
 import {mountDropdown} from './dropdown.ts';
 import * as D from '../domain/index.ts';
 import type {CameraStep} from '../renderer/index.ts';
@@ -67,12 +68,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
       <div class="box-body prim-body">
         <div class="prim-preview">
           <div class="cube-well prim-well" data-testid="primitive-preview">
-            <div class="dpad" role="group" aria-label="Rotate view">
-              <button type="button" class="dpad-up" data-step="up" aria-label="Rotate view up">▲</button>
-              <button type="button" class="dpad-left" data-step="left" aria-label="Rotate view left">◄</button>
-              <button type="button" class="dpad-right" data-step="right" aria-label="Rotate view right">►</button>
-              <button type="button" class="dpad-down" data-step="down" aria-label="Rotate view down">▼</button>
-            </div>
+            ${dpadHtml()}
           </div>
           <div class="prim-play"><button type="button" class="icon play" aria-label="Play primitive">►</button><output class="readout" data-testid="primitive-readout"></output></div>
         </div>
@@ -233,6 +229,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   };
   paintFaceButtons();
   ctx.root.querySelectorAll<HTMLElement>('[data-step]').forEach(b => (b.onclick = () => renderer.stepCamera(b.dataset.step as CameraStep)));
+  q('[data-reset-view]').onclick = () => renderer.setCameraView(D.getView(puzzle, draft.defaultView).direction, true);
   const readout = q('.readout');
   const selectedMove = () => {
     const p = draft.primitives.find(x => x.symbol === selected);
