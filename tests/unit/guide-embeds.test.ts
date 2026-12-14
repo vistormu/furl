@@ -33,6 +33,17 @@ describe('embed extraction', () => {
     expect(extractGuideEmbeds('# T\n\n::scratchpad x\n`::scratchpad`\n    ::scratchpad\n')).toEqual([]);
   });
 
+  test('::scratchpad must be its own line, even under a paragraph or above a setext underline', () => {
+    const scratch = {index: 0, kind: 'scratchpad', source: ''} as const;
+    for (const body of ['x::scratchpad\n', 'text x::scratchpad\nmore\n', 'x ::scratchpad\n', '::scratchpad x\n'])
+      expect(extractGuideEmbeds(body)).toEqual([]);
+    expect(extractGuideEmbeds('x\n::scratchpad\n---\n')).toEqual([scratch]);
+    expect(extractGuideEmbeds('x\n::scratchpad\n===\n')).toEqual([scratch]);
+    expect(extractGuideEmbeds('x\ny\n::scratchpad\nz\n')).toEqual([scratch]);
+    // a setext heading without the directive is still a heading
+    expect(extractGuideEmbeds('Title\n---\n::scratchpad\n')).toEqual([scratch]);
+  });
+
   test('a fence inside a longer fence is text, not an embed', () => {
     expect(extractGuideEmbeds('````md\n```player\nR\n```\n````\n')).toEqual([]);
   });

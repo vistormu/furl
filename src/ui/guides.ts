@@ -22,8 +22,7 @@ export function renderGuideMarkdown(body: string): {html: string; blocks: D.Guid
     blocks.push({index: blocks.length, kind, source});
     return `<div class="embed-slot" data-embed-nonce="${nonce}:${blocks.length - 1}"></div>\n`;
   };
-  const md = new Marked({gfm: true}).use({
-    extensions: [{...D.scratchpadExtension, renderer: () => slot('scratchpad', '')}],
+  const md = new Marked({gfm: true}).use(D.scratchpadMarked(() => slot('scratchpad', ''))).use({
     renderer: {
       code(token: Tokens.Code) {
         const kind = token.codeBlockStyle === 'indented' ? null : D.guideEmbedKind(token.lang);
@@ -87,9 +86,12 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
     return changed;
   };
   const renderRead = () => {
-    // a re-render (library, workspace or body sync) keeps what the reader typed into each scratchpad
-    const typed = new Map([...panel.querySelectorAll<HTMLTextAreaElement>('.embed-scratchpad textarea')]
-      .map(area => [area.closest<HTMLElement>('[data-embed]')?.dataset.embed, area.value] as const));
+    // a re-render (library, workspace or body sync) keeps what the reader typed into each scratchpad, by scratchpad
+    // order, and the caret of a focused one
+    const scratchpads = () => [...panel.querySelectorAll<HTMLTextAreaElement>('.embed-scratchpad textarea')];
+    const typed = scratchpads().map(area => area.value);
+    const focused = scratchpads().findIndex(area => area === document.activeElement);
+    const caret = focused < 0 ? null : {start: scratchpads()[focused]!.selectionStart, end: scratchpads()[focused]!.selectionEnd};
     disposeEmbeds?.();
     disposeEmbeds = undefined;
     const {html, blocks} = renderGuideMarkdown(body);
@@ -105,12 +107,17 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
       return slot ? [{slot, compiled: D.compileGuideEmbed(b, target, library)}] : [];
     });
     disposeEmbeds = mountGuideEmbeds(pairs.map(p => p.slot), pairs.map(p => p.compiled), {puzzle, workspace: target, library});
-    for (const area of article.querySelectorAll<HTMLTextAreaElement>('.embed-scratchpad textarea')) {
-      const value = typed.get(area.closest<HTMLElement>('[data-embed]')?.dataset.embed);
-      if (!value) continue;
-      area.value = value;
-      area.dispatchEvent(new Event('input'));
-    }
+    scratchpads().forEach((area, k) => {
+      const value = typed[k];
+      if (value) {
+        area.value = value;
+        area.dispatchEvent(new Event('input'));
+      }
+      if (k === focused && caret) {
+        area.focus({preventScroll: true});
+        area.setSelectionRange(caret.start, caret.end);
+      }
+    });
   };
 
   const flush = () => {

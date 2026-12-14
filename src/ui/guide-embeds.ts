@@ -91,6 +91,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
   const snapshotter = createSnapshotter();
   const byWell = new Map<HTMLElement, Embed>();
   const collapseViewers: (() => void)[] = [];
+  const cleanup: (() => void)[] = [];
   const {puzzle, workspace} = ctx;
 
   const prefix = (e: Embed) => e.sequence.moves.slice(0, e.cursor);
@@ -137,6 +138,8 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
     e.token++;
     e.playing = false;
     try {
+      // an evicted mid-turn animation snaps to the committed step, so the still matches the counter and analytics
+      r.setState(shown(e));
       r.renderNow();
       e.still = {image: r.canvas.toDataURL('image/png'), overlay: overlayImage(r.overlay, e.well.clientWidth, e.well.clientHeight)};
     } catch { e.still = null; }
@@ -467,10 +470,14 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
     const diag = wrap.querySelector<HTMLElement>('.diagnostic')!;
     const catalog = D.buildCatalog(puzzle!, workspace.primitives);
     let last = '';
-    const paint = (fault: D.GuideEmbedDiagnostic | null) => {
+    let fault: D.GuideEmbedDiagnostic | null = null;
+    /** grows the input to its rendered text, so lines wrapped on a narrow screen are never clipped */
+    const fit = () => {
+      wrap.style.height = '';
+      wrap.style.height = `${pre.scrollHeight}px`;
+    };
+    const paint = () => {
       const text = area.value;
-      const lines = text.split('\n');
-      wrap.style.height = `${lines.length * 27 + 8}px`;
       pre.innerHTML = (fault && fault.end > fault.start
         ? `${highlightFurl(text.slice(0, fault.start), catalog)}<span class="token-invalid">${esc(text.slice(fault.start, fault.end))}</span>${highlightFurl(text.slice(fault.end), catalog)}`
         : highlightFurl(text, catalog)) + '\n';
@@ -481,6 +488,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
       wrap.classList.toggle('has-diagnostic', !!fault);
       area.setAttribute('aria-invalid', String(!!fault));
       area.setAttribute('aria-description', fault?.message ?? '');
+      fit();
     };
     const update = () => {
       if (area.value === last) return;
@@ -494,18 +502,28 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
         sequence.moves = result.moves;
         sequence.labels = result.labels;
       } else sequence.valid = false;
-      paint(result.ok ? null : result.diagnostics[0]!);
+      fault = result.ok ? null : result.diagnostics[0]!;
+      paint();
       changed();
     };
     area.addEventListener('input', update);
     area.addEventListener('scroll', () => { pre.scrollTop = area.scrollTop; });
-    paint(null);
+    let width = 0;
+    const resized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+      if (wrap.clientWidth === width) return;
+      width = wrap.clientWidth;
+      fit();
+    });
+    resized?.observe(wrap);
+    cleanup.push(() => resized?.disconnect());
+    paint();
   }
 
   return () => {
     near?.disconnect();
     seen?.disconnect();
     collapseViewers.forEach(collapse => collapse());
+    cleanup.forEach(fn => fn());
     snapshotter.dispose();
   };
 }

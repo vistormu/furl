@@ -1,7 +1,7 @@
 // Guide embeds: the ```player and ```result fenced blocks and the `::scratchpad` directive of a guide's markdown, compiled
 // against the linked workspace.
 // DOM-free, so the browser view and the hosted MCP guide tools share one definition. See docs/language.md.
-import {Marked, type Token, type TokenizerExtension, type Tokens} from 'marked';
+import {Marked, type MarkedExtension, type Token, type TokenizerExtension, type Tokens} from 'marked';
 import {parseComposerText} from './composer.ts';
 import {tokenizeForHighlight} from './highlight.ts';
 import {resolveLibrarySlug} from './library-slug.ts';
@@ -50,17 +50,23 @@ export function guideEmbedKind(lang: string | undefined): GuideEmbedKind | null 
 }
 
 const SCRATCHPAD_LINE = / {0,3}::scratchpad[ \t]*(?:\n|$)/;
+const SCRATCHPAD_AT_START = new RegExp(`^${SCRATCHPAD_LINE.source}`);
+const SCRATCHPAD_AFTER_NEWLINE = new RegExp(`\\n${SCRATCHPAD_LINE.source}`);
+
+/** True for a markdown line that is the `::scratchpad` directive. */
+export const isScratchpadLine = (line: string) => SCRATCHPAD_AT_START.test(line);
 
 /**
- * Block-level marked extension for the single-line `::scratchpad` directive. Its `start` lets the directive interrupt a
- * paragraph, so a standalone line is always its own block. Renderers add their own `renderer`.
+ * Block-level marked extension for the single-line `::scratchpad` directive. Marked tries block extensions at every block
+ * start, which is always a line start; `start` only reports positions right after a newline, so a paragraph is cut at a
+ * directive line and never mid-line (`x::scratchpad` stays text).
  */
 export const scratchpadExtension: TokenizerExtension = {
   name: 'scratchpad',
   level: 'block',
   start(src: string) {
-    const m = new RegExp(`(?:^|\\n)${SCRATCHPAD_LINE.source}`).exec(src);
-    return m ? m.index + (m[0].startsWith('\n') ? 1 : 0) : undefined;
+    const m = SCRATCHPAD_AFTER_NEWLINE.exec(src);
+    return m ? m.index + 1 : undefined;
   },
   tokenizer(src: string) {
     const m = new RegExp(`^${SCRATCHPAD_LINE.source}\\n*`).exec(src);
@@ -68,8 +74,25 @@ export const scratchpadExtension: TokenizerExtension = {
   },
 };
 
-/** True for a markdown line that is the `::scratchpad` directive. */
-export const isScratchpadLine = (line: string) => new RegExp(`^${SCRATCHPAD_LINE.source}`).test(line);
+/**
+ * The `::scratchpad` marked plugin: the block extension, plus a setext-heading guard so `x\n::scratchpad\n---` keeps the
+ * directive (a setext heading would otherwise swallow it as heading text before the paragraph is cut).
+ */
+export function scratchpadMarked(render?: () => string): MarkedExtension {
+  return {
+    extensions: [render ? {...scratchpadExtension, renderer: render} : scratchpadExtension],
+    tokenizer: {
+      lheading(src: string) {
+        const lines = src.split('\n');
+        for (const line of lines.slice(1)) {
+          if (!line.trim() || /^ {0,3}(=+|-+)[ \t]*$/.test(line)) break;
+          if (isScratchpadLine(line)) return undefined;
+        }
+        return false;
+      },
+    },
+  };
+}
 
 /** Every ```player / ```result block and `::scratchpad` line of `body` in document order (GFM block structure, nested blocks included). */
 export function extractGuideEmbeds(body: string): GuideEmbedBlock[] {
@@ -90,7 +113,7 @@ export function extractGuideEmbeds(body: string): GuideEmbedBlock[] {
       else if (t.tokens) visit(t.tokens);
     }
   };
-  visit(new Marked({gfm: true}).use({extensions: [scratchpadExtension]}).lexer(body));
+  visit(new Marked({gfm: true}).use(scratchpadMarked()).lexer(body));
   return out;
 }
 

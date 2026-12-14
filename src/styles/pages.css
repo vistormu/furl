@@ -971,7 +971,8 @@ button.danger {
 /* embeds: furl boxes with coloured header bars */
 .guide-embed { --embed-color: var(--sticker-green); }
 .guide-embed.embed-result { --embed-color: #2e5ca8; }
-.guide-embed.embed-scratchpad { --embed-color: var(--sticker-orange); }
+/* a burnt orange keeps white header text, chevron and focus ring at >= 4.5:1 */
+.guide-embed.embed-scratchpad { --embed-color: #b35400; }
 .guide-doc .guide-embed h2 { margin: 0; background: var(--embed-color); color: var(--color-white); font: 700 12px/16px Arimo, Arial, sans-serif; }
 .embed-header {
   display: flex;
