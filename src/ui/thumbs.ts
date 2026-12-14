@@ -11,8 +11,8 @@ export function previewState(puzzle: D.PuzzleDefinition, notation = puzzle.thumb
 }
 
 /** A still image of the puzzle from a canonical view (transparent, so the well colour shows through), drawn once and cached. */
-export function thumbnail(puzzle: D.PuzzleDefinition, viewId: string): string {
-  const key = `${puzzle.id}:${viewId}`;
+export function thumbnail(puzzle: D.PuzzleDefinition, viewId: string, options?: {solved?: boolean}): string {
+  const key = `${puzzle.id}:${viewId}${options?.solved ? ":solved" : ""}`;
   const hit = cache.get(key);
   if (hit !== undefined) return hit;
   const host = document.createElement('div');
@@ -20,7 +20,7 @@ export function thumbnail(puzzle: D.PuzzleDefinition, viewId: string): string {
   document.body.append(host);
   let url = '';
   try {
-    const renderer = puzzle.createRenderer({container: host, state: previewState(puzzle), pixelRatio: 1.5});
+    const renderer = puzzle.createRenderer({container: host, state: options?.solved ? puzzle.solvedState() : previewState(puzzle), pixelRatio: 1.5});
     renderer.setCameraView(D.getView(puzzle, viewId).direction);
     renderer.renderNow();
     url = renderer.canvas.toDataURL('image/png');
@@ -34,11 +34,11 @@ export function thumbnail(puzzle: D.PuzzleDefinition, viewId: string): string {
   return url;
 }
 
-export function thumbnailWell(puzzle: D.PuzzleDefinition, viewId: string, background: string): HTMLElement {
+export function thumbnailWell(puzzle: D.PuzzleDefinition, viewId: string, background: string, options?: {solved?: boolean}): HTMLElement {
   const well = document.createElement('div');
   well.className = 'thumb-well';
   well.style.background = background;
-  const url = thumbnail(puzzle, viewId);
+  const url = thumbnail(puzzle, viewId, options);
   if (url) {
     const img = document.createElement('img');
     img.alt = '';

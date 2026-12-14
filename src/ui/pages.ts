@@ -143,7 +143,7 @@ export function mountPuzzles(ctx: PageContext): Page {
       link.href = `/puzzles/${puzzle.id}/setup`;
       link.dataset.link = '';
       link.dataset.puzzle = puzzle.id;
-      link.append(thumbnailWell(puzzle, puzzle.defaultView, puzzle.defaultBackground));
+      link.append(thumbnailWell(puzzle, puzzle.defaultView, puzzle.defaultBackground, {solved: true}));
       const name = document.createElement('span');
       name.className = 'tile-name';
       name.textContent = puzzle.name;
