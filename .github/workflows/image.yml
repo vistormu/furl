@@ -24,6 +24,7 @@ jobs:
           mkdir -p /tmp/bend
           curl -fsSL https://github.com/bendlang/bend/releases/download/v2.0.40/bend-2.0.40-linux-x64.tar.gz | tar -xz -C /tmp/bend
       - run: bun install --frozen-lockfile
+      - run: bunx playwright install --with-deps chromium
       - run: BEND_BIN=/tmp/bend/bend/bin/bend bun run scripts/emit-bend.ts
       - run: bun node_modules/typescript/bin/tsc --noEmit && bun test tests/unit
       - uses: docker/setup-buildx-action@v3

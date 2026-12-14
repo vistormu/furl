@@ -1,5 +1,5 @@
 import {describe, expect, test} from 'bun:test';
-import {copyFileSync, mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync} from 'node:fs';
+import {chmodSync, copyFileSync, mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {bumpPackageVersion, parseVersion, pinFurlVersion, scaffoldChangelog, validateRelease} from '../../scripts/release.ts';
@@ -145,12 +145,17 @@ test('dry run preserves state and release publishes and pins in isolated reposit
   const failedChecks = 'typecheck:\n    @exit 1\ntest:\n    @true\nbuild:\n    @true\n';
   const passingChecks = failedChecks.replace('exit 1', 'true');
   writeFileSync(checkFile, failedChecks);
+  const binDir = join(dir.path, 'bin');
+  mkdirSync(binDir);
+  const stubJust = join(binDir, 'just');
+  writeFileSync(stubJust, '#!/bin/sh\nif [ "$1" = "typecheck" ] && grep -q "exit 1" justfile; then exit 1; fi\nexit 0\n');
+  chmodSync(stubJust, 0o755);
   publishBase(repo);
   const head = git(repo, 'rev-parse', 'HEAD');
   const originalPackage = readFileSync(pkg, 'utf8');
   const run = (...args: string[]) => Bun.spawnSync([
     process.execPath, 'scripts/release.ts', version, '--homelab-dir', homelab, ...args,
-  ], {cwd: repo});
+  ], {cwd: repo, env: {...process.env, PATH: `${binDir}:${process.env.PATH ?? ''}`}});
 
   const dryRun = run('--dry-run');
   expect(dryRun.stderr.toString()).toBe('');
