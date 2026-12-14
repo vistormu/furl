@@ -546,8 +546,8 @@ button.danger {
   height: 260px;
 }
 .prim-well .dpad {
-  right: 8px;
-  bottom: 8px;
+  right: 4px;
+  bottom: 4px;
   grid-template-columns: repeat(3, 24px);
   grid-template-rows: repeat(3, 24px);
   gap: 0;

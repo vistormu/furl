@@ -17,6 +17,19 @@ export async function until<T>(what: string, probe: () => Promise<T>, accept: (v
   }
 }
 
+/** Screenshot of `target` once the camera snap tween has finished (two frames in a row match), with focus cleared so no ring is drawn. */
+export async function settledPose(page: Page, target: Locator): Promise<string> {
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  let last = '';
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(250);
+    const now = (await target.screenshot()).toString('base64');
+    if (now === last) return now;
+    last = now;
+  }
+  return last;
+}
+
 export const NAV = {waitUntil: 'domcontentloaded'} as const;
 
 export const ready = (page: Page) => page.waitForSelector('#app[data-ready="true"]');
