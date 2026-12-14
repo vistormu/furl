@@ -1432,8 +1432,8 @@ textarea {
   .diagnostic { top: auto !important; bottom: 0; max-width: none; font-size: 12px; line-height: 22px; }
 }
 
-.nav-agents { margin-left: auto; }
-.nav-agents::before, .nav-github::before { display: none; }
+.nav-settings { margin-left: auto; }
+.nav-settings::before, .nav-github::before { display: none; }
 @media (max-width: 600px) {
   .nav-bar { display: flex; height: 33px; }
   .nav-item { height: 33px; padding: 0 5px; gap: 3px; font-size: 11px; }

@@ -25,7 +25,7 @@ async function homePage(page: Page, url: string) {
   assert.deepEqual(tabs.map(t => t.text), ['home', 'puzzles', 'collection', 'guides', '', '']);
   assert.ok(tabs.every(t => t.svg === 1), 'each tab has its own icon');
   assert.equal(tabs[0]!.current, 'page');
-  assert.deepEqual([tabs[4]!.href, tabs[4]!.label, tabs[4]!.title], ['/agents', 'agents', 'agents']);
+  assert.deepEqual([tabs[4]!.href, tabs[4]!.label, tabs[4]!.title], ['/settings', 'settings', 'settings']);
   assert.deepEqual([tabs[5]!.href, tabs[5]!.label, tabs[5]!.title], ['https://github.com/vistormu/furl', 'GitHub', 'GitHub']);
   const viewport = page.viewportSize()!;
   await page.setViewportSize({width: 390, height: 844});
@@ -34,8 +34,8 @@ async function homePage(page: Page, url: string) {
   await page.setViewportSize(viewport);
   await nav(page).getByRole('link', {name:'guides'}).click();
   assert.equal(await nav(page).getByRole('link', {name:'guides'}).getAttribute('aria-current'), 'page');
-  await nav(page).getByRole('link', {name:'agents'}).click();
-  assert.equal(await nav(page).getByRole('link', {name:'agents'}).getAttribute('aria-current'), 'page');
+  await nav(page).getByRole('link', {name:'settings'}).click();
+  assert.equal(await nav(page).getByRole('link', {name:'settings'}).getAttribute('aria-current'), 'page');
   await go(page, url, '');
   assert.equal(await nav(page).getByRole('link', {name: 'home'}).evaluate(e => getComputedStyle(e).backgroundColor), 'rgb(255, 215, 0)', 'active tab is yellow');
   // sections of the portal
@@ -300,7 +300,7 @@ async function collection(page: Page, url: string, workspaceName: string) {
 
 async function settingsPage(page: Page, url: string, wsPath: string, workspaceName: string, server: Server) {
   const mobile = isMobile(page);
-  await page.getByRole('link', {name: 'settings', exact: true}).click();
+  await page.locator('.breadcrumb').getByRole('link', {name: 'settings', exact: true}).click();
   await page.waitForURL(u => u.pathname === `${wsPath}/settings`);
   await page.locator('.prim-row').first().waitFor();
   assert.equal(await crumbs(page), mobile ? `you are here: collection » ${workspaceName} » settings « workspace` : `you are here: furl » collection » ${workspaceName} » settings « workspace`);
@@ -358,7 +358,7 @@ async function settingsPage(page: Page, url: string, wsPath: string, workspaceNa
   const before = (await go(page, url, 'collection'), await page.locator('.tile').count());
   await page.locator('.tile').filter({hasText: renamed}).click();
   await page.locator('.sequences').waitFor();
-  await page.getByRole('link', {name: 'settings', exact: true}).click();
+  await page.locator('.breadcrumb').getByRole('link', {name: 'settings', exact: true}).click();
   await page.getByRole('button', {name: 'delete workspace', exact: true}).waitFor();
   await page.getByRole('button', {name: 'delete workspace', exact: true}).click();
   await page.waitForURL(/\/collection$/);
@@ -535,7 +535,7 @@ async function workspaceNotationAndLibraries(page: Page, url: string, server: Se
   await chooseSimplify(page, 'off');
   // a workspace without F rejects it
   await app.type('F');
-  await page.getByRole('link', {name: 'settings', exact: true}).click();
+  await page.locator('.breadcrumb').getByRole('link', {name: 'settings', exact: true}).click();
   await page.locator('.prim-row').first().waitFor();
   await page.getByRole('button', {name: 'Remove primitive F', exact: true}).click();
   // the workspace write is asynchronous: reload only once the removal reached the server

@@ -33,7 +33,7 @@ export type PageContext = {
 export type Page = {dispose(): void} | (() => void) | void;
 
 type Route =
-  | {name: 'home'} | {name: 'puzzles'} | {name: 'collection'} | {name: 'agents'}
+  | {name: 'home'} | {name: 'puzzles'} | {name: 'collection'} | {name: 'agents'} | {name: 'appSettings'}
   | {name: 'setup'; puzzleId: string} | {name: 'workspace'; id: string} | {name: 'settings'; id: string}
   | {name: 'guides'} | {name: 'guide'; id: string} | {name: 'missing'};
 
@@ -46,7 +46,8 @@ export function parseRoute(path: string): Route {
   if (a === 'collection' && parts.length === 1) return {name: 'collection'};
   if (a === 'guides' && parts.length === 1) return {name: 'guides'};
   if (a === 'guides' && b && parts.length === 2) return {name: 'guide', id: b};
-  if (a === 'agents' && parts.length === 1) return {name: 'agents'};
+  if (a === 'agents' && parts.length === 1) return {name: 'agents'}; // legacy alias, redirected to /settings
+  if (a === 'settings' && parts.length === 1) return {name: 'appSettings'};
   if (a === 'workspace' && b && parts.length === 2) return {name: 'workspace', id: b};
   if (a === 'workspace' && b && c === 'settings' && parts.length === 3) return {name: 'settings', id: b};
   return {name: 'missing'};
@@ -61,7 +62,7 @@ const TABS = [
 const activeTab = (route: Route) =>
   route.name === 'home' ? 'home' : route.name === 'puzzles' || route.name === 'setup' ? 'puzzles'
   : route.name === 'collection' || route.name === 'workspace' || route.name === 'settings' ? 'collection'
-  : route.name === 'guides' || route.name === 'guide' ? 'guides' : route.name === 'agents' ? 'agents' : '';
+  : route.name === 'guides' || route.name === 'guide' ? 'guides' : route.name === 'appSettings' || route.name === 'agents' ? 'settings' : '';
 
 function routeExists(route: Route): boolean {
   switch (route.name) {
@@ -75,7 +76,7 @@ function routeExists(route: Route): boolean {
 
 const esc = (text: string) => text.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!);
 
-function mountAgents(ctx: PageContext): Page {
+function mountAppSettings(ctx: PageContext): Page {
   return mountAgentsPanel(ctx.root);
 }
 
@@ -95,7 +96,7 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
       <div class="stickers" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
       <nav class="nav-bar" aria-label="Main navigation">
         ${TABS.map(t => `<a href="${t.href}" class="nav-item" data-link data-tab="${t.id}"><span class="nav-icon" aria-hidden="true">${NAV_ICONS[t.id]}</span><span>${t.label}</span></a>`).join('')}
-        <a href="/agents" class="nav-item nav-agents" data-link data-tab="agents" aria-label="agents" title="agents"><span class="nav-icon" aria-hidden="true">${NAV_ICONS.agents}</span></a>
+        <a href="/settings" class="nav-item nav-settings" data-link data-tab="settings" aria-label="settings" title="settings"><span class="nav-icon" aria-hidden="true">${NAV_ICONS.settings}</span></a>
         <a href="${GITHUB_URL}" class="nav-item nav-github" aria-label="GitHub" title="GitHub" target="_blank" rel="noopener noreferrer"><span class="nav-icon" aria-hidden="true">${NAV_ICONS.github}</span></a>
       </nav>
       <div class="breadcrumb" aria-label="Breadcrumb"></div>
@@ -164,7 +165,11 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     banner.clearNotices();
     main.replaceChildren();
     root.dataset.ready = 'false';
-    const route = parseRoute(location.pathname);
+    let route = parseRoute(location.pathname);
+    if (route.name === 'agents') { // old bookmarks
+      history.replaceState(history.state, '', '/settings' + location.search + location.hash);
+      route = {name: 'appSettings'};
+    }
     forgetMissing();
     remember();
     for (const tab of nav.querySelectorAll<HTMLAnchorElement>('[data-tab]')) {
@@ -196,9 +201,9 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
         page = await mountGuide(ctx, route.id);
         break;
       }
-      case 'agents':
-        setCrumbs([furl, {text: 'agents'}]);
-        page = mountAgents(ctx);
+      case 'appSettings':
+        setCrumbs([furl, {text: 'settings'}]);
+        page = mountAppSettings(ctx);
         break;
       case 'setup': {
         const puzzle = D.getPuzzle(route.puzzleId);
@@ -242,11 +247,13 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     const stop = typeof page === 'function' ? page : page ? () => page.dispose() : undefined;
     if (id !== renderId) { stop?.(); return; } // a newer navigation superseded this one while it mounted
     dispose = stop;
-    if (route.name !== 'guide' || !main.querySelector('.guide-page')) document.title = route.name === 'home' ? 'furl' : `furl: ${route.name}`;
+    if (route.name !== 'guide' || !main.querySelector('.guide-page')) document.title = route.name === 'home' ? 'furl' : `furl: ${route.name === 'appSettings' ? 'settings' : route.name}`;
     root.dataset.ready = 'true';
   }
 
   function go(path: string) {
+    const url = new URL(path, location.origin);
+    if (parseRoute(url.pathname).name === 'agents') path = '/settings' + url.search + url.hash; // canonical before the same-URL check
     if (path === location.pathname + location.search) return;
     history.pushState(null, '', path);
     void render().then(() => window.scrollTo(0, 0));
