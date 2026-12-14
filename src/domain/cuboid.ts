@@ -10,6 +10,29 @@ export const CUBOID_STICKER_COLORS: Readonly<Record<string, number>> = Object.fr
 
 export const hexColor = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
 
+export const STICKER_FACES = ['U', 'D', 'F', 'B', 'R', 'L'] as const;
+export type StickerFace = (typeof STICKER_FACES)[number];
+export type StickerColors = Partial<Record<StickerFace, string>>;
+
+export function isStickerFace(face: string): face is StickerFace {
+  return STICKER_FACES.some(key => key === face);
+}
+
+export function resolveStickerColor(face: string, fallback: string, overrides?: StickerColors): string {
+  return isStickerFace(face) ? overrides?.[face] ?? fallback : fallback;
+}
+
+/** Keep only overridden faces, in a stable order and spelling. */
+export function normalizeStickerColors(overrides: StickerColors | undefined, defaults?: Readonly<Record<string, number>>): StickerColors | undefined {
+  const colors: StickerColors = {};
+  for (const face of STICKER_FACES) {
+    const color = overrides?.[face]?.toLowerCase();
+    const defaultColor = defaults?.[face];
+    if (color && (defaultColor === undefined || color !== hexColor(defaultColor))) colors[face] = color;
+  }
+  return Object.keys(colors).length ? colors : undefined;
+}
+
 export const CUBOID_VIEWS: readonly PuzzleView[] = Object.freeze([
   {id: 'iso-ufr', label: 'isometric (UFR)', direction: [1, 1, 1]},
   {id: 'iso-ufl', label: 'isometric (UFL)', direction: [-1, 1, 1]},

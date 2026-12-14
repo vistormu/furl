@@ -287,7 +287,7 @@ async function mountWorkspaceParts(
     if (id && meta) {
       swatch.dataset.pieceId = meta.pieceId;
       swatch.dataset.stickerId = id;
-      swatch.style.background = meta.colorHex;
+      swatch.style.background = D.resolveStickerColor(meta.face, meta.colorHex, workspace.stickerColors);
       swatch.setAttribute("aria-label", meta.ariaLabel);
     } else {
       delete swatch.dataset.pieceId;
@@ -299,6 +299,7 @@ async function mountWorkspaceParts(
 
   const renderer = puzzle.createRenderer({
     container: el(".cube-well"),
+    stickerColors: workspace.stickerColors,
     onSelectSticker: selectSticker,
   });
   owned.push(() => renderer.dispose());
@@ -944,12 +945,18 @@ async function mountWorkspaceParts(
       }
     }
     const savedWorkspace = getWorkspace(workspace.id);
+    const colorsChanged = savedWorkspace && JSON.stringify(savedWorkspace.stickerColors) !== JSON.stringify(workspace.stickerColors);
     const workspaceChanged = savedWorkspace && (
-      savedWorkspace.name !== workspace.name || savedWorkspace.background !== workspace.background ||
+      colorsChanged || savedWorkspace.name !== workspace.name || savedWorkspace.background !== workspace.background ||
       savedWorkspace.defaultView !== workspace.defaultView || JSON.stringify(savedWorkspace.primitives) !== JSON.stringify(workspace.primitives)
     );
     if (workspaceChanged) {
       Object.assign(workspace, savedWorkspace);
+      if (colorsChanged) {
+        workspace.stickerColors = savedWorkspace.stickerColors;
+        renderer.setStickerColors(workspace.stickerColors);
+        selectSticker(selected);
+      }
       catalog = D.buildCatalog(puzzle, workspace.primitives);
       el('.cube-well').style.background = el('.flat-well').style.background = workspace.background;
     }

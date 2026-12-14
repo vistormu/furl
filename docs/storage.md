@@ -14,6 +14,8 @@ sequence entries keep their version-one source text, notation version, name and 
 
 workspace metadata and primitives hydrate into a memory snapshot for synchronous readers. the open tabs, active tab and library visibility are device-local under `furl.workspace-tabs.v1:<id>`. `?reset=1` clears the browser database and local storage and returns to `/`.
 
+workspace records can include `stickerColors`, a sparse map of home faces (`U`, `D`, `F`, `B`, `R`, `L`) to six-digit hex colors. entries matching the puzzle palette are omitted, and the map is omitted when empty. workspaces without the field use the puzzle defaults. the mcp workspace settings schema is unchanged.
+
 on upgrade, the browser moves the old `furl.workspaces.v1` rows and pending workspace operations into indexeddb and copies tabs to their device-local keys. it removes the old envelope after the transaction commits. the first unified sync requests a baseline from revision zero because the old sequence and workspace checkpoints used different counters. old workspaces without a confirmed checkpoint can seed missing rows after the baseline. an existing server tombstone or a workspace with the same bare library key takes precedence. migrated device tabs follow that bare library across workspace ids.
 
 ## server and wire

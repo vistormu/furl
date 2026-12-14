@@ -1,4 +1,5 @@
 import {getPuzzle} from '../domain/builtin.ts';
+import {isStickerFace, normalizeStickerColors, type StickerColors} from '../domain/cuboid.ts';
 import type {Primitive} from '../domain/puzzles.ts';
 import {puzzleKey, uuid} from './codec.ts';
 
@@ -7,6 +8,7 @@ export type SyncedWorkspace = {
   puzzleId: string;
   name: string;
   background: string;
+  stickerColors?: StickerColors;
   defaultView: string;
   primitives: Primitive[];
   libraryKey: string;
@@ -47,11 +49,24 @@ function revision(value: unknown): asserts value is number {
 
 export function decodeSyncedWorkspace(raw: unknown, known = true): SyncedWorkspace {
   const w = object(raw);
-  fields(w, ['id', 'puzzleId', 'name', 'background', 'defaultView', 'primitives', 'libraryKey']);
+  const keys = ['id', 'puzzleId', 'name', 'background', 'defaultView', 'primitives', 'libraryKey'];
+  if (Object.hasOwn(w, 'stickerColors')) keys.push('stickerColors');
+  fields(w, keys);
   uuid(w.id);
-  if (typeof w.puzzleId !== 'string' || (known && !getPuzzle(w.puzzleId))) throw new Error('unsupported puzzle');
+  if (typeof w.puzzleId !== 'string') throw new Error('unsupported puzzle');
+  const puzzle = getPuzzle(w.puzzleId);
+  if (known && !puzzle) throw new Error('unsupported puzzle');
   if (typeof w.name !== 'string' || !w.name.length || w.name.length > 512) throw new Error('invalid workspace name');
   if (typeof w.background !== 'string' || !HEX.test(w.background)) throw new Error('invalid workspace background');
+  const colors: StickerColors = {};
+  if (Object.hasOwn(w, 'stickerColors')) {
+    for (const [face, color] of Object.entries(object(w.stickerColors))) {
+      if (!isStickerFace(face) || typeof color !== 'string' || color.length !== 7 || !HEX.test(color))
+        throw new Error('invalid sticker color');
+      colors[face] = color;
+    }
+  }
+  const stickerColors = normalizeStickerColors(colors, puzzle?.defaultStickerColors);
   if (typeof w.defaultView !== 'string' || !w.defaultView.length || w.defaultView.length > 64) throw new Error('invalid workspace view');
   if (!Array.isArray(w.primitives) || w.primitives.length > 100) throw new Error('invalid workspace primitives');
   const primitives: Primitive[] = [];
@@ -70,6 +85,7 @@ export function decodeSyncedWorkspace(raw: unknown, known = true): SyncedWorkspa
     puzzleId: w.puzzleId,
     name: w.name,
     background: w.background,
+    ...(stickerColors && {stickerColors}),
     defaultView: w.defaultView,
     primitives,
     libraryKey: w.libraryKey,

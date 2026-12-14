@@ -2,6 +2,7 @@ import * as D from '../domain/index.ts';
 import '../renderer/index.ts'; // registers the puzzle renderers
 
 const cache = new Map<string, string>();
+type ThumbnailOptions = {solved?: boolean; stickerColors?: D.StickerColors};
 
 /** The state a puzzle's thumbnails show: its preview notation applied to a solved puzzle. */
 export function previewState(puzzle: D.PuzzleDefinition, notation = puzzle.thumbnailSequence) {
@@ -11,8 +12,9 @@ export function previewState(puzzle: D.PuzzleDefinition, notation = puzzle.thumb
 }
 
 /** A still image of the puzzle from a canonical view (transparent, so the well colour shows through), drawn once and cached. */
-export function thumbnail(puzzle: D.PuzzleDefinition, viewId: string, options?: {solved?: boolean}): string {
-  const key = `${puzzle.id}:${viewId}${options?.solved ? ':solved' : ''}`;
+export function thumbnail(puzzle: D.PuzzleDefinition, viewId: string, options?: ThumbnailOptions): string {
+  const stickerColors = D.normalizeStickerColors(options?.stickerColors, puzzle.defaultStickerColors);
+  const key = JSON.stringify([puzzle.id, viewId, !!options?.solved, stickerColors]);
   const hit = cache.get(key);
   if (hit !== undefined) return hit;
   const host = document.createElement('div');
@@ -20,7 +22,7 @@ export function thumbnail(puzzle: D.PuzzleDefinition, viewId: string, options?: 
   document.body.append(host);
   let url = '';
   try {
-    const renderer = puzzle.createRenderer({container: host, state: options?.solved ? puzzle.solvedState() : previewState(puzzle), pixelRatio: 1.5});
+    const renderer = puzzle.createRenderer({container: host, state: options?.solved ? puzzle.solvedState() : previewState(puzzle), pixelRatio: 1.5, stickerColors});
     renderer.setCameraView(D.getView(puzzle, viewId).direction);
     renderer.renderNow();
     url = renderer.canvas.toDataURL('image/png');
@@ -34,7 +36,7 @@ export function thumbnail(puzzle: D.PuzzleDefinition, viewId: string, options?: 
   return url;
 }
 
-export function thumbnailWell(puzzle: D.PuzzleDefinition, viewId: string, background: string, options?: {solved?: boolean}): HTMLElement {
+export function thumbnailWell(puzzle: D.PuzzleDefinition, viewId: string, background: string, options?: ThumbnailOptions): HTMLElement {
   const well = document.createElement('div');
   well.className = 'thumb-well';
   well.style.background = background;
@@ -56,6 +58,7 @@ export type SnapshotRequest = {
   readonly width: number;
   readonly height: number;
   readonly analysis?: D.PuzzleAnalysis | null;
+  readonly stickerColors?: D.StickerColors;
 };
 export type Snapshotter = {render(request: SnapshotRequest): Snapshot; dispose(): void};
 
@@ -75,9 +78,9 @@ export function overlayImage(svg: SVGSVGElement, width: number, height: number):
  * request instead of created per image), so a page of embeds costs one context however long it is.
  */
 export function createSnapshotter(): Snapshotter {
-  const shared = new Map<string, {host: HTMLElement; renderer: D.PuzzleRenderer}>();
+  const shared = new Map<string, {host: HTMLElement; renderer: D.PuzzleRenderer; colorKey?: string}>();
   return {
-    render({puzzle, state, viewId, width, height, analysis}) {
+    render({puzzle, state, viewId, width, height, analysis, stickerColors}) {
       let slot = shared.get(puzzle.id);
       try {
         if (!slot) {
@@ -97,6 +100,12 @@ export function createSnapshotter(): Snapshotter {
         host.style.height = `${height}px`;
         (renderer as {resize?: () => void}).resize?.();
         renderer.setState(state);
+        const colors = D.normalizeStickerColors(stickerColors, puzzle.defaultStickerColors);
+        const colorKey = JSON.stringify(colors);
+        if (slot.colorKey !== colorKey) {
+          renderer.setStickerColors(colors);
+          slot.colorKey = colorKey;
+        }
         renderer.setCameraView(D.getView(puzzle, viewId).direction);
         renderer.setAnalytics(analysis ? {analysis} : null);
         renderer.renderNow();

@@ -172,6 +172,7 @@ export const CUBOID_3X3X2: PuzzleDefinition = Object.freeze({
   category: 'cuboids',
   defaultWorkspaceName: 'my 3×3×2',
   defaultBackground: '#eef6e7',
+  defaultStickerColors: CUBOID_STICKER_COLORS,
   defaultView: 'iso-ufr',
   views: CUBOID_VIEWS,
   legalMoves: DOMINO_LEGAL_MOVES,

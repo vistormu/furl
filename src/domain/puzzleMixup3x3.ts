@@ -325,6 +325,7 @@ export const MIXUP_3X3X3: PuzzleDefinition = Object.freeze({
   category: '3x3x3 modifications',
   defaultWorkspaceName: 'my mixup 3×3×3',
   defaultBackground: '#fdf1e6',
+  defaultStickerColors: CUBOID_STICKER_COLORS,
   defaultView: 'iso-ufr',
   views: CUBOID_VIEWS,
   legalMoves: MIXUP_LEGAL_MOVES,

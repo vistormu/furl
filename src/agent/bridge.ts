@@ -123,7 +123,7 @@ export class BrowserObserver {
     const diagnostics = (live?.diagnostics ?? []).map(d=>({...d,owner:w.id}));
     const view = live && (({workspace,local,...view})=>view)(live);
     const outbox = local.outbox.filter(row=>(row.operation.kind==='put' ? row.operation.entry.puzzle : row.operation.puzzle)===workspaceLibraryKey(w));
-    const fingerprint = canonical({settings,library,outbox,notationFrame:live?.workspace.defaultView,view:view && {...view,labels:[...view.labels],playback:{...view.playback,pending_turn:null}}});
+    const fingerprint = canonical({settings,stickerColors:w.stickerColors,library,outbox,notationFrame:live?.workspace.defaultView,view:view && {...view,labels:[...view.labels],playback:{...view.playback,pending_turn:null}}});
     let r = this.revisions.get(w.id);
     if (!r || r.key!==fingerprint) {
       const revision = crypto.randomUUID();
@@ -160,7 +160,7 @@ export class BrowserObserver {
         if(unavailable.includes(s)) continue;
         if(s==='position') out.position={solved:p.analyzeEffect(position).identity,orbits:position};
         if(s==='pieces') out.pieces=pieces;
-        if(s==='stickers') out.stickers=pieces.flatMap(piece=>['U','D','L','R','F','B'].map(face=>p.describeSticker(`${piece.id}/${face}`)).filter(x=>x!==null).filter(x=>!a.sticker||x.id===a.sticker).map(x=>({id:x.id,piece_id:piece.id,label:live?.labels.get(x.id)??x.ariaLabel,color:x.colorHex,location:{slot:piece.slot,orientation:piece.orientation,face:x.face}})));
+        if(s==='stickers') out.stickers=pieces.flatMap(piece=>['U','D','L','R','F','B'].map(face=>p.describeSticker(`${piece.id}/${face}`)).filter(x=>x!==null).filter(x=>!a.sticker||x.id===a.sticker).map(x=>({id:x.id,piece_id:piece.id,label:live?.labels.get(x.id)??x.ariaLabel,color:D.resolveStickerColor(x.face,x.colorHex,w.stickerColors),location:{slot:piece.slot,orientation:piece.orientation,face:x.face}})));
         if(s==='settings') out.settings=settings;
         if(s==='selection') out.selection={piece:live!.selected?p.describeSticker(live!.selected)?.pieceId??null:null,sticker:live!.selected};
         if(s==='playback') out.playback=live!.playback;
