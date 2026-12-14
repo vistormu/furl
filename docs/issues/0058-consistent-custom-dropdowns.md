@@ -1,6 +1,6 @@
 # native select dropdowns render inconsistently across browsers and embedded views
 
-status: open
+status: done
 
 native `<select>` controls (`default view` and `legal move` in workspace settings, `agent` and `access` in `/settings`, `workspace` on `/guides`, and playback speed) render with inconsistent os popups and can appear offset in embedded browsers, unlike the custom 2000s dropdowns used for `mirror`, `simplify`, and `category`.
 

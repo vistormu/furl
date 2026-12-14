@@ -1,3 +1,4 @@
+import {mountDropdown} from './dropdown.ts';
 import * as D from '../domain/index.ts';
 import {existingCategories, sameCategory, loadWorkspaces, loadGuides, type Workspace, loadGuideDrafts, createGuide, guideTitleFromBody} from '../storage/index.ts';
 import type {Page, PageContext} from './app.ts';
@@ -232,11 +233,13 @@ export function mountGuides(ctx: PageContext): Page {
     row.append(title, tag); link.append(row); grid.append(link);
   }
   if (!grid.children.length) empty.textContent = 'no guides yet.';
-  const select = document.createElement('select'); select.setAttribute('aria-label', 'workspace');
-  for (const workspace of workspaces) { const option = document.createElement('option'); option.value = workspace.id; option.textContent = workspace.name; select.append(option); }
+  const trigger = document.createElement('button'); trigger.setAttribute('aria-label', 'workspace');
+  actions.append(trigger);
+  const select = mountDropdown(trigger, workspaces.map(w => ({value:w.id, label:w.name})));
   if (workspaces.some(workspace => workspace.id === selectedGuideWorkspace)) select.value = selectedGuideWorkspace;
-  select.addEventListener('change', () => { selectedGuideWorkspace = select.value; });
+  select.onchange = () => { selectedGuideWorkspace = select.value; };
   const button = document.createElement('button'); button.className = 'btn primary'; button.textContent = '+ new guide';
   button.addEventListener('click', () => { button.disabled = true; void createGuide(select.value, '# untitled\n\n').then(guide => ctx.navigate(`/guides/${guide.id}?edit=1`)).catch(() => { button.disabled = false; ctx.banner.error('local guide save failed'); }); });
-  actions.append(select, button);
+  actions.append(button);
+  return () => select.dispose();
 }

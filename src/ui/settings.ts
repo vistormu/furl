@@ -1,3 +1,4 @@
+import {mountDropdown} from './dropdown.ts';
 import * as D from '../domain/index.ts';
 import type {CameraStep} from '../renderer/index.ts';
 import {createWorkspace, deleteWorkspace, existingCategories, loadWorkspaces, normalizeCategory, putWorkspace, restoreWorkspace, type Workspace} from '../storage/index.ts';
@@ -35,7 +36,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
           <button type="button" class="color-trigger" aria-labelledby="bg-label" aria-haspopup="dialog" aria-expanded="false" aria-controls="workspace-picker" data-testid="color-trigger"><span class="swatch"></span><span class="caret" aria-hidden="true">▾</span></button>
           <span class="row-break" aria-hidden="true"></span>
           <label class="field-label view-label" for="ws-view"><span class="long">default view</span><span class="short">view</span></label>
-          <select id="ws-view" class="select grow-mobile">${puzzle.views.map(v => `<option value="${v.id}">${esc(v.label)}</option>`).join('')}</select>
+          <button id="ws-view" class="select grow-mobile"></button>
         </div>
         <div class="field-row sticker-row">
           <span class="field-label" id="sticker-label">stickers</span>
@@ -82,7 +83,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
           </div>
           <div class="prim-add">
             <input class="symbol-input" aria-label="Primitive symbol" placeholder="symbol" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="8" />
-            <select class="select" aria-label="Legal move"><option value="">select legal move</option>${puzzle.legalMoves.map(m => `<option value="${m.id}">${esc(m.id)}: ${esc(m.description)}</option>`).join('')}</select>
+            <button class="select legal-move" aria-label="Legal move"></button>
             <button type="button" class="add-btn"><span class="long">+ add</span><span class="short">+ add primitive</span></button>
             <button type="button" class="cancel-btn" hidden>cancel</button>
           </div>
@@ -91,7 +92,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
     </section>`;
 
   const q = <T extends HTMLElement>(s: string) => ctx.root.querySelector<T>(s)!;
-  const nameInput = q<HTMLInputElement>('#ws-name'), viewSelect = q<HTMLSelectElement>('#ws-view');
+  const nameInput = q<HTMLInputElement>('#ws-name'), viewSelect = mountDropdown(q<HTMLButtonElement>('#ws-view'), puzzle.views.map(v => ({value: v.id, label: v.label})));
   const trigger = q<HTMLButtonElement>('.color-trigger'), picker = q('.picker'), well = q('.prim-well');
   const faceButtons = D.STICKER_FACES.map(face => ({face, button: q<HTMLButtonElement>(`[data-face="${face}"]`)}));
   const defaultColor = (face: D.StickerFace) => D.hexColor(puzzle.defaultStickerColors[face]!);
@@ -322,7 +323,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   }
   renderList();
 
-  const symbolInput = q<HTMLInputElement>('.symbol-input'), moveSelect = q<HTMLSelectElement>('.prim-add select');
+  const symbolInput = q<HTMLInputElement>('.symbol-input'), moveSelect = mountDropdown(q<HTMLButtonElement>('.legal-move'), [{value: '', label: 'select legal move'}, ...puzzle.legalMoves.map(m => ({value: m.id, label: `${m.id}: ${m.description}`}))]);
   const addBtn = q<HTMLButtonElement>('.add-btn'), cancelBtn = q<HTMLButtonElement>('.cancel-btn');
   /** the symbol of the primitive loaded into the bottom bar, or null while the bar adds a new one */
   let editing: string | null = null;
@@ -370,7 +371,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
     if (e.key === 'Enter' && e.target === symbolInput) { e.preventDefault(); add(); }
     else if (e.key === 'Escape' && editing !== null) { e.preventDefault(); stopEdit(); }
   };
-  symbolInput.onkeydown = moveSelect.onkeydown = onBarKey;
+  symbolInput.onkeydown = onBarKey;
 
   // ---- colour picker ----------------------------------------------------
   const sv = q('.sv'), hue = q('.hue'), swatch = q('.picker-swatch');
@@ -474,6 +475,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   window.addEventListener('resize', positionPicker);
 
   return () => {
+    viewSelect.dispose(); moveSelect.dispose();
     playing++;
     document.removeEventListener('keydown', onKey);
     window.removeEventListener('resize', positionPicker);

@@ -1,3 +1,4 @@
+import {chooseDropdown} from './dropdown.mts';
 import {strict as assert} from 'node:assert';
 import type {Locator, Page} from 'playwright';
 import {App, chooseSimplify, furlOp, NAV, serverEntry, type Server, until} from './kit.mts';
@@ -94,7 +95,7 @@ export default async function guides(page: Page, url: string, errors: string[], 
   const nav = page.getByRole('navigation', {name: 'Main navigation'});
   const guidesLink = nav.getByRole('link', {name: 'guides', exact: true});
   await guidesLink.click();
-  await page.getByRole('combobox', {name: 'workspace', exact: true}).selectOption(workspaceId);
+  await chooseDropdown(page.getByRole('button', {name: 'workspace', exact: true}), workspaceId);
   await app.button('+ new guide').click();
   const editor = page.getByRole('textbox', {name: 'Guide markdown'});
   await editor.fill('# Draft\n\n```player\n');

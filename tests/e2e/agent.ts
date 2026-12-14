@@ -1,3 +1,4 @@
+import {chooseDropdown} from './dropdown.mts';
 import {strict as assert} from 'node:assert';
 import type {Page} from 'playwright';
 import type {ServerWebSocket} from 'bun';
@@ -288,10 +289,10 @@ export default async function agent(page:Page,url:string,errors:string[],server:
   const shot=async(state:string)=>{if(dir)await page.screenshot({path:dir+'/'+(page.viewportSize()!.width<600?'mobile':'desktop')+'-'+state+'.png',fullPage:true});};
   await until('empty panel',()=>panel.innerText(),s=>s.includes('no connections yet.'));
   assert.equal(await panel.getByRole('textbox').count(),0,'no free-text inputs');
-  assert.deepEqual(await panel.getByLabel('access',{exact:true}).locator('option').allTextContents(),['read','read and edit']);
+  assert.deepEqual(await panel.getByLabel('access',{exact:true}).locator('..').locator('[role=option]').allTextContents(),['read','read and edit']);
   assert.equal((await panel.innerText()).includes('let an agent client'),false);
   await shot("empty");
-  await panel.getByLabel('agent',{exact:true}).selectOption('claude');
+  await chooseDropdown(panel.getByLabel('agent',{exact:true}), 'claude');
   await panel.getByRole('button',{name:'create',exact:true}).click();
   await panel.locator('pre').waitFor();
   assert.equal(connections[0].label,'claude');assert.equal(connections[0].access,'observe');
@@ -338,7 +339,7 @@ export default async function agent(page:Page,url:string,errors:string[],server:
   await second.close();
   send(panelSocket,{type:'error',id:'limit',error:{code:'invalid_input',reason:'connection_limit',message:'this device already has 10 connections. revoke one first.'}});
   await panel.getByText('this device already has 10 connections. revoke one first.',{exact:true}).waitFor();
-  await panel.getByLabel('agent',{exact:true}).selectOption('codex');await panel.getByLabel('access',{exact:true}).selectOption('edit');
+  await chooseDropdown(panel.getByLabel('agent',{exact:true}), 'codex');await chooseDropdown(panel.getByLabel('access',{exact:true}), 'edit');
   await panel.getByRole('button',{name:'create',exact:true}).click();
   await until('edit connection',()=>panel.innerText(),s=>s.includes('Codex · read and edit · created'));
   assert((await panel.locator('pre').textContent())!.startsWith('[mcp_servers.furl]'));
@@ -349,7 +350,7 @@ export default async function agent(page:Page,url:string,errors:string[],server:
     ['other','Other',(t:string)=>assert.equal(JSON.parse(t).mcpServers.furl.headers.Authorization,'Bearer '+testToken)],
     ['claude','Claude',(t:string)=>assert(t.startsWith('claude mcp add --transport http furl "'+origin+'"'))],
   ] as const){
-    await panel.getByLabel('agent',{exact:true}).selectOption(vendor);await panel.getByLabel('access',{exact:true}).selectOption('observe');
+    await chooseDropdown(panel.getByLabel('agent',{exact:true}), vendor);await chooseDropdown(panel.getByLabel('access',{exact:true}), 'observe');
     await panel.getByRole('button',{name:'create',exact:true}).click();
     await until(vendor+' row',()=>panel.innerText(),s=>s.includes(name+' · read · created'));
     check((await panel.locator('pre').textContent())!);
