@@ -8,6 +8,8 @@ the indexeddb envelope holds the device uuid, the last server revision, confirme
 
 guide records store `{id, workspaceId, body, updatedAt}` (the display title is derived from the mandatory leading `# Title` heading in `body`). a guide's `workspaceId` is fixed at creation and must reference a live workspace on put. deleting a workspace cascade-deletes its linked guides in the same logical action, and the 5s undo banner restores both the workspace and its guides together.
 
+guide assets store `{id, guideId, name, mime, data, updatedAt}` (`image/png`, `image/jpeg`, `image/webp`, `image/gif`, or sanitized `image/svg+xml`; max 2 MB decoded; `data` base64-encoded on the wire/sqlite and cached locally in indexeddb for offline use). a guide asset's `guideId` is fixed at creation and must reference a live guide on put. guide markdown references uploaded assets as `![alt](asset:<id>)` and renders them via `<img src="blob:...">` so svgs never run inline scripts. deleting a guide or its workspace cascade-deletes its assets, and the 5s undo banner restores them together.
+
 confirmed rows and pending operations form the saved library. syntax, undefined names and cycles can be saved. those errors disable playback and analytics for the affected sequences. a pending operation with a missing target or a protected deletion is excluded from the projection. a server rejection retains the payload and reason in recovery. retrying a rejected sequence creates a fresh operation id. transport retries reuse the original id.
 
 sequence entries keep their version-one source text, notation version, name and ordered bindings. a saved binding refers to a sequence uuid in the same library. new workspaces use the library key `<puzzleId>:<workspaceUuid>`. the migrated v0.1.0 workspace keeps the bare puzzle key and can inherit `furl.tabs.v1`. stored data for retired puzzles is retained. new puts require a registered puzzle.
@@ -20,9 +22,9 @@ on upgrade, the browser moves the old `furl.workspaces.v1` rows and pending work
 
 ## server and wire
 
-the v2 database shares `meta.revision` across `records`, `workspaces` and `guides`. opening an older database raises the counter to at least the largest stored revision and creates the `guides` table atomically. rows, tombstones, receipts, visitors and agent connections survive the upgrade.
+the database shares `meta.revision` across `records`, `workspaces`, `guides` and `guide_assets`. opening an older database raises the counter to at least the largest stored revision and creates any missing tables atomically. rows, tombstones, receipts, visitors and agent connections survive the upgrade.
 
-`POST /api/sync` accepts `{since, epoch?, ops}`. each op has `table` (`records`, `workspaces` or `guides`), its immutable operation uuid `id`, a target uuid `rowId` and `kind` (`put` or `del`). puts include the complete row payload as `fields`. record ops carry `deviceId`, and record deletes can include `puzzle`. same-origin and JSON checks apply. `/api/sync` is intentionally unauthenticated for now because furl runs on a self-hosted trusted network (homelab/tailnet).
+`POST /api/sync` accepts `{since, epoch?, ops}`. each op has `table` (`records`, `workspaces`, `guides` or `guide_assets`), its immutable operation uuid `id`, a target uuid `rowId` and `kind` (`put` or `del`). puts include the complete row payload as `fields`. record ops carry `deviceId`, and record deletes can include `puzzle`. same-origin and JSON checks apply. `/api/sync` is intentionally unauthenticated for now because furl runs on a self-hosted trusted network (homelab/tailnet).
 
 the server processes ops in request order inside one sqlite immediate transaction. savepoints isolate invalid ops and bend dependency rejections. each changed row advances the counter and receives that revision. a delete of a live row writes a tombstone. deleting an absent row or a tombstone succeeds without advancing the counter. a later valid put can recreate a deleted id. receipts deduplicate retries, including semantic rejections. reusing the same op id with a different payload is rejected.
 
