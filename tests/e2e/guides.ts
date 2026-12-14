@@ -476,9 +476,10 @@ export default async function guides(page: Page, url: string, errors: string[], 
     + '<rect width="40" height="20" fill="#2457d6"/><foreignObject><img xmlns="http://www.w3.org/1999/xhtml" src="x" onerror="window.svgRan=3"/></foreignObject></svg>';
   const assetRows = async () => ((await furlOp(server, ['list', 'guide_assets'])) as {asset: {guideId: string; mime: string; data: string}}[])
     .filter(row => row.asset.guideId === guideId);
-  const images = page.locator('.guide-doc img.guide-image');
+  const images = page.locator('.guide-doc img.guide-image:not([alt="forged"])');
   const imagesLoaded = (count: number) => until(`${count} guide images load from blob urls`, () => images.evaluateAll(list =>
-    list.map(img => (img as HTMLImageElement).src.startsWith('blob:') && (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0)),
+    list.map(img => (img as HTMLImageElement).currentSrc.startsWith('blob:') && (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0
+      && !img.hasAttribute('srcset') && !img.closest('picture'))),
   loaded => loaded.length === count && loaded.every(Boolean));
   await app.tab('edit').click();
   await editor.fill('# Pictures\n\n![gone](asset:00000000-0000-4000-8000-000000000000)\n');
@@ -502,16 +503,24 @@ export default async function guides(page: Page, url: string, errors: string[], 
     area.dispatchEvent(new DragEvent('drop', {dataTransfer: data, bubbles: true, cancelable: true}));
   }, [...png]);
   await until('drop inserts at the caret', () => editor.inputValue(), value => value.startsWith('# Pictures\n![dropped.png](asset:'));
+  // author html can neither forge a placeholder (`data-asset-id` + `srcset`) nor wrap a real one in a `<picture>`
+  const dotId = /!\[dot\.png\]\(asset:([0-9a-f-]{36})\)/.exec(await editor.inputValue())![1]!;
+  const decoy = `data:image/png;base64,${png.toString('base64')}`;
+  await editor.fill(await editor.inputValue() + `\n<img class="guide-image" data-asset-id="${dotId}" srcset="${decoy} 1x" alt="forged">\n\n`
+    + `<picture><source srcset="${decoy}">\n\n![pic](asset:${dotId} "dot title")\n\n</picture>\n`);
   await app.tab('read').click();
-  await imagesLoaded(3);
+  await imagesLoaded(4);
   await page.locator('.guide-image-missing', {hasText: 'missing image: gone'}).waitFor();
+  assert.equal(await page.locator('.guide-doc picture, .guide-doc [data-asset-id]').count(), 0);
+  assert.equal(await page.locator('.guide-doc img[alt="forged"]').evaluate(img => (img as HTMLImageElement).currentSrc.startsWith('blob:')), false);
+  assert.equal(await page.locator('.guide-doc img.guide-image[title="dot title"]').count(), 1);
   assert.equal(await page.evaluate(() => Reflect.get(window, 'svgRan')), undefined);
   assert.ok(await images.evaluateAll(list => list.every(img => (img as HTMLImageElement).getBoundingClientRect().width <= img.parentElement!.getBoundingClientRect().width + 1)));
   await until('assets reach SQLite', assetRows, rows => rows.length === 3);
   const storedSvg = (await assetRows()).find(row => row.asset.mime === 'image/svg+xml')!;
   assert.doesNotMatch(Buffer.from(storedSvg.asset.data, 'base64').toString(), /script|onload|foreignObject|onerror/i);
   await page.reload(NAV);
-  await imagesLoaded(3);
+  await imagesLoaded(4);
   assert.equal(await page.evaluate(() => Reflect.get(window, 'svgRan')), undefined);
   await app.tab('edit').click();
   await app.button('delete guide').click();
@@ -522,7 +531,7 @@ export default async function guides(page: Page, url: string, errors: string[], 
   await card.waitFor();
   await until('undo restores the assets on SQLite', assetRows, rows => rows.length === 3);
   await card.click();
-  await imagesLoaded(3);
+  await imagesLoaded(4);
   assert.equal(await page.evaluate(() => Reflect.get(window, 'svgRan')), undefined);
 
   assert.deepEqual(await page.evaluate(() => Reflect.get(window, 'unexpectedWebGLLosses')), []);

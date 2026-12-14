@@ -9,7 +9,8 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
 
 const ELEMENTS = new Set([
-  'svg', 'g', 'defs', 'title', 'desc', 'symbol', 'use', 'switch', 'style',
+  // `<style>` is left out on purpose: stylesheets can import, escape and reassemble directives
+  'svg', 'g', 'defs', 'title', 'desc', 'symbol', 'use', 'switch',
   'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
   'text', 'tspan', 'textPath',
   'linearGradient', 'radialGradient', 'stop', 'pattern', 'clipPath', 'mask', 'marker', 'image',
@@ -113,12 +114,39 @@ function parse(source: string): Node {
   return root;
 }
 
-const scrub = (value: string) => value.replace(/[\s\u0000-\u001f\\]+/g, '').toLowerCase();
+const scrub = (value: string) => value.replace(/[\s\u0000-\u001f]+/g, '').toLowerCase();
+// presentation attributes are parsed as css, so a backslash (a css escape) is never let through
 const unsafeValue = (value: string) => {
   const v = scrub(value);
-  return /(?:java|vb)script:|data:(?!image\/(?:png|jpeg|gif|webp);base64,)|expression\(|@import|-moz-binding|behavior:/.test(v)
-    || /url\((?!['"]?#)/.test(v);
+  return v.includes('\\') || /(?:java|vb)script:|data:(?!image\/(?:png|jpeg|gif|webp);base64,)|expression\(|@import|-moz-binding|behavior:/.test(v)
+    || /url\((?!#[\w-]+\))/.test(v);
 };
+
+/** Presentation properties an inline `style` may set; anything else is dropped. */
+const STYLE_PROPERTIES = new Set([
+  'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin',
+  'stroke-miterlimit', 'stroke-dasharray', 'stroke-dashoffset', 'opacity', 'color', 'stop-color', 'stop-opacity',
+  'font-family', 'font-size', 'font-weight', 'font-style', 'text-anchor', 'dominant-baseline', 'letter-spacing',
+  'display', 'visibility', 'clip-path', 'clip-rule', 'mask', 'marker-start', 'marker-mid', 'marker-end',
+  'paint-order', 'vector-effect', 'shape-rendering', 'mix-blend-mode', 'flood-color', 'flood-opacity', 'lighting-color',
+]);
+// plain words, numbers, colours, lists and the rgb/hsl and local url(#id) functions; no escapes, quotes, slashes or at-rules
+const STYLE_VALUE = /^[\w#.,%+\s-]*$/;
+const STYLE_FUNCTIONS = /\b(?:rgba?|hsla?)\([\w.,%+\s-]*\)|url\(#[\w-]+\)/gi;
+
+/** The inline style reduced to allowlisted `property:value` declarations, canonically joined, or '' when none survive. */
+function cleanStyle(style: string): string {
+  const out: string[] = [];
+  for (const declaration of style.split(';')) {
+    const colon = declaration.indexOf(':');
+    if (colon < 0) continue;
+    const property = declaration.slice(0, colon).trim().toLowerCase();
+    const value = declaration.slice(colon + 1).trim().replace(/\s+/g, ' ');
+    if (!STYLE_PROPERTIES.has(property) || !value || !STYLE_VALUE.test(value.replace(STYLE_FUNCTIONS, ''))) continue;
+    out.push(`${property}:${value}`);
+  }
+  return out.join(';');
+}
 
 function clean(node: Node, isRoot: boolean, uses: {xlink: boolean}): Node | null {
   if (!ELEMENTS.has(node.name)) return null;
@@ -140,6 +168,11 @@ function clean(node: Node, isRoot: boolean, uses: {xlink: boolean}): Node | null
       attrs.push({name, value});
       continue;
     }
+    if (lower === 'style') {
+      const style = cleanStyle(value);
+      if (style) attrs.push({name, value:style});
+      continue;
+    }
     if (unsafeValue(value)) continue;
     if (name.startsWith('xlink:')) uses.xlink = true;
     attrs.push({name, value});
@@ -150,7 +183,6 @@ function clean(node: Node, isRoot: boolean, uses: {xlink: boolean}): Node | null
     const kept = clean(child, false, uses);
     if (kept) children.push(kept);
   }
-  if (node.name === 'style' && children.some(c => typeof c !== 'string' || unsafeValue(c))) return null;
   return {name: node.name, attrs, children};
 }
 

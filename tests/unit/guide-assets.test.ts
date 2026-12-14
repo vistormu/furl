@@ -14,7 +14,10 @@ import {
   guideAssetFileProblem, guideAssetFromFile, guideAssetMarkdown, loadGuideAssets, MAX_GUIDE_ASSET_BYTES, putGuide, putGuideAsset,
   restoreWorkspace, sanitizeSvg, SvgError, type GuideAsset,
 } from '../../src/storage/index';
-import {highlightGuideMarkdown} from '../../src/ui/guide-editor';
+import {highlightGuideMarkdown, placeImageLines, shiftOffset} from '../../src/ui/guide-editor';
+import {syncBatch} from '../../src/storage/client';
+import {guideAssetPut, guideAssetDelete, guideAssetVersions} from '../../src/storage/guide-state';
+import {sniffGuideAssetMime} from '../../src/storage/guide-asset-codec';
 import type {SyncResponse} from '../../src/storage/sync-codec';
 import {storageFixture} from './storage-fixture';
 
@@ -260,4 +263,144 @@ test('an envelope written before guide assets is upgraded on read', async () => 
     assert.deepEqual(again.guideAssetSnapshot, []);
     again.close();
   } finally { fixture.restore(); }
+});
+
+test('gif sniffing needs the full GIF87a or GIF89a signature', () => {
+  const head = (text: string) => new TextEncoder().encode(text);
+  assert.equal(sniffGuideAssetMime(head('GIF89a\x01\x00')), 'image/gif');
+  assert.equal(sniffGuideAssetMime(head('GIF87a')), 'image/gif');
+  for (const bad of ['GIF8', 'GIF89', 'GIF88a', 'GIF89b']) assert.equal(sniffGuideAssetMime(head(bad)), null, bad);
+  const g = uid();
+  assert.doesNotThrow(() => decodeGuideAsset(asset(g, {mime:'image/gif', data:b64('GIF89a......')})));
+  assert.throws(() => decodeGuideAsset(asset(g, {mime:'image/gif', data:b64('GIF8')})), /mismatched asset type/);
+});
+
+test('the svg sanitizer drops stylesheets and every css escape or external reference in styles', () => {
+  const vectors = [
+    // a directive split by a comment reassembles once the comment is gone, so stylesheets never survive
+    '<svg><style>@im<!-- x -->port url(https://evil.test/a.css);</style><rect/></svg>',
+    '<svg><style>rect { fill: red }</style><rect/></svg>',
+    '<svg><rect style="fill:\\75 rl(https://evil.test/p)"/></svg>',
+    '<svg><rect fill="\\75 rl(https://evil.test/p)" stroke="u\\rl(https://evil.test/q)"/></svg>',
+    '<svg><rect style="background:url(https://evil.test/b)"/></svg>',
+    '<svg><rect style="fill:u&#114;l(https://evil.test/c)"/></svg>',
+    '<svg><rect style="fill:url(&quot;https://evil.test/d&quot;)"/></svg>',
+    '<svg><rect style="fill:red/*x*/;mask:image(https://evil.test/e)"/></svg>',
+  ];
+  assert.equal(sanitizeSvg('<svg><rect style="fill:red;@import x"/></svg>'), '<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:red"/></svg>');
+  for (const vector of vectors) {
+    const out = sanitizeSvg(vector);
+    assert.doesNotMatch(out, /evil\.test|<style|@import|\\|style=/, vector);
+    assert.equal(sanitizeSvg(out), out, 'sanitizing is idempotent');
+  }
+  // allowlisted presentation properties survive in canonical form
+  const kept = sanitizeSvg('<svg><rect style=" fill: url(#g) ; stroke:rgb(1, 2,  3);FILL-opacity:.5; behavior:url(x); cursor:pointer" fill="url(#g)"/></svg>');
+  assert.equal(kept, '<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:url(#g);stroke:rgb(1, 2, 3);fill-opacity:.5" fill="url(#g)"/></svg>');
+  assert.equal(sanitizeSvg(kept), kept);
+  // the server refuses an svg that still carries a stylesheet
+  assert.throws(() => decodeGuideAsset(asset(uid(), {mime:'image/svg+xml', data:b64('<svg xmlns="http://www.w3.org/2000/svg"><style>a{}</style></svg>')})), /unsanitized svg/);
+});
+
+test('upload insertion points follow edits made while the upload is pending', () => {
+  assert.equal(shiftOffset('abc', 'abc', 2), 2);
+  assert.equal(shiftOffset('abc', 'abXc', 3), 4, 'an insertion before the point moves it');
+  assert.equal(shiftOffset('abc', 'Xabc', 0), 1);
+  assert.equal(shiftOffset('abc', 'abcX', 1), 1, 'an edit after the point leaves it');
+  assert.equal(shiftOffset('abc', 'abXc', 2), 3, 'typing at the point pushes it past the typed text');
+  assert.equal(shiftOffset('abcdef', 'af', 3), 1, 'a deleted range around the point collapses to its end');
+  assert.equal(shiftOffset('abcdef', 'aXYf', 3), 3);
+  // a sequence of edits keeps the point on the same character
+  let text = '# T\nhello world', at = text.indexOf('world');
+  for (const next of ['# Title\nhello world', '# Title\nhello big world', '# Title\nhi big world']) { at = shiftOffset(text, next, at); text = next; }
+  assert.equal(text.slice(at), 'world', 'text typed at the point goes before the images');
+  assert.deepEqual(placeImageLines('# T\nx', 4, ['A']), {at:4, insert:'A\n', text:'# T\nA\nx'});
+  assert.equal(placeImageLines('a', 1, ['A', 'B']).text, 'a\nA\nB\n');
+  assert.equal(placeImageLines('a\n\nb', 2, ['A']).text, 'a\nA\nb', 'an empty line takes the image');
+  assert.equal(placeImageLines('ab', 99, ['A']).at, 2, 'a point past the end clamps');
+});
+
+test('asset versions change with every confirmed revision or pending put', () => {
+  const g = uid(), a = asset(g);
+  const rows = [{id:a.id, revision:5, deleted:false, asset:a}];
+  assert.deepEqual([...guideAssetVersions(rows, [])], [[a.id, 'r5']]);
+  const replaced = guideAssetPut({...a, data:b64('GIF89a')} as GuideAsset);
+  assert.deepEqual([...guideAssetVersions(rows, [replaced])], [[a.id, `p${replaced.operation.id}`]]);
+  assert.deepEqual([...guideAssetVersions([{...rows[0]!, revision:6}], [])], [[a.id, 'r6']], 'same timestamp, new revision');
+  assert.deepEqual([...guideAssetVersions(rows, [{...replaced, status:'rejected'}])], [[a.id, 'r5']]);
+  assert.deepEqual([...guideAssetVersions(rows, [guideAssetDelete(a.id)])], []);
+});
+
+test('sync batches: ordered, byte-bounded, never empty', () => {
+  const ops = [{n:1, pad:'x'.repeat(50)}, {n:2, pad:'x'.repeat(50)}, {n:3, pad:'x'.repeat(500)}, {n:4}];
+  const size = (op: object) => JSON.stringify(op).length + 1;
+  assert.deepEqual(syncBatch(ops, size(ops[0]!) + size(ops[1]!)).map(o => o.n), [1, 2]);
+  assert.deepEqual(syncBatch(ops, size(ops[0]!) + size(ops[1]!) - 1).map(o => o.n), [1]);
+  assert.deepEqual(syncBatch(ops.slice(2), 10).map(o => o.n), [3], 'an op over budget still goes alone');
+  assert.deepEqual(syncBatch(ops, 1e9).map(o => o.n), [1, 2, 3, 4]);
+  assert.deepEqual(syncBatch([], 10), []);
+});
+
+test('the client delivers a large backlog in batches and cascades deletes without an undo buffer', async () => {
+  const fixture = storageFixture(), server = createServer('dist');
+  const realFetch = globalThis.fetch;
+  const bodies: number[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/api/sync')) bodies.push(String(init?.body ?? '').length);
+    return realFetch(input, init);
+  }) as typeof fetch;
+  try {
+    const a = await new StorageClient('assets-batch', server.url.origin, false).open();
+    bindWorkspaces(a);
+    a.maxBatchBytes = 4000;
+    const w = createWorkspace({puzzleId:'3x3x2', name:'w', background:'#f4efe2', defaultView:'iso-ufr', primitives:[{symbol:'U', move:'U'}]});
+    const g = await createGuide(w.id, '# Many'), other = await createGuide(w.id, '# Other');
+    const big = (n: number) => { const bytes = new Uint8Array(1500); bytes.set(PNG_BYTES); bytes[20] = n; return bytesToBase64(bytes); };
+    const assets = Array.from({length:6}, (_, n) => asset(g.id, {data:big(n)}));
+    await a.saveGuideAssets(assets, {id:g.id, workspaceId:w.id, body:'# Many\n' + assets.map(guideAssetMarkdown).join('\n'), updatedAt:3});
+    assert.ok(loadGuideAssets(g.id).length === 6 && (await a.readGuides()).drafts.length === 1, 'assets and their draft commit together');
+    assert.equal(getGuideAsset(assets[0]!.id, other.id), undefined, 'a lookup scoped to another guide misses');
+    assert.equal(getGuideAsset(assets[0]!.id, g.id)?.id, assets[0]!.id);
+    bodies.length = 0;
+    assert.deepEqual(await a.sync(), {synced:true});
+    assert.ok(bodies.length >= 3, `one request per batch, got ${bodies.length}`);
+    assert.ok(bodies.every(n => n < 4000 + 2100), 'every request stays near the budget');
+    assert.deepEqual(live(await pull(server.url.origin), 'guide_assets').map(c => c.id).sort(), assets.map(x => x.id).sort());
+    assert.equal((await a.read()).outbox.length, 0);
+
+    // a delete without an undo buffer (the agent bridge's path) still takes the assets, locally and on the server
+    assert.equal(await a.deleteGuide(g.id), true);
+    assert.deepEqual(loadGuideAssets(g.id), []);
+    await a.sync();
+    assert.equal(live(await pull(server.url.origin), 'guide_assets').length, 0);
+    const kept = asset(other.id);
+    await putGuideAsset(kept);
+    await a.writeWorkspace(w.id);
+    assert.equal(getGuideAsset(kept.id), undefined, 'a workspace delete without a buffer cascades too');
+    await a.sync();
+    assert.equal(live(await pull(server.url.origin), 'guide_assets').length, 0);
+    a.close();
+  } finally { globalThis.fetch = realFetch; fixture.restore(); await server.stop(true); }
+});
+
+test('a synced replacement with the same timestamp changes the asset version', async () => {
+  const fixture = storageFixture(), server = createServer('dist');
+  try {
+    const a = await new StorageClient('assets-ver-a', server.url.origin, false).open();
+    bindWorkspaces(a);
+    const w = createWorkspace({puzzleId:'3x3x2', name:'w', background:'#f4efe2', defaultView:'iso-ufr', primitives:[{symbol:'U', move:'U'}]});
+    const g = await createGuide(w.id, '# V');
+    const first = asset(g.id);
+    await putGuideAsset(first);
+    await a.sync();
+    const b = await new StorageClient('assets-ver-b', server.url.origin, false).open();
+    await b.sync();
+    const before = b.guideAssetVersions.get(first.id);
+    assert.match(before ?? '', /^r\d+$/);
+    await a.saveGuideAsset({...first, data:b64('GIF89a......'), mime:'image/gif'});
+    await a.sync();
+    await b.sync();
+    assert.notEqual(b.guideAssetVersions.get(first.id), before);
+    assert.equal(b.guideAssetSnapshot[0]!.mime, 'image/gif');
+    a.close(); b.close();
+  } finally { fixture.restore(); await server.stop(true); }
 });

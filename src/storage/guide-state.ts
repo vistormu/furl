@@ -58,3 +58,15 @@ export function guideAssetPut(asset: GuideAsset): GuideAssetOutgoing {
 export function guideAssetDelete(rowId: string): GuideAssetOutgoing {
   return {table:'guide_assets', status:'pending', operation:{table:'guide_assets', kind:'del', id:crypto.randomUUID(), rowId}};
 }
+
+/** Per visible asset, a version that changes whenever its content can: the confirmed revision, or the pending put's id. */
+export function guideAssetVersions(rows: readonly GuideAssetRow[], outbox: readonly GuideAssetOutgoing[]): Map<string, string> {
+  const versions = new Map<string, string>();
+  for (const row of rows) if (row.asset) versions.set(row.id, `r${row.revision}`);
+  for (const {operation, status} of outbox) {
+    if (status === 'rejected') continue;
+    if (operation.kind === 'put') versions.set(operation.rowId, `p${operation.id}`);
+    else versions.delete(operation.rowId);
+  }
+  return versions;
+}

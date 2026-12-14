@@ -50,7 +50,8 @@ export function sniffGuideAssetMime(head: Uint8Array): GuideAssetMime | null {
   const at = (i: number, ...bytes: number[]) => bytes.every((b, k) => head[i + k] === b);
   if (at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return 'image/png';
   if (at(0, 0xff, 0xd8, 0xff)) return 'image/jpeg';
-  if (at(0, 0x47, 0x49, 0x46, 0x38)) return 'image/gif';
+  // the full six-byte GIF87a or GIF89a signature
+  if (at(0, 0x47, 0x49, 0x46, 0x38) && (head[4] === 0x37 || head[4] === 0x39) && head[5] === 0x61) return 'image/gif';
   if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return 'image/webp';
   const text = new TextDecoder().decode(head).replace(/^﻿/, '').trimStart();
   return text.startsWith('<') ? 'image/svg+xml' : null;

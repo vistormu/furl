@@ -5,7 +5,7 @@ import {decodeWorkspaceSnapshot, type SyncedWorkspace, type WorkspaceRecord} fro
 import {legacyWorkspaceEnvelope, mergeRows, readLegacyWorkspaces, removeLegacyWorkspaceEnvelope, workspaceDelete, workspaceProjection, workspacePut, workspaceSeeds, type WorkspaceOutgoing} from './workspace-state';
 import {publishWorkspaces} from './workspaces';
 import {decodeGuide, decodeGuideDraft, decodeGuideRows, type GuideDraft, type GuideRecord, type GuideRow} from './guide-codec';
-import {guideAssetDelete, guideAssetProjection, guideAssetPut, guideDelete, guideProjection, guidePut, type GuideAssetOutgoing, type GuideOutgoing} from './guide-state';
+import {guideAssetDelete, guideAssetProjection, guideAssetPut, guideAssetVersions, guideDelete, guideProjection, guidePut, type GuideAssetOutgoing, type GuideOutgoing} from './guide-state';
 import {decodeGuideAsset, decodeGuideAssetRows, type GuideAsset, type GuideAssetRow} from './guide-asset-codec';
 import {publishGuides} from './guides';
 
@@ -36,8 +36,22 @@ function deleteAssetsOf(state: StoredState, guideIds: ReadonlySet<string>): Guid
   for (const asset of doomed) state.outbox.push(guideAssetDelete(asset.id));
   return doomed;
 }
-/** A cheap identity for change detection; asset data never changes under an id without its timestamp. */
-const assetKey = (assets: readonly GuideAsset[]) => assets.map(a => `${a.id}:${a.guideId}:${a.updatedAt}:${a.mime}:${a.data.length}:${a.name}`).join('|');
+const versionKey = (versions: ReadonlyMap<string, string>) => [...versions].map(([id, v]) => `${id}:${v}`).join('|');
+
+export const SYNC_BATCH_BYTES = 8 * 1024 * 1024;
+/** The longest prefix of `ops` whose JSON fits `budget` bytes, and never less than one op. */
+export function syncBatch<T>(ops: readonly T[], budget: number): T[] {
+  const batch: T[] = [];
+  let bytes = 0;
+  for (const op of ops) {
+    // json of the op dominates; multibyte text only makes this an underestimate by the utf-8 expansion
+    const size = new TextEncoder().encode(JSON.stringify(op)).length + 1;
+    if (batch.length && bytes + size > budget) break;
+    batch.push(op);
+    bytes += size;
+  }
+  return batch;
+}
 
 export function projection(state: LocalState) {
   let library = state.records.filter(r => !r.deleted).map(r => r.entry!);
@@ -153,6 +167,10 @@ export class StorageClient {
   guideSnapshot: readonly GuideRecord[] = [];
   guideDraftSnapshot: readonly GuideDraft[] = [];
   guideAssetSnapshot: readonly GuideAsset[] = [];
+  /** per visible asset: its confirmed revision or the id of the pending put that shows it, which changes on every replacement */
+  guideAssetVersions: ReadonlyMap<string, string> = new Map();
+  /** the request body budget of one sync batch; a single larger op still goes alone */
+  maxBatchBytes = SYNC_BATCH_BYTES;
   private again = false;
   private flight: Promise<SyncStatus> | null = null;
   private timer?: ReturnType<typeof setInterval>;
@@ -234,8 +252,10 @@ export class StorageClient {
     if (changed && notify) publishWorkspaces(this);
     const guides = guideProjection(state.guides, guideOps(state.outbox));
     const assets = visibleAssets(state);
+    const versions = guideAssetVersions(state.guideAssets, assetOps(state.outbox));
     const guidesChanged = canonical(this.guideSnapshot) !== canonical(guides) || canonical(this.guideDraftSnapshot) !== canonical(state.guideDrafts)
-      || assetKey(this.guideAssetSnapshot) !== assetKey(assets);
+      || versionKey(this.guideAssetVersions) !== versionKey(versions);
+    this.guideAssetVersions = versions;
     this.guideSnapshot = guides;
     this.guideDraftSnapshot = state.guideDrafts;
     this.guideAssetSnapshot = assets;
@@ -370,9 +390,10 @@ export class StorageClient {
       if (!workspace) {
         // Read inside the transaction, from the envelope itself rather than a cached snapshot.
         deletedGuides?.splice(0);
-        deletedAssets?.splice(0);
         const doomed = guideProjection(state.guides, guideOps(state.outbox)).filter(g => g.workspaceId === id);
-        deletedAssets?.push(...deleteAssetsOf(state, new Set(doomed.map(g => g.id))));
+        // the cascade always runs; the undo buffer, when given, only receives a copy
+        const assets = deleteAssetsOf(state, new Set(doomed.map(g => g.id)));
+        deletedAssets?.splice(0, deletedAssets.length, ...assets);
         for (const guide of doomed) { state.outbox.push(guideDelete(guide.id)); deletedGuides?.push(guide); }
       }
       state.outbox.push(outgoing);
@@ -418,7 +439,9 @@ export class StorageClient {
     uuid(id);
     return this.queued(state => {
       if (!guideProjection(state.guides, guideOps(state.outbox)).some(g => g.id === id)) return false;
-      deletedAssets?.splice(0, deletedAssets.length, ...deleteAssetsOf(state, new Set([id])));
+      // the cascade always runs; the undo buffer, when given, only receives a copy
+      const assets = deleteAssetsOf(state, new Set([id]));
+      deletedAssets?.splice(0, deletedAssets.length, ...assets);
       state.outbox.push(guideDelete(id));
       state.guideDrafts = state.guideDrafts.filter(d => d.id !== id);
       return true;
@@ -427,16 +450,31 @@ export class StorageClient {
 
   /** Queues an uploaded asset; its guide must be visible and an asset id keeps its guide. */
   async saveGuideAsset(asset: GuideAsset) {
-    const outgoing = guideAssetPut(asset);
-    decodeSyncOp(outgoing.operation);
+    return (await this.saveGuideAssets([asset]))[0]!;
+  }
+
+  /**
+   * Queues uploaded assets and, when given, the guide draft that references them, in one local transaction, so an
+   * asset never lands without the markdown that shows it (or the reverse).
+   */
+  async saveGuideAssets(assets: readonly GuideAsset[], draft?: Omit<GuideDraft, 'version'>) {
+    const outgoing = assets.map(guideAssetPut);
+    outgoing.forEach(row => decodeSyncOp(row.operation));
+    const decodedDraft = draft && decodeGuideDraft({version:1, ...draft});
     return this.queued(state => {
-      if (!guideProjection(state.guides, guideOps(state.outbox)).some(g => g.id === asset.guideId)) throw new Error('missing guide');
-      let owner = state.guideAssets.find(r => r.id === asset.id)?.asset?.guideId;
-      for (const {operation, status} of assetOps(state.outbox))
-        if (!owner && status !== 'rejected' && operation.kind === 'put' && operation.rowId === asset.id) owner = operation.fields.guideId;
-      if (owner && owner !== asset.guideId) throw new Error('asset guide is immutable');
-      state.outbox.push(outgoing);
-      return outgoing.operation.id;
+      const guides = guideProjection(state.guides, guideOps(state.outbox));
+      for (const {operation} of outgoing) {
+        if (operation.kind !== 'put') continue;
+        const asset = operation.fields;
+        if (!guides.some(g => g.id === asset.guideId)) throw new Error('missing guide');
+        let owner = state.guideAssets.find(r => r.id === asset.id)?.asset?.guideId;
+        for (const {operation: op, status} of assetOps(state.outbox))
+          if (!owner && status !== 'rejected' && op.kind === 'put' && op.rowId === asset.id) owner = op.fields.guideId;
+        if (owner && owner !== asset.guideId) throw new Error('asset guide is immutable');
+      }
+      state.outbox.push(...outgoing);
+      if (decodedDraft) state.guideDrafts = [...state.guideDrafts.filter(d => d.id !== decodedDraft.id), decodedDraft];
+      return outgoing.map(row => row.operation.id);
     }, true);
   }
 
@@ -472,8 +510,11 @@ export class StorageClient {
     try {
       const before = await this.readState();
       const since = before.needsBaseline ? 0 : before.revision;
-      const ops = before.outbox.filter(row => row.status === 'pending')
+      const pending = before.outbox.filter(row => row.status === 'pending')
         .map(row => row.table === 'workspaces' || row.table === 'guides' || row.table === 'guide_assets' ? row.operation : asSyncOp(row.operation));
+      // ordered, byte-bounded batches: a large backlog of uploads goes over several requests, each applied on its own
+      const ops = syncBatch(pending, this.maxBatchBytes);
+      const more = ops.length < pending.length;
       ids = new Set(ops.map(op => op.id));
       const response = await fetch(`${this.base}/api/sync`, {
         method:'POST', headers:{'content-type':'application/json'}, cache:'no-store',
@@ -485,6 +526,7 @@ export class StorageClient {
         if (state.revision !== before.revision || state.resetEpoch !== before.resetEpoch) this.again = true;
         else if (reconcile(state, result, ids)) this.again = true;
       }, true);
+      if (more) this.again = true;
       this.onSynced?.();
       return {synced:true};
     } catch (error) {

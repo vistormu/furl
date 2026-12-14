@@ -84,14 +84,42 @@ export function highlightGuideMarkdown(text: string, catalog?: D.PrimitiveCatalo
   return out.join('\n');
 }
 
+/** Where an offset lands after `prev` became `next` (one contiguous edit): before the edit it stays, after it it moves by
+ * the length change, inside a replaced range it moves to the end of the replacement. */
+export function shiftOffset(prev: string, next: string, at: number): number {
+  if (prev === next) return at;
+  const max = Math.min(prev.length, next.length);
+  let head = 0;
+  while (head < max && prev[head] === next[head]) head++;
+  let tail = 0;
+  while (tail < max - head && prev[prev.length - 1 - tail] === next[next.length - 1 - tail]) tail++;
+  const oldEnd = prev.length - tail, newEnd = next.length - tail;
+  return at >= oldEnd ? at + newEnd - oldEnd : at > head ? newEnd : at;
+}
+
+/** Image lines placed at `at` in `value`, each on its own line. */
+export function placeImageLines(value: string, at: number, snippets: readonly string[]): {at: number; insert: string; text: string} {
+  const point = Math.max(0, Math.min(at, value.length));
+  const before = value.slice(0, point), after = value.slice(point);
+  const insert = (before && !before.endsWith('\n') ? '\n' : '') + snippets.join('\n') + (after.startsWith('\n') ? '' : '\n');
+  return {at: point, insert, text: before + insert + after};
+}
+
+/**
+ * How an upload puts its markdown in: `text` is the body with the lines placed at the point the files arrived at
+ * (followed across edits made meanwhile), or null once the editor is gone; `apply` inserts them there and reports
+ * whether it could.
+ */
+export type GuideUploadPlace = {text(snippets: readonly string[]): string | null; apply(snippets: readonly string[]): boolean};
+
 export type GuideEditorOptions = {
   readonly body: string;
   readonly catalog?: D.PrimitiveCatalog;
   library(): readonly D.GuideEmbedLibraryEntry[];
   /** every edit, at once: the caller saves the local draft and schedules sync */
   onChange(body: string): void;
-  /** stores picked, dropped or pasted image files and returns the markdown to insert for each stored one */
-  upload?(files: readonly File[]): Promise<readonly string[]>;
+  /** stores picked, dropped or pasted image files and places the markdown for each stored one */
+  upload?(files: readonly File[], place: GuideUploadPlace): Promise<void>;
 };
 
 export type GuideEditor = {
@@ -115,6 +143,14 @@ export function mountGuideEditor(options: GuideEditorOptions): GuideEditor {
   const list = wrap.querySelector<HTMLElement>('.completion-list')!;
   let selected = -1;
   let dismissed: {start: number; token: string} | undefined;
+  // insertion points of uploads in flight, moved along with every change to the text
+  const anchors = new Set<{at: number}>();
+  let seen = options.body, disposed = false;
+  const track = () => {
+    const next = area.value;
+    for (const anchor of anchors) anchor.at = shiftOffset(seen, next, anchor.at);
+    seen = next;
+  };
   area.value = options.body;
   const paint = () => {
     pre.innerHTML = highlightGuideMarkdown(area.value, options.catalog) + '\n';
@@ -128,7 +164,7 @@ export function mountGuideEditor(options: GuideEditorOptions): GuideEditor {
     else area.removeAttribute('aria-describedby');
   };
   const close = () => { popup.hidden = true; selected = -1; };
-  const changed = () => { paint(); options.onChange(area.value); };
+  const changed = () => { track(); paint(); options.onChange(area.value); };
   const complete = () => {
     close();
     const caret = area.selectionStart;
@@ -221,16 +257,24 @@ export function mountGuideEditor(options: GuideEditorOptions): GuideEditor {
   // inserts at the selection the files arrived at, as one block of image lines
   const insert = async (files: File[]) => {
     if (!options.upload || !files.length) return;
-    const start = area.selectionStart, end = area.selectionEnd;
-    const snippets = await options.upload(files);
-    if (!snippets.length || !wrap.isConnected) return;
-    const at = Math.min(start, area.value.length), to = Math.min(end, area.value.length);
-    const before = area.value.slice(0, at), after = area.value.slice(to);
-    const text = (before && !before.endsWith('\n') ? '\n' : '') + snippets.join('\n') + (after.startsWith('\n') ? '' : '\n');
-    area.setRangeText(text, at, to, 'end');
-    close();
-    changed();
-    area.focus();
+    const anchor = {at: area.selectionStart};
+    anchors.add(anchor);
+    const live = () => !disposed && wrap.isConnected;
+    try {
+      await options.upload(files, {
+        text: snippets => live() ? placeImageLines(area.value, anchor.at, snippets).text : null,
+        apply(snippets) {
+          if (!live()) return false;
+          const {at, insert: lines} = placeImageLines(area.value, anchor.at, snippets);
+          // a caret still at the drop point follows the new lines; one the user moved elsewhere stays put
+          const follow = area.selectionStart === at && area.selectionEnd === at;
+          area.setRangeText(lines, at, at, follow ? 'end' : 'preserve');
+          close();
+          changed();
+          return true;
+        },
+      });
+    } finally { anchors.delete(anchor); }
   };
   controls.querySelector('button')!.addEventListener('click', () => picker.click());
   picker.addEventListener('change', () => {
@@ -251,6 +295,11 @@ export function mountGuideEditor(options: GuideEditorOptions): GuideEditor {
     const files = imageFiles(e.clipboardData?.files);
     if (!options.upload || !files.length) return;
     e.preventDefault();
+    // like a text paste, the selection goes at once; the images follow when stored
+    if (area.selectionStart !== area.selectionEnd) {
+      area.setRangeText('', area.selectionStart, area.selectionEnd, 'start');
+      changed();
+    }
     void insert(files);
   });
   if (!options.upload) controls.hidden = true;
@@ -267,9 +316,10 @@ export function mountGuideEditor(options: GuideEditorOptions): GuideEditor {
       const {selectionStart, selectionEnd} = area;
       area.value = body;
       area.setSelectionRange(Math.min(selectionStart, body.length), Math.min(selectionEnd, body.length));
+      track();
       paint();
     },
     focused: () => document.activeElement === area,
-    dispose: () => { wrap.remove(); controls.remove(); },
+    dispose: () => { disposed = true; wrap.remove(); controls.remove(); },
   };
 }
