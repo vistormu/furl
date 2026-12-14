@@ -1,5 +1,5 @@
 import * as D from '../domain/index.ts';
-import {addCategory, listCategories, loadWorkspaces, loadGuides, moveCategory, putWorkspace, removeCategory, renameCategory, saveCategoryList, type Workspace, loadGuideDrafts, createGuide, guideTitleFromBody} from '../storage/index.ts';
+import {addCategory, isReservedCategory, listCategories, sameCategory, loadWorkspaces, loadGuides, moveCategory, putWorkspace, removeCategory, renameCategory, saveCategoryList, type Workspace, loadGuideDrafts, createGuide, guideTitleFromBody} from '../storage/index.ts';
 import type {Page, PageContext} from './app.ts';
 import {GITHUB_URL} from './links.ts';
 import {version} from '../../package.json';
@@ -172,7 +172,11 @@ export function mountCollection(ctx: PageContext): Page {
   const setCategory = (workspace: Workspace, category: string | undefined) => {
     const next = {...workspace};
     if (category) next.category = category; else delete next.category;
-    putWorkspace(next);
+    return putWorkspace(next);
+  };
+  /** Workspace writes go first; the category list is only saved once they all committed. */
+  const commit = (writes: Promise<unknown>[], list: string[]) => {
+    void Promise.all(writes).then(() => saveCategoryList(list), () => { notice = 'could not save, try again'; }).finally(render);
   };
 
   const tile = (workspace: Workspace, categories: string[]) => {
@@ -193,7 +197,7 @@ export function mountCollection(ctx: PageContext): Page {
       select.innerHTML = '<option value="">uncategorized</option>';
       for (const name of categories) select.append(new Option(name, name));
       select.value = workspace.category ?? '';
-      select.onchange = () => { setCategory(workspace, select.value || undefined); render(); };
+      select.onchange = () => { void setCategory(workspace, select.value || undefined).catch(() => { notice = 'could not save, try again'; }).finally(render); };
       cell.append(select);
     }
     return cell;
@@ -234,7 +238,7 @@ export function mountCollection(ctx: PageContext): Page {
       organizer.onsubmit = e => {
         e.preventDefault();
         const next = addCategory(categories, input.value);
-        if (next.length === categories.length) { notice = input.value.trim() ? 'that category already exists' : 'enter a category name'; render(); return; }
+        if (next.length === categories.length) { notice = !input.value.trim() ? 'enter a category name' : isReservedCategory(input.value) ? 'uncategorized is reserved' : 'that category already exists'; render(); return; }
         saveCategoryList(next);
         notice = '';
         render();
@@ -266,7 +270,7 @@ export function mountCollection(ctx: PageContext): Page {
 
     const groups = [...categories.map(name => ({name, own: true})), {name: 'uncategorized', own: false}];
     for (const {name, own} of groups) {
-      const list = workspaces.filter(w => (own ? w.category === name : !w.category));
+      const list = workspaces.filter(w => (own ? sameCategory(w.category, name) : !w.category || isReservedCategory(w.category)));
       if (!own && !list.length) continue;
       const {section, body} = windowOf(name, 'collection-category');
       if (own && organize) {
@@ -284,20 +288,16 @@ export function mountCollection(ctx: PageContext): Page {
           const to = input.value.trim();
           const next = renameCategory(categories, name, to);
           if (to === name) return;
-          if (next.join('\n') === categories.join('\n')) { notice = 'that name is empty or already used'; render(); return; }
-          saveCategoryList(next);
-          for (const w of list) setCategory(w, to);
+          if (next.join('\n') === categories.join('\n')) { notice = 'that name is empty, reserved or already used'; render(); return; }
           notice = '';
-          render();
+          commit(list.map(w => setCategory(w, to)), next);
         };
         const up = button('▲', () => { saveCategoryList(moveCategory(categories, name, -1)); render(); }, '', `move ${name} up`);
         const down = button('▼', () => { saveCategoryList(moveCategory(categories, name, 1)); render(); }, '', `move ${name} down`);
         up.disabled = index === 0;
         down.disabled = index === categories.length - 1;
         const del = button('delete', () => {
-          saveCategoryList(removeCategory(categories, name));
-          for (const w of list) setCategory(w, undefined);
-          render();
+          commit(list.map(w => setCategory(w, undefined)), removeCategory(categories, name));
         }, 'danger', `delete category ${name}`);
         tools.append(input, rename, up, down, del);
         body.append(tools);

@@ -1,6 +1,6 @@
 import * as D from '../domain/index.ts';
 import type {CameraStep} from '../renderer/index.ts';
-import {createWorkspace, deleteWorkspace, listCategories, loadWorkspaces, putWorkspace, restoreWorkspace, type Workspace} from '../storage/index.ts';
+import {createWorkspace, deleteWorkspace, isReservedCategory, listCategories, sameCategory, loadWorkspaces, putWorkspace, restoreWorkspace, type Workspace} from '../storage/index.ts';
 import type {Page, PageContext} from './app.ts';
 import {hexToHsv, hsvToHex, isHex, PRESET_BACKGROUNDS, type Hsv} from './colors.ts';
 
@@ -100,8 +100,9 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   const categorySelect = q<HTMLSelectElement>('#ws-category');
   {
     const names = listCategories(loadWorkspaces());
-    if (draft.category && !names.includes(draft.category)) names.push(draft.category);
-    categorySelect.innerHTML = ['<option value="">uncategorized</option>', ...names.map(c => `<option value="${esc(c)}">${esc(c)}</option>`)].join('');
+    const current = names.find(c => sameCategory(c, draft.category));
+    if (draft.category) { if (current) draft.category = current; else if (isReservedCategory(draft.category)) delete draft.category; else names.push(draft.category); }
+    categorySelect.append(new Option('uncategorized', ''), ...names.map(c => new Option(c, c)));
     categorySelect.value = draft.category ?? '';
   }
   nameInput.value = draft.name;

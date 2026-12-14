@@ -66,6 +66,12 @@ test('category helpers create, rename, reorder, delete and merge', () => {
   expect(moveCategory(['a', 'b', 'c'], 'c', 1)).toEqual(['a', 'b', 'c']);
   expect(removeCategory(['a', 'b'], 'a')).toEqual(['b']);
   expect(mergeCategories(['b', 'a'], [{category: 'c'}, {}, {category: 'a'}, {category: 'c'}])).toEqual(['b', 'a', 'c']);
+  expect(mergeCategories(['Speed'], [{category: 'speed'}, {category: 'Uncategorized'}])).toEqual(['Speed']);
+  expect(addCategory([], 'UnCategorized')).toEqual([]);
+  expect(renameCategory(['a'], 'a', 'uncategorized')).toEqual(['a']);
+  expect(renameCategory(['Speed', 'b'], 'speed', 'Fast')).toEqual(['Fast', 'b']);
+  expect(moveCategory(['a', 'Speed'], 'speed', -1)).toEqual(['Speed', 'a']);
+  expect(removeCategory(['a', 'Speed'], 'speed')).toEqual(['a']);
 });
 
 test('category list persists in localStorage and falls back to memory', () => {
@@ -86,5 +92,26 @@ test('category list persists in localStorage and falls back to memory', () => {
   expect(loadCategoryList()).toEqual(['y']);
   store.set(CATEGORIES_KEY, '{bad');
   expect(loadCategoryList()).toEqual([]);
+  delete (globalThis as any).localStorage;
+});
+
+test('category list survives a throwing localStorage getter and failing writes', () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  try {
+    Object.defineProperty(globalThis, 'localStorage', {configurable: true, get() { throw new Error('denied'); }});
+    expect(loadCategoryList()).toEqual([]);
+    saveCategoryList(['a', 'b']);
+    expect(loadCategoryList()).toEqual(['a', 'b']);
+    saveCategoryList(removeCategory(loadCategoryList(), 'a'));
+    expect(loadCategoryList()).toEqual(['b']);
+    saveCategoryList([]);
+    expect(loadCategoryList()).toEqual([]);
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original); else delete (globalThis as any).localStorage;
+  }
+  const store = new Map<string, string>();
+  (globalThis as any).localStorage = {getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }};
+  saveCategoryList(['ok']);
+  expect(loadCategoryList()).toEqual(['ok']);
   delete (globalThis as any).localStorage;
 });
