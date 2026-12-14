@@ -281,7 +281,7 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
 
   await guidesLink.press('Enter');
   await page.getByRole('region', {name: 'guides', exact: true}).waitFor();
-  await page.getByRole('combobox', {name: 'workspace', exact: true}).focus();
+  await page.getByRole('button', {name: 'workspace', exact: true}).focus();
   await page.keyboard.press(tabKey);
   const newGuide = app.button('+ new guide');
   assert.equal(await newGuide.evaluate(e => document.activeElement === e), true);

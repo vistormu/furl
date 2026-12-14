@@ -1056,3 +1056,14 @@ button.danger {
 .picker-side { width: 108px; height: 136px; gap: 4px; }
 .picker-swatch { width: 100%; flex: 1; min-height: 0; }
 .picker-hex { width: 100%; min-width: 0; height: 28px; font-family: Cousine, monospace; }
+
+.dropdown { position: relative; display: inline-block; min-width: 0; }
+.dropdown > .select { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; background: var(--color-paper); padding: 0 8px; text-align: left; }
+.dropdown:has(.grow-mobile) { flex-shrink: 1; }
+.dropdown-menu { position: absolute; top: 100%; left: 0; min-width: 100%; max-height: 220px; overflow-y: auto; z-index: 20; background: var(--color-paper); box-shadow: var(--raised), 2px 2px 0 rgba(27, 42, 92, .35); }
+.dropdown-menu[hidden] { display: none; }
+.dropdown-up > .dropdown-menu { top: auto; bottom: 100%; }
+.dropdown-menu > button { display: block; width: 100%; border: 0; box-shadow: none; background: transparent; padding: 4px 8px; text-align: left; white-space: nowrap; font: 400 12px/16px Arimo, Arial, sans-serif; }
+.dropdown-menu > button:is(:hover, :focus) { background: var(--color-blue); color: #fff; }
+.dropdown-menu > button[aria-selected="true"] { font-weight: 700; }
+@media (max-width: 600px) { .dropdown > .select, .dropdown-menu > button { font-size: 16px; } }

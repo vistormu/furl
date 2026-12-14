@@ -1,3 +1,4 @@
+import {mountDropdown} from '../ui/dropdown.ts';
 import {activeBridge} from './bridge.ts';
 import {isVendor, snippet, VENDORS, VENDOR_ICONS, VENDOR_NAMES, type Vendor} from './vendors.ts';
 import type {Access} from './wire.ts';
@@ -15,10 +16,10 @@ const ACCESS_NAMES:Record<Access,string>={observe:'read',edit:'read and edit'};
 export function mountAgentsPanel(root:HTMLElement) {
   const section=document.createElement('section');section.className='box';section.ariaLabel='agent connections';
   section.innerHTML=`<h2>agents</h2><div class="box-body">
-    <div class="field-row agent-create"><label class="field-label" for="agent-vendor">agent</label><select class="select" id="agent-vendor">${VENDORS.map(v=>`<option value="${v}">${VENDOR_NAMES[v]}</option>`).join('')}</select><label class="field-label" for="agent-access">access</label><select class="select" id="agent-access"><option value="observe">read</option><option value="edit">read and edit</option></select><button type="button">create</button></div>
+    <div class="field-row agent-create"><label class="field-label" for="agent-vendor">agent</label><button class="select" id="agent-vendor"></button><label class="field-label" for="agent-access">access</label><button class="select" id="agent-access"></button><button type="button">create</button></div>
     <p aria-live="polite"></p><div class="agent-created"></div><div class="agent-connections"></div></div>`;
   root.append(section);
-  const bridge=activeBridge, vendorSelect=section.querySelector<HTMLSelectElement>('#agent-vendor')!, access=section.querySelector<HTMLSelectElement>('#agent-access')!, create=section.querySelector('button')!;
+  const bridge=activeBridge, vendorSelect=mountDropdown(section.querySelector<HTMLButtonElement>('#agent-vendor')!, VENDORS.map(v => ({value:v,label:VENDOR_NAMES[v]}))), access=mountDropdown(section.querySelector<HTMLButtonElement>('#agent-access')!, [{value:'observe',label:'read'},{value:'edit',label:'read and edit'}]), create=section.querySelector<HTMLButtonElement>('.agent-create > button')!;
   const status=section.querySelector('p[aria-live]')!, block=section.querySelector<HTMLElement>('.agent-created')!;
   let shown:unknown, copyTimer:ReturnType<typeof setTimeout>|undefined;
   const confirms=new Map<string,ReturnType<typeof setTimeout>>();
@@ -62,5 +63,5 @@ export function mountAgentsPanel(root:HTMLElement) {
   };
   bridge?.listeners.add(render);render();
   const interval=setInterval(render,30000);
-  return ()=>{clearInterval(interval);clearTimeout(copyTimer);for(const timer of confirms.values())clearTimeout(timer);bridge?.listeners.delete(render);bridge?.dismissCreated();section.remove();};
+  return ()=>{vendorSelect.dispose();access.dispose();clearInterval(interval);clearTimeout(copyTimer);for(const timer of confirms.values())clearTimeout(timer);bridge?.listeners.delete(render);bridge?.dismissCreated();section.remove();};
 }

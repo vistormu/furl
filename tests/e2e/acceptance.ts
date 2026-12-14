@@ -1,3 +1,4 @@
+import {chooseDropdown} from './dropdown.mts';
 // docs/acceptance.md scenarios 1-19 through the real UI, against a fresh server per spec. Server state is
 // seeded and read through the `furl op` CLI on that server's database.
 import {strict as assert} from 'node:assert';
@@ -922,7 +923,7 @@ export default async function acceptance(page: Page, url: string, errors: string
 
   await section('workspace sticker colors persist in the cube and reset to the puzzle palette', async () => {
     await page.goto(new URL('puzzles/3x3x3/setup', url).href);
-    await page.locator('#ws-view').selectOption('front');
+    await chooseDropdown(page.locator('#ws-view'), 'front');
     const face = page.getByRole('button', {name: 'F sticker color', exact: true});
     const picker = page.getByRole('dialog', {name: 'F sticker color'});
     const preview = page.locator('.prim-well canvas');
