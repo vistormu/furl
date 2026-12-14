@@ -262,7 +262,7 @@ export default async function guides(page: Page, url: string, errors: string[], 
 
   await card.click();
   await page.getByRole('link', {name: /^« /}).click();
-  await page.getByRole('link', {name: 'settings', exact: true}).click();
+  await page.locator('.breadcrumb').getByRole('link', {name: 'settings', exact: true}).click();
   await app.button('delete workspace').click();
   await page.waitForURL(/\/collection$/);
   const workspaceCard = page.locator(`main a[href="${workspacePath}"]`);

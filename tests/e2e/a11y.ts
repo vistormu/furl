@@ -271,12 +271,12 @@ export default async function a11y(page: Page, url: string, errors: string[]) {
   }
   const nav = page.getByRole('navigation', {name: 'Main navigation'});
   const guidesLink = nav.getByRole('link', {name: 'guides', exact: true});
-  const agentsLink = nav.getByRole('link', {name: 'agents', exact: true});
+  const settingsLink = nav.getByRole('link', {name: 'settings', exact: true});
   const githubLink = nav.getByRole('link', {name: 'GitHub', exact: true});
   assert.equal(await guidesLink.getAttribute('href'), '/guides');
-  assert.equal(await agentsLink.getAttribute('href'), '/agents');
+  assert.equal(await settingsLink.getAttribute('href'), '/settings');
   assert.match((await githubLink.getAttribute('href'))!, /^https:\/\/github\.com\//);
-  for (const link of [guidesLink, agentsLink, githubLink])
+  for (const link of [guidesLink, settingsLink, githubLink])
     assert.ok(ringOk(await ringAfterTab(link)), 'navbar link has visible keyboard focus');
 
   await guidesLink.press('Enter');

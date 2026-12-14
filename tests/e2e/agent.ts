@@ -209,7 +209,7 @@ export default async function agent(page:Page,url:string,errors:string[],server:
   assert.equal(guideSequence.result.valid,true);
   assert((await write('open_sequence',{entry_id:firstId})).ok);
   await page.getByRole('textbox',{name:'Sequence notation'}).fill('(');
-  await page.getByRole('link',{name:'settings',exact:true}).click();await ready(page);
+  await page.locator('.breadcrumb').getByRole('link',{name:'settings',exact:true}).click();await ready(page);
   // regression: the unopened-workspace settings path uses the same explicit mapping.
   await write('update_settings',{patch:{workspace:{default_view:defaultView}}});
   await checkWorkspace();
@@ -265,8 +265,12 @@ export default async function agent(page:Page,url:string,errors:string[],server:
   assert.equal((await request('delete_guide',deletion)).result.receipt.replayed,true);
   assert.equal((await request('read_guide',{guide_id})).error.code,'unknown_id');
   assert.equal(await page.getByRole('region',{name:'agent connections',includeHidden:true}).count(),0,'settings must not mount agent connections');
-  await page.getByRole('link',{name:'agents',exact:true}).click();await ready(page);assert.equal(new URL(page.url()).pathname,'/agents');
+  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'settings',exact:true}).click();await ready(page);assert.equal(new URL(page.url()).pathname,'/settings');
   const panel=page.getByRole('region',{name:'agent connections'});
+  assert.equal(await panel.getByRole('heading',{name:'agents',exact:true}).count(),1,'agents window inside settings');
+  await page.goto(new URL('agents',url).href);await ready(page);
+  assert.equal(new URL(page.url()).pathname,'/settings','/agents redirects to /settings');
+  assert.equal(await panel.getByRole('heading',{name:'agents',exact:true}).count(),1);
   const dir=process.env.FURL_AGENT_SHOTS;
   const shot=async(state:string)=>{if(dir)await page.screenshot({path:dir+'/'+(page.viewportSize()!.width<600?'mobile':'desktop')+'-'+state+'.png',fullPage:true});};
   await until('empty panel',()=>panel.innerText(),s=>s.includes('no connections yet.'));
@@ -350,7 +354,7 @@ export default async function agent(page:Page,url:string,errors:string[],server:
   assert.equal(await panel.locator('.agent-connections b').count(),0,'legacy label is literal text');
   assert.equal(await panel.locator('.agent-icon svg').count(),1);
   await page.getByRole('link',{name:'puzzles',exact:true}).click();await ready(page);
-  await page.getByRole('link',{name:'agents',exact:true}).click();await ready(page);
+  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'settings',exact:true}).click();await ready(page);
   assert.equal(await panel.locator('pre').count(),0,'unmount clears the token');
   panelSocket.close();
   await panel.getByText('not connected to furl. trying again.',{exact:true}).waitFor();

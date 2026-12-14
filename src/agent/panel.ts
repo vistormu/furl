@@ -14,7 +14,7 @@ const ACCESS_NAMES:Record<Access,string>={observe:'read',edit:'read and edit'};
 
 export function mountAgentsPanel(root:HTMLElement) {
   const section=document.createElement('section');section.className='box';section.ariaLabel='agent connections';
-  section.innerHTML=`<h2>agent connections</h2><div class="box-body">
+  section.innerHTML=`<h2>agents</h2><div class="box-body">
     <div class="field-row agent-create"><label class="field-label" for="agent-vendor">agent</label><select class="select" id="agent-vendor">${VENDORS.map(v=>`<option value="${v}">${VENDOR_NAMES[v]}</option>`).join('')}</select><label class="field-label" for="agent-access">access</label><select class="select" id="agent-access"><option value="observe">read</option><option value="edit">read and edit</option></select><button type="button">create</button></div>
     <p aria-live="polite"></p><div class="agent-created"></div><div class="agent-connections"></div></div>`;
   root.append(section);
