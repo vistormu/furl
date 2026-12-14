@@ -468,6 +468,63 @@ export default async function guides(page: Page, url: string, errors: string[], 
     await scrollToLiveWell(well);
     assert.ok(await wells.locator('canvas').count() <= 3, 'live guide canvases stay within the pool budget');
   }
+
+  // 0049: an uploaded png and svg render through blob urls, the svg's scripts never run, and both survive a reload
+  // and a guide delete + undo; a dropped file inserts at the caret too
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" onload="window.svgRan=1"><script>window.svgRan=2</script>'
+    + '<rect width="40" height="20" fill="#2457d6"/><foreignObject><img xmlns="http://www.w3.org/1999/xhtml" src="x" onerror="window.svgRan=3"/></foreignObject></svg>';
+  const assetRows = async () => ((await furlOp(server, ['list', 'guide_assets'])) as {asset: {guideId: string; mime: string; data: string}}[])
+    .filter(row => row.asset.guideId === guideId);
+  const images = page.locator('.guide-doc img.guide-image');
+  const imagesLoaded = (count: number) => until(`${count} guide images load from blob urls`, () => images.evaluateAll(list =>
+    list.map(img => (img as HTMLImageElement).src.startsWith('blob:') && (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0)),
+  loaded => loaded.length === count && loaded.every(Boolean));
+  await app.tab('edit').click();
+  await editor.fill('# Pictures\n\n![gone](asset:00000000-0000-4000-8000-000000000000)\n');
+  assert.equal(await app.button('upload image').isVisible(), true);
+  await page.getByTestId('guide-image-input').setInputFiles([
+    {name: 'dot.png', mimeType: 'image/png', buffer: png},
+    {name: 'evil.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svg)},
+  ]);
+  await until('upload inserts two asset images', () => editor.inputValue(), value => (value.match(/!\[[^\]]+\]\(asset:[0-9a-f-]{36}\)/g) ?? []).length === 3);
+  assert.match(await editor.inputValue(), /\n!\[dot\.png\]\(asset:[0-9a-f-]{36}\)\n!\[evil\.svg\]\(asset:[0-9a-f-]{36}\)\n$/);
+  // a too-large or unsupported file is refused with a notice and inserts nothing
+  const before = await editor.inputValue();
+  await page.getByTestId('guide-image-input').setInputFiles({name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hi')});
+  await page.locator('.notice-text', {hasText: 'unsupported image type'}).waitFor();
+  assert.equal(await editor.inputValue(), before);
+  await editor.evaluate((area, bytes) => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array(bytes)], 'dropped.png', {type: 'image/png'}));
+    const after = (area as HTMLTextAreaElement).value.indexOf('\n') + 1;
+    (area as HTMLTextAreaElement).setSelectionRange(after, after);
+    area.dispatchEvent(new DragEvent('drop', {dataTransfer: data, bubbles: true, cancelable: true}));
+  }, [...png]);
+  await until('drop inserts at the caret', () => editor.inputValue(), value => value.startsWith('# Pictures\n![dropped.png](asset:'));
+  await app.tab('read').click();
+  await imagesLoaded(3);
+  await page.locator('.guide-image-missing', {hasText: 'missing image: gone'}).waitFor();
+  assert.equal(await page.evaluate(() => Reflect.get(window, 'svgRan')), undefined);
+  assert.ok(await images.evaluateAll(list => list.every(img => (img as HTMLImageElement).getBoundingClientRect().width <= img.parentElement!.getBoundingClientRect().width + 1)));
+  await until('assets reach SQLite', assetRows, rows => rows.length === 3);
+  const storedSvg = (await assetRows()).find(row => row.asset.mime === 'image/svg+xml')!;
+  assert.doesNotMatch(Buffer.from(storedSvg.asset.data, 'base64').toString(), /script|onload|foreignObject|onerror/i);
+  await page.reload(NAV);
+  await imagesLoaded(3);
+  assert.equal(await page.evaluate(() => Reflect.get(window, 'svgRan')), undefined);
+  await app.tab('edit').click();
+  await app.button('delete guide').click();
+  await page.waitForURL(/\/guides$/);
+  await banner.waitFor();
+  await until('guide delete cascades its assets on SQLite', assetRows, rows => rows.length === 0, 3500);
+  await banner.getByRole('button', {name: 'undo', exact: true}).click();
+  await card.waitFor();
+  await until('undo restores the assets on SQLite', assetRows, rows => rows.length === 3);
+  await card.click();
+  await imagesLoaded(3);
+  assert.equal(await page.evaluate(() => Reflect.get(window, 'svgRan')), undefined);
+
   assert.deepEqual(await page.evaluate(() => Reflect.get(window, 'unexpectedWebGLLosses')), []);
   assert.deepEqual(consoleErrors, []);
   assert.deepEqual(errors, []);

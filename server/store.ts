@@ -14,8 +14,9 @@ const columns='id,device_id,access,label,created_at,last_used_at';
 import {Database} from 'bun:sqlite';
 import {decodeOperation,canonical,type Operation,type Receipt,type Snapshot,type RecordValue} from '../src/storage/codec';
 import type {GuideRow} from '../src/storage/guide-codec';
+import type {GuideAssetRow} from '../src/storage/guide-asset-codec';
 import type {WorkspaceRecord} from '../src/storage/workspace-codec';
-import {decodeSyncOp, revision, toRecordOperation, type GuideSyncOp, type SyncChange, type SyncResponse, type SyncTable, type WorkspaceSyncOp} from '../src/storage/sync-codec';
+import {decodeSyncOp, revision, toRecordOperation, type GuideAssetSyncOp, type GuideSyncOp, type SyncChange, type SyncResponse, type SyncTable, type WorkspaceSyncOp} from '../src/storage/sync-codec';
 import {decide,replayReceipt} from '../src/storage/domain';
 class InvalidOperation extends Error {
   constructor(reason: string, readonly dependents: string[] = []) { super(reason); }
@@ -40,6 +41,8 @@ export class Store{
           CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,deleted INTEGER NOT NULL,data TEXT);
           CREATE TABLE IF NOT EXISTS guides(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,deleted INTEGER NOT NULL,workspace_id TEXT,data TEXT);
           CREATE INDEX IF NOT EXISTS guides_workspace ON guides(workspace_id);
+          CREATE TABLE IF NOT EXISTS guide_assets(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,deleted INTEGER NOT NULL,guide_id TEXT,data TEXT);
+          CREATE INDEX IF NOT EXISTS guide_assets_guide ON guide_assets(guide_id);
         `);
         // Databases created before the epoch column keep their rows and get a fresh epoch.
         if (!(this.db.query('PRAGMA table_info(meta)').all() as {name:string}[]).some(c => c.name === 'epoch'))
@@ -51,7 +54,8 @@ export class Store{
             UPDATE meta SET version=2, revision=MAX(revision,
               COALESCE((SELECT MAX(revision) FROM records), 0),
               COALESCE((SELECT MAX(revision) FROM workspaces), 0),
-              COALESCE((SELECT MAX(revision) FROM guides), 0))
+              COALESCE((SELECT MAX(revision) FROM guides), 0),
+              COALESCE((SELECT MAX(revision) FROM guide_assets), 0))
             WHERE id=1
           `);
         } else if (version !== 2) throw new Error('unsupported database version');
@@ -117,11 +121,18 @@ export class Store{
     return rows.map(r => ({id:r.id, revision:r.revision, deleted:!!r.deleted, guide:r.data ? JSON.parse(r.data) : null}));
   }
 
+  private guideAssets(since: number, liveOnly = false): GuideAssetRow[] {
+    const rows = this.db.query('SELECT * FROM guide_assets WHERE revision>? AND (?=0 OR deleted=0) ORDER BY rowid')
+      .all(since, Number(liveOnly)) as {id:string;revision:number;deleted:number;data:string|null}[];
+    return rows.map(r => ({id:r.id, revision:r.revision, deleted:!!r.deleted, asset:r.data ? JSON.parse(r.data) : null}));
+  }
+
   private changes(since: number, liveOnly = false): SyncChange[] {
     return [
       ...this.records(since, liveOnly).map(({revision, ...row}) => ({table:'records' as const, rev:revision, ...row})),
       ...this.workspaces(since, liveOnly).map(({revision, ...row}) => ({table:'workspaces' as const, rev:revision, ...row})),
       ...this.guides(since, liveOnly).map(({revision, ...row}) => ({table:'guides' as const, rev:revision, ...row})),
+      ...this.guideAssets(since, liveOnly).map(({revision, ...row}) => ({table:'guide_assets' as const, rev:revision, ...row})),
     ];
   }
 
@@ -138,7 +149,7 @@ export class Store{
     return this.db.query('SELECT request,receipt FROM operations WHERE id=?').get(id) as {request:string;receipt:string}|null;
   }
 
-  private applyOperation(operation: Operation | WorkspaceSyncOp | GuideSyncOp): Receipt {
+  private applyOperation(operation: Operation | WorkspaceSyncOp | GuideSyncOp | GuideAssetSyncOp): Receipt {
     const request = canonical(operation);
     const previous = this.previousOperation(operation.id);
     if (previous) {
@@ -151,7 +162,8 @@ export class Store{
       // Bun uses a savepoint for a transaction nested inside the immediate batch.
       receipt = this.db.transaction(() => {
         const revision = !('table' in operation) ? this.writeRecord(operation)
-          : operation.table === 'guides' ? this.writeGuide(operation) : this.writeWorkspace(operation);
+          : operation.table === 'guides' ? this.writeGuide(operation)
+          : operation.table === 'guide_assets' ? this.writeGuideAsset(operation) : this.writeWorkspace(operation);
         return {version:1 as const, operationId:operation.id, status:'accepted' as const, revision};
       })();
     } catch (error) {
@@ -201,9 +213,36 @@ export class Store{
     // Deleting a workspace deletes its guides in the same transaction.
     if (op.kind === 'del') {
       const guides = this.db.query('SELECT id FROM guides WHERE workspace_id=? AND deleted=0 ORDER BY rowid').all(op.rowId) as {id:string}[];
-      for (const {id} of guides)
-        this.db.query('UPDATE guides SET revision=?, deleted=1, data=NULL WHERE id=?').run(this.advanceRevision(), id);
+      for (const {id} of guides) this.dropGuide(id);
     }
+    return revision;
+  }
+
+  /** Tombstones a live guide, then its live assets. */
+  private dropGuide(id: string) {
+    const revision = this.advanceRevision();
+    this.db.query('UPDATE guides SET revision=?, deleted=1, data=NULL WHERE id=?').run(revision, id);
+    const assets = this.db.query('SELECT id FROM guide_assets WHERE guide_id=? AND deleted=0 ORDER BY rowid').all(id) as {id:string}[];
+    for (const asset of assets)
+      this.db.query('UPDATE guide_assets SET revision=?, deleted=1, data=NULL WHERE id=?').run(this.advanceRevision(), asset.id);
+    return revision;
+  }
+
+  private writeGuideAsset(op: GuideAssetSyncOp): number {
+    // The row may be a tombstone: a deleted asset id keeps its guide.
+    const current = this.db.query('SELECT guide_id, deleted FROM guide_assets WHERE id=?').get(op.rowId) as {guide_id:string|null; deleted:number}|null;
+    if (op.kind === 'del') {
+      if (!current || current.deleted) return this.revision();
+    } else {
+      if (!this.db.query('SELECT 1 FROM guides WHERE id=? AND deleted=0').get(op.fields.guideId)) throw new InvalidOperation('missing guide');
+      if (current?.guide_id && current.guide_id !== op.fields.guideId) throw new InvalidOperation('asset guide is immutable');
+    }
+    const revision = this.advanceRevision();
+    this.db.query(`
+      INSERT INTO guide_assets VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+        revision=excluded.revision, deleted=excluded.deleted, guide_id=excluded.guide_id, data=excluded.data
+    `).run(op.rowId, revision, Number(op.kind === 'del'), op.kind === 'put' ? op.fields.guideId : current?.guide_id ?? null,
+      op.kind === 'put' ? canonical(op.fields) : null);
     return revision;
   }
 
@@ -212,6 +251,7 @@ export class Store{
     const current = this.db.query('SELECT workspace_id, deleted FROM guides WHERE id=?').get(op.rowId) as {workspace_id:string|null; deleted:number}|null;
     if (op.kind === 'del') {
       if (!current || current.deleted) return this.revision();
+      return this.dropGuide(op.rowId);
     } else {
       if (!this.db.query('SELECT 1 FROM workspaces WHERE id=? AND deleted=0').get(op.fields.workspaceId))
         throw new InvalidOperation('missing workspace');
@@ -221,8 +261,7 @@ export class Store{
     this.db.query(`
       INSERT INTO guides VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
         revision=excluded.revision, deleted=excluded.deleted, workspace_id=excluded.workspace_id, data=excluded.data
-    `).run(op.rowId, revision, Number(op.kind === 'del'), op.kind === 'put' ? op.fields.workspaceId : current?.workspace_id ?? null,
-      op.kind === 'put' ? canonical(op.fields) : null);
+    `).run(op.rowId, revision, 0, op.fields.workspaceId, canonical(op.fields));
     return revision;
   }
 

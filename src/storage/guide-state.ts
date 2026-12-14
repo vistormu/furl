@@ -1,6 +1,7 @@
 import type {Receipt} from './codec';
-import type {GuideSyncOp} from './sync-codec';
+import type {GuideAssetSyncOp, GuideSyncOp} from './sync-codec';
 import type {GuideRecord, GuideRow} from './guide-codec';
+import type {GuideAsset, GuideAssetRow} from './guide-asset-codec';
 
 export type GuideOutgoing = {
   table:'guides';
@@ -28,4 +29,32 @@ export function guidePut(guide: GuideRecord): GuideOutgoing {
 
 export function guideDelete(rowId: string): GuideOutgoing {
   return {table:'guides', status:'pending', operation:{table:'guides', kind:'del', id:crypto.randomUUID(), rowId}};
+}
+
+export type GuideAssetOutgoing = {
+  table:'guide_assets';
+  operation:GuideAssetSyncOp;
+  status:'pending'|'rejected';
+  receipt?:Receipt;
+  error?:string;
+};
+
+/** Confirmed live guide assets with pending (and not rejected) operations applied. */
+export function guideAssetProjection(rows: readonly GuideAssetRow[], outbox: readonly GuideAssetOutgoing[]): GuideAsset[] {
+  const visible = new Map<string, GuideAsset>();
+  for (const row of rows) if (row.asset) visible.set(row.id, row.asset);
+  for (const {operation, status} of outbox) {
+    if (status === 'rejected') continue;
+    if (operation.kind === 'put') visible.set(operation.rowId, operation.fields);
+    else visible.delete(operation.rowId);
+  }
+  return [...visible.values()];
+}
+
+export function guideAssetPut(asset: GuideAsset): GuideAssetOutgoing {
+  return {table:'guide_assets', status:'pending', operation:{table:'guide_assets', kind:'put', id:crypto.randomUUID(), rowId:asset.id, fields:asset}};
+}
+
+export function guideAssetDelete(rowId: string): GuideAssetOutgoing {
+  return {table:'guide_assets', status:'pending', operation:{table:'guide_assets', kind:'del', id:crypto.randomUUID(), rowId}};
 }

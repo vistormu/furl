@@ -1,6 +1,6 @@
 # guides cannot include uploaded images or svgs
 
-status: open
+status: done
 
 guides only support markdown text and cube embeds, with no way to attach raster images or vector diagrams.
 

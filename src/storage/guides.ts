@@ -1,5 +1,6 @@
 import type {StorageClient} from './client.ts';
 import {decodeGuide, type GuideDraft, type GuideRecord} from './guide-codec.ts';
+import type {GuideAsset} from './guide-asset-codec.ts';
 
 let storage: StorageClient | undefined;
 const listeners = new Set<() => void>();
@@ -38,12 +39,24 @@ export function createGuide(workspaceId: string, body: string, now = Date.now())
   return open().saveGuide(guide).then(() => guide);
 }
 
-export function putGuide(guide: GuideRecord) {
-  return open().saveGuide(guide);
+/** Puts a guide; `restoreAssets` (the undo of `deleteGuide`) come back with it in the same local transaction. */
+export function putGuide(guide: GuideRecord, restoreAssets: readonly GuideAsset[] = []) {
+  return open().saveGuide(guide, restoreAssets);
 }
 
-export function deleteGuide(id: string) {
-  return open().deleteGuide(id);
+/** Deletes a guide and its assets; `deletedAssets` receives the assets (with their data) for an undo. */
+export function deleteGuide(id: string, deletedAssets?: GuideAsset[]) {
+  return open().deleteGuide(id, deletedAssets);
+}
+
+/** A visible (confirmed or pending) asset, with its data. */
+export const getGuideAsset = (id: string): GuideAsset | undefined => storage?.guideAssetSnapshot.find(a => a.id === id);
+
+export const loadGuideAssets = (guideId: string): GuideAsset[] => (storage?.guideAssetSnapshot ?? []).filter(a => a.guideId === guideId);
+
+/** Queues an uploaded asset of a visible guide; resolves once the local transaction commits. */
+export function putGuideAsset(asset: GuideAsset) {
+  return open().saveGuideAsset(asset);
 }
 
 export function saveGuideDraft(draft: Omit<GuideDraft, 'version'>) {

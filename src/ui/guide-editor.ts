@@ -41,7 +41,12 @@ export function highlightFurl(text: string, catalog?: D.PrimitiveCatalog): strin
   return out + esc(text.slice(at));
 }
 
-const inline = (line: string) => line.split(/(`[^`]+`)/).map((part, i) => i % 2 ? span('md-code', part) : esc(part)).join('');
+// `![alt](asset:<id>)` (and any other markdown image) is one muted span; the text itself is unchanged
+const images = (text: string) => text.split(/(!\[(?:\\.|[^\]\\])*\]\([^()\s]*\))/).map((part, i) => i % 2 ? span('md-image', part) : esc(part)).join('');
+const inline = (line: string) => line.split(/(`[^`]+`)/).map((part, i) => i % 2 ? span('md-code', part) : images(part)).join('');
+
+/** What `accept` offers in the upload picker. */
+export const GUIDE_IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml';
 
 function embedAtCaret(text: string, caret: number): string | null {
   // Mark the caret before lexing so nested fences use the same boundaries as the rendered guide.
@@ -85,9 +90,18 @@ export type GuideEditorOptions = {
   library(): readonly D.GuideEmbedLibraryEntry[];
   /** every edit, at once: the caller saves the local draft and schedules sync */
   onChange(body: string): void;
+  /** stores picked, dropped or pasted image files and returns the markdown to insert for each stored one */
+  upload?(files: readonly File[]): Promise<readonly string[]>;
 };
 
-export type GuideEditor = {readonly element: HTMLElement; value(): string; setValue(body: string): void; focused(): boolean; dispose(): void};
+export type GuideEditor = {
+  readonly element: HTMLElement;
+  /** the `upload image` button and its hidden file input, for the caller's action row */
+  readonly controls: HTMLElement;
+  value(): string; setValue(body: string): void; focused(): boolean; dispose(): void;
+};
+
+const imageFiles = (list: FileList | null | undefined) => [...list ?? []];
 
 export function mountGuideEditor(options: GuideEditorOptions): GuideEditor {
   const wrap = document.createElement('div');
@@ -198,10 +212,53 @@ export function mountGuideEditor(options: GuideEditorOptions): GuideEditor {
   area.addEventListener('blur', e => { if (!popup.contains(e.relatedTarget as Node | null)) close(); });
   popup.addEventListener('focusout', e => { if (e.relatedTarget !== area && !popup.contains(e.relatedTarget as Node | null)) close(); });
   area.addEventListener('click', close);
+
+  const controls = document.createElement('span');
+  controls.className = 'guide-upload';
+  controls.innerHTML = `<button type="button" data-action="upload-image">upload image</button>
+    <input type="file" accept="${GUIDE_IMAGE_ACCEPT}" multiple hidden aria-label="Image file" data-testid="guide-image-input">`;
+  const picker = controls.querySelector('input')!;
+  // inserts at the selection the files arrived at, as one block of image lines
+  const insert = async (files: File[]) => {
+    if (!options.upload || !files.length) return;
+    const start = area.selectionStart, end = area.selectionEnd;
+    const snippets = await options.upload(files);
+    if (!snippets.length || !wrap.isConnected) return;
+    const at = Math.min(start, area.value.length), to = Math.min(end, area.value.length);
+    const before = area.value.slice(0, at), after = area.value.slice(to);
+    const text = (before && !before.endsWith('\n') ? '\n' : '') + snippets.join('\n') + (after.startsWith('\n') ? '' : '\n');
+    area.setRangeText(text, at, to, 'end');
+    close();
+    changed();
+    area.focus();
+  };
+  controls.querySelector('button')!.addEventListener('click', () => picker.click());
+  picker.addEventListener('change', () => {
+    const files = imageFiles(picker.files);
+    picker.value = '';
+    void insert(files);
+  });
+  area.addEventListener('dragover', e => {
+    if (options.upload && e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }
+  });
+  area.addEventListener('drop', e => {
+    const files = imageFiles(e.dataTransfer?.files);
+    if (!options.upload || !files.length) return;
+    e.preventDefault();
+    void insert(files);
+  });
+  area.addEventListener('paste', e => {
+    const files = imageFiles(e.clipboardData?.files);
+    if (!options.upload || !files.length) return;
+    e.preventDefault();
+    void insert(files);
+  });
+  if (!options.upload) controls.hidden = true;
   area.addEventListener('scroll', () => { pre.scrollTop = area.scrollTop; diag.style.top = `${4 - area.scrollTop}px`; close(); });
   paint();
   return {
     element: wrap,
+    controls,
     value: () => area.value,
     setValue(body) {
       if (body === area.value) return;
@@ -213,6 +270,6 @@ export function mountGuideEditor(options: GuideEditorOptions): GuideEditor {
       paint();
     },
     focused: () => document.activeElement === area,
-    dispose: () => wrap.remove(),
+    dispose: () => { wrap.remove(); controls.remove(); },
   };
 }

@@ -89,7 +89,7 @@ export function workspaceSeeds(legacy: readonly SyncedWorkspace[], rows: readonl
     .map(workspacePut);
 }
 
-export function mergeRows<T extends WorkspaceRecord | RecordValue | GuideRow>(confirmed: readonly T[], incoming: readonly T[]) {
+export function mergeRows<T extends {id:string}>(confirmed: readonly T[], incoming: readonly T[]) {
   const merged = new Map(confirmed.map(row => [row.id, row]));
   for (const row of incoming) merged.set(row.id, row);
   return [...merged.values()];

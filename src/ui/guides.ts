@@ -3,14 +3,44 @@ import DOMPurify from 'dompurify';
 import {Marked, type Tokens} from 'marked';
 import * as D from '../domain/index.ts';
 import {
-  deleteGuide, getGuide, getWorkspace, guideTitleFromBody, loadGuideDrafts, onGuidesChanged, onWorkspacesChanged, putGuide, saveGuideDraft,
-  workspaceLibraryKey, type Entry, type GuideRecord, type Workspace,
+  base64ToBytes, deleteGuide, getGuide, getGuideAsset, getWorkspace, guideAssetFromFile, guideAssetMarkdown, guideTitleFromBody, loadGuideAssets,
+  loadGuideDrafts, onGuidesChanged, onWorkspacesChanged, putGuide, putGuideAsset, saveGuideDraft, workspaceLibraryKey,
+  type Entry, type GuideAsset, type GuideRecord, type Workspace,
 } from '../storage/index.ts';
 import type {Crumb, Page, PageContext} from './app.ts';
 import {guideDefaultTab, guideTitleProblem, mountGuideEditor, type GuideEditor} from './guide-editor.ts';
 import {mountGuideEmbeds} from './guide-embeds.ts';
 
 const DRAFT_MS = 250, SYNC_MS = 800;
+const ASSET_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const escAttr = (text: string) => text.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!);
+
+/**
+ * Points every `img[data-asset-id]` in `root` at a fresh blob url of its asset (an `<img>` never runs svg scripts),
+ * or swaps it for a missing-image box. Returns the cleanup that revokes the urls.
+ */
+export function paintGuideAssets(root: ParentNode, find: (id: string) => GuideAsset | undefined): () => void {
+  const urls: string[] = [];
+  for (const img of root.querySelectorAll<HTMLImageElement>('img[data-asset-id]')) {
+    const id = img.dataset.assetId ?? '';
+    const asset = ASSET_ID.test(id) ? find(id) : undefined;
+    if (!asset) {
+      const missing = document.createElement('span');
+      missing.className = 'guide-image-missing';
+      missing.dataset.assetId = id;
+      missing.dataset.alt = img.alt;
+      missing.setAttribute('role', 'img');
+      missing.setAttribute('aria-label', `missing image${img.alt ? `: ${img.alt}` : ''}`);
+      missing.textContent = `■ missing image${img.alt ? `: ${img.alt}` : ''}`;
+      img.replaceWith(missing);
+      continue;
+    }
+    const url = URL.createObjectURL(new Blob([base64ToBytes(asset.data)], {type: asset.mime}));
+    urls.push(url);
+    img.src = url;
+  }
+  return () => urls.forEach(url => URL.revokeObjectURL(url));
+}
 
 /** Guide markdown as sanitized HTML; each embed fence and `::scratchpad` line becomes an empty `[data-embed-slot]` placeholder. */
 export function renderGuideMarkdown(body: string): {html: string; blocks: D.GuideEmbedBlock[]} {
@@ -27,6 +57,11 @@ export function renderGuideMarkdown(body: string): {html: string; blocks: D.Guid
       code(token: Tokens.Code) {
         const kind = token.codeBlockStyle === 'indented' ? null : D.guideEmbedKind(token.lang);
         return kind ? slot(kind, token.text) : false;
+      },
+      // `![alt](asset:<id>)` gets its blob url after sanitizing, in `paintGuideAssets`
+      image(token: Tokens.Image) {
+        if (!token.href.startsWith('asset:')) return false;
+        return `<img class="guide-image" data-asset-id="${escAttr(token.href.slice(6))}" alt="${escAttr(token.text)}">`;
       },
     },
   });
@@ -53,6 +88,9 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
   let disposed = false, draftTimer = 0, syncTimer = 0;
   let editor: GuideEditor | null = null;
   let disposeEmbeds: (() => void) | undefined;
+  let disposeAssets: (() => void) | undefined;
+  const assetsSeen = () => loadGuideAssets(id).map(a => `${a.id}:${a.updatedAt}`).join('|');
+  let assetKey = assetsSeen();
 
   const furl: Crumb = {text: 'furl', href: '/'};
   const crumbs = () => {
@@ -99,6 +137,7 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
     article.className = 'guide-doc';
     article.innerHTML = html;
     panel.replaceChildren(article);
+    paintAssets();
     const puzzle = workspace ? D.getPuzzle(workspace.puzzleId) : undefined;
     const target = workspace ?? {puzzleId: '', primitives: [], defaultView: '', background: '#e7f0fb'};
     // compiler indices stay paired with their own placeholder
@@ -118,6 +157,41 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
         area.setSelectionRange(caret.start, caret.end);
       }
     });
+  };
+
+  function paintAssets() {
+    disposeAssets?.();
+    disposeAssets = undefined;
+    const article = panel.querySelector('.guide-doc');
+    if (!article) return;
+    // a repaint reads back the original `<img>` placeholders for boxes it swapped in before
+    for (const missing of article.querySelectorAll<HTMLElement>('.guide-image-missing')) {
+      const img = document.createElement('img');
+      img.className = 'guide-image';
+      img.dataset.assetId = missing.dataset.assetId ?? '';
+      img.alt = missing.dataset.alt ?? '';
+      missing.replaceWith(img);
+    }
+    disposeAssets = paintGuideAssets(article, getGuideAsset);
+  }
+
+  const upload = async (files: readonly File[]) => {
+    const out: string[] = [];
+    for (const file of files) {
+      let asset: GuideAsset;
+      try { asset = await guideAssetFromFile(file, id); }
+      catch (error) {
+        if (!disposed) ctx.banner.error(error instanceof Error ? error.message : String(error));
+        continue;
+      }
+      try {
+        await putGuideAsset(asset);
+        out.push(guideAssetMarkdown(asset));
+      } catch {
+        if (!disposed) ctx.banner.error('local image save failed');
+      }
+    }
+    return out;
   };
 
   const flush = () => {
@@ -144,17 +218,20 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
     disposeEmbeds?.();
     disposeEmbeds = undefined;
     const catalog = workspace && D.getPuzzle(workspace.puzzleId) ? D.buildCatalog(D.getPuzzle(workspace.puzzleId)!, workspace.primitives) : undefined;
-    editor = mountGuideEditor({body, catalog, library: () => library, onChange: changed});
+    editor = mountGuideEditor({body, catalog, library: () => library, onChange: changed, upload});
     const actions = document.createElement('div');
     actions.className = 'guide-actions';
     actions.innerHTML = '<button type="button" class="delete-guide" data-action="delete-guide">delete guide</button>';
     actions.querySelector('button')!.addEventListener('click', remove);
+    actions.prepend(editor.controls);
     panel.replaceChildren(editor.element, actions);
   };
 
   const show = (next: 'read' | 'edit', focus = false) => {
     if (tab === 'edit' && next === 'read') flush();
     tab = next;
+    disposeAssets?.();
+    disposeAssets = undefined;
     editor?.dispose();
     editor = null;
     for (const t of tabs) {
@@ -180,8 +257,10 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
     // unsynced typing (a body without a valid title, or a draft from before) comes back as the local draft
     const draftBody = body !== restore.body ? body : loadGuideDrafts().find(d => d.id === id && d.body !== restore.body)?.body;
     ctx.navigate('/guides');
-    void deleteGuide(id).then(() => {
-      ctx.undo.undo('guide deleted', () => void putGuide({...restore, updatedAt: Date.now()})
+    // the guide's assets go with it and come back with it, data included
+    const assets: GuideAsset[] = [];
+    void deleteGuide(id, assets).then(() => {
+      ctx.undo.undo('guide deleted', () => void putGuide({...restore, updatedAt: Date.now()}, assets)
         .then(() => draftBody === undefined ? undefined : saveGuideDraft({id, workspaceId, body: draftBody, updatedAt: Date.now()}))
         .catch(() => ctx.banner.error('local guide save failed')));
     }).catch(fail);
@@ -197,6 +276,12 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
   const offGuides = onGuidesChanged(() => {
     const now = getGuide(id);
     if (!now) return; // deleted elsewhere: the app re-renders this route as not found
+    // an asset that arrives (or goes) later repaints only the images
+    const assetsNow = assetsSeen();
+    if (assetsNow !== assetKey) {
+      assetKey = assetsNow;
+      if (tab === 'read') paintAssets();
+    }
     if (now.body === saved || now.body === body) { saved = now.body; return; }
     if (tab === 'edit' && (editor?.focused() || draftTimer || syncTimer || body !== saved)) return;
     saved = body = now.body;
@@ -230,6 +315,7 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
       offWorkspaces();
       editor?.dispose();
       disposeEmbeds?.();
+      disposeAssets?.();
     },
   };
 }
