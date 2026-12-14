@@ -304,58 +304,79 @@ async function collection(page: Page, url: string, workspaceName: string) {
 }
 
 async function collectionCategories(page: Page, url: string, wsPath: string, workspaceName: string) {
-  const heads = () => page.locator('.collection-category h2 .category-title, .box.collection h2 .category-title').allTextContents();
-  const section = (name: string) => page.locator('section.box').filter({has: page.locator('h2 .category-title', {hasText: new RegExp(`^${name}$`)})});
+  const heads = () => page.locator('.box.collection h2, .box.collection-category h2').allTextContents();
+  const section = (name: string) => page.locator('.box.collection-category, .box.collection').filter({has: page.locator('h2', {hasText: new RegExp(`^${name}$`)})});
   const tileIn = (name: string) => section(name).locator('.tile').filter({hasText: workspaceName});
   const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const box = page.locator('.categories-box');
+  const names = () => box.locator('.category-name').allTextContents();
   const addCategory = async (name: string) => {
-    await page.getByLabel('new category name').fill(name);
-    await page.getByRole('button', {name: 'add category'}).click();
+    await box.getByLabel('new category name').fill(name);
+    await box.getByRole('button', {name: '+ add', exact: true}).click();
   };
+  const actionsTop = () => page.locator('.grid-actions').evaluate(e => Math.round(e.getBoundingClientRect().height));
+  const noControlsInBanners = async () => assert.equal(await page.locator('.box h2 button, .box h2 input, .box h2 select, .box h2 a').count(), 0, 'banners are pure text');
   await go(page, url, 'collection');
   assert.deepEqual(await heads(), ['collection'], 'no custom categories keeps the single window');
-  assert.equal(await page.getByRole('button', {name: 'organize', exact: true}).count(), 1);
-  assert.equal(await page.locator('.tile-category').count(), 0, 'normal mode has no category selects');
-  await page.getByRole('button', {name: 'organize', exact: true}).click();
+  assert.equal(await box.locator('.category-item').count(), 0, 'no filler rows without categories');
+  assert.equal(await page.getByRole('button', {name: 'organize'}).count(), 0);
+  assert.equal(await page.locator('select.tile-category, .tile-cell').count(), 0);
+  const newPuzzle = page.getByRole('link', {name: '+ new puzzle', exact: true});
+  const place = async () => newPuzzle.evaluate(e => ({inBox: !!e.closest('.box'), parent: e.parentElement!.className}));
+  const first = await place();
+  assert.equal(first.inBox, false);
+  await noControlsInBanners();
   await addCategory('alpha');
   await addCategory('beta');
-  assert.deepEqual(await heads(), ['alpha', 'beta', 'uncategorized']);
+  assert.deepEqual(await names(), ['alpha', 'beta']);
+  assert.deepEqual(await place(), first, '+ new puzzle keeps its place with categories');
+  assert.deepEqual(await heads(), ['uncategorized'], 'empty categories draw no window');
   assert.equal(await tileIn('uncategorized').count(), 1);
-  await page.getByLabel(`category for ${workspaceName}`).click();
-  await page.getByLabel(`category for ${workspaceName}`).selectOption('alpha');
-  assert.equal(new URL(page.url()).pathname, '/collection', 'the tile select does not navigate');
+  await noControlsInBanners();
+  assert.equal(await box.getByRole('button', {name: 'move alpha up'}).isDisabled(), true);
+  assert.equal(await box.getByRole('button', {name: 'move beta down'}).isDisabled(), true);
   await addCategory('UnCategorized');
-  assert.deepEqual(await heads(), ['alpha', 'beta', 'uncategorized'], 'uncategorized is reserved');
+  assert.deepEqual(await names(), ['alpha', 'beta'], 'uncategorized is reserved');
+  await addCategory('ALPHA');
+  assert.deepEqual(await names(), ['alpha', 'beta'], 'names compare case-insensitively');
   const long = 'm'.repeat(60);
   await addCategory(long);
+  assert.equal(await overflow() <= 0, true, 'a 60-character category name does not overflow');
   const wide = page.viewportSize()!;
   await page.setViewportSize({width: 390, height: 844});
   assert.equal(await overflow() <= 0, true, 'a 60-character category name does not overflow at 390px');
   await page.setViewportSize(wide);
-  await page.getByRole('button', {name: `delete category ${long}`}).click();
-  await until('long category deleted', heads, h => h.join() === 'alpha,beta,uncategorized');
-  await until('move committed', () => tileIn('alpha').count(), n => n === 1);
-  await page.getByRole('button', {name: 'move beta up'}).click();
-  assert.deepEqual(await heads(), ['beta', 'alpha', 'uncategorized']);
-  await page.getByLabel('rename alpha').fill('gamma');
-  await page.locator('.category-tools').filter({has: page.getByLabel('rename alpha')}).getByRole('button', {name: 'rename'}).click();
-  await until('rename committed', heads, h => h.join() === 'beta,gamma,uncategorized');
-  assert.equal(await tileIn('gamma').count(), 1, 'rename moves the workspaces with the category');
-  assert.equal(await overflow() <= 0, true, 'no horizontal overflow with categories');
-  await page.getByRole('button', {name: 'done', exact: true}).click();
-  assert.equal(await page.locator('.tile-category').count(), 0);
-  assert.equal(await tileIn('gamma').count(), 1);
-  // reload keeps categories and the assignment
-  await go(page, url, 'collection');
-  assert.deepEqual(await heads(), ['beta', 'gamma', 'uncategorized']);
-  assert.equal(await tileIn('gamma').count(), 1);
-  // workspace settings assign a category too
+  await box.getByRole('button', {name: `delete ${long}`}).click();
+  await until('long category deleted', names, n => n.join() === 'alpha,beta');
+  // assign through workspace settings
   await go(page, url, `${wsPath.slice(1)}/settings`);
   const select = page.getByLabel('category', {exact: true});
-  assert.deepEqual(await select.locator('option').allTextContents(), ['uncategorized', 'beta', 'gamma']);
-  await select.selectOption('beta');
+  assert.deepEqual(await select.locator('option').allTextContents(), ['uncategorized', 'alpha', 'beta']);
+  await select.selectOption('alpha');
   await go(page, url, 'collection');
-  assert.equal(await tileIn('beta').count(), 1);
+  assert.deepEqual(await heads(), ['alpha', 'uncategorized']);
+  assert.equal(await tileIn('alpha').count(), 1);
+  await noControlsInBanners();
+  assert.equal(await actionsTop() > 0, true);
+  // reorder
+  await box.getByRole('button', {name: 'move beta up'}).click();
+  assert.deepEqual(await names(), ['beta', 'alpha']);
+  // rename
+  await box.getByRole('button', {name: 'rename alpha'}).click();
+  await box.getByLabel('rename alpha').fill('gamma');
+  await box.getByRole('button', {name: 'cancel', exact: true}).click();
+  assert.deepEqual(await names(), ['beta', 'alpha'], 'cancel keeps the name');
+  await box.getByRole('button', {name: 'rename alpha'}).click();
+  await box.getByLabel('rename alpha').fill('gamma');
+  await box.getByRole('button', {name: 'save', exact: true}).click();
+  await until('rename committed', names, n => n.join() === 'beta,gamma');
+  assert.deepEqual(await heads(), ['gamma', 'uncategorized']);
+  assert.equal(await tileIn('gamma').count(), 1, 'rename moves the workspaces with the category');
+  assert.equal(await overflow() <= 0, true, 'no horizontal overflow with categories');
+  // reload keeps categories and the assignment
+  await go(page, url, 'collection');
+  assert.deepEqual(await names(), ['beta', 'gamma']);
+  assert.equal(await tileIn('gamma').count(), 1);
   // setup assigns a category, and reset defaults keeps it
   await go(page, url, 'puzzles/3x3x3/setup');
   await page.getByLabel('category', {exact: true}).selectOption('gamma');
@@ -373,14 +394,14 @@ async function collectionCategories(page: Page, url: string, wsPath: string, wor
   await page.getByRole('button', {name: 'delete workspace', exact: true}).click();
   await page.waitForURL(/\/collection$/);
   // deleting a category keeps its workspaces
-  await page.getByRole('button', {name: 'organize', exact: true}).click();
-  await page.getByRole('button', {name: 'delete category beta'}).click();
-  await until('delete committed', async () => (await heads()).join(), h => h === 'gamma,uncategorized');
+  await box.getByRole('button', {name: 'delete gamma'}).click();
+  await until('delete committed', names, n => n.join() === 'beta');
+  assert.deepEqual(await heads(), ['uncategorized']);
   assert.equal(await tileIn('uncategorized').count(), 1, 'deleted category sends workspaces to uncategorized');
-  await page.getByRole('button', {name: 'delete category gamma'}).click();
+  await box.getByRole('button', {name: 'delete beta'}).click();
   await until('delete committed', heads, h => h.join() === 'collection');
   assert.equal(await tileIn('collection').count(), 1);
-  await page.getByRole('button', {name: 'done', exact: true}).click();
+  assert.deepEqual(await place(), first);
   assert.equal(await overflow() <= 0, true);
   await go(page, url, wsPath.slice(1));
 }

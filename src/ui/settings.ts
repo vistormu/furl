@@ -43,7 +43,6 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
             <div class="sticker-buttons" role="group" aria-labelledby="sticker-label">
               ${D.STICKER_FACES.map(face => `<button type="button" class="color-trigger sticker-trigger" data-face="${face}" aria-label="${face} sticker color" aria-haspopup="dialog" aria-expanded="false" aria-controls="workspace-picker">${face}<span class="swatch"></span></button>`).join('')}
             </div>
-            <button type="button" class="reset-colors">reset colors</button>
           </div>
         </div>
         <div class="field-row category-row"><label class="field-label" for="ws-category">category</label><select id="ws-category" class="select grow"></select></div>
@@ -428,18 +427,6 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   };
   trigger.onclick = () => togglePicker(trigger);
   for (const {face, button} of faceButtons) button.onclick = () => togglePicker(button, face);
-  q('.reset-colors').onclick = () => {
-    const before = draft.stickerColors;
-    closePicker();
-    if (!before) return;
-    setStickerColors(undefined);
-    save();
-    ctx.undo.show('sticker colors reset to defaults', () => {
-      closePicker();
-      setStickerColors(before);
-      save();
-    });
-  };
   q('.picker-close').onclick = () => closePicker(true);
   const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !picker.hidden) closePicker(true); };
   document.addEventListener('keydown', onKey);

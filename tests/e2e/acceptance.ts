@@ -964,9 +964,7 @@ export default async function acceptance(page: Page, url: string, errors: string
     await until('setup color carried to the cube', () => cubeColor(custom), Boolean);
     await until('setup color synced', syncedColors, colors => colors?.F === '#e5489b');
     await page.locator('.breadcrumb').getByRole('link', {name: 'settings', exact: true}).click();
-    await page.getByRole('button', {name: 'reset colors', exact: true}).click();
-    await until('reset preview color', () => previewColor(standard), Boolean);
-    await until('reset colors synced', syncedColors, colors => !!colors && Object.keys(colors).length === 0);
+    assert.equal(await page.getByRole('button', {name: 'reset colors'}).count(), 0);
     await chooseColor();
     await until('custom settings color synced', syncedColors, colors => colors?.F === '#e5489b');
     await page.reload();
