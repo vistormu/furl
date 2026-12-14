@@ -123,6 +123,16 @@ test('release validation rejects invalid repo states and missing notes', () => {
   expect(() => validateRelease(repo, version)).toThrow('already exists');
 });
 
+test('release validation rejects a committed scaffold summary', () => {
+  using dir = mkdtempDisposableSync(join(tmpdir(), 'furl-release-summary-'));
+  const {repo, notePath} = fixture(dir.path);
+  const issues = join(repo, 'docs/issues');
+  mkdirSync(issues);
+  writeFileSync(notePath, scaffoldChangelog(issues, version));
+  publishBase(repo);
+  expect(() => validateRelease(repo, version)).toThrow('replace the placeholder summary in docs/changelog/v0-7-0.md');
+});
+
 test('dry run preserves state and release publishes and pins in isolated repositories', () => {
   using dir = mkdtempDisposableSync(join(tmpdir(), 'furl-release-cli-'));
   const {repo, remote, homelab, pinPath, pkg, notePath} = fixture(dir.path);

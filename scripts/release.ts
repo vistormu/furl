@@ -6,6 +6,7 @@ import {
 
 const versionPattern = new RegExp(`^${releaseVersionPattern}$`);
 const defaultHomelab = '/Users/vistor/piwa/hall/homelab';
+const summaryPlaceholder = 'replace this line with a one-sentence release summary.';
 
 export function parseVersion(version: string): string {
   if (version !== version.trim() || !versionPattern.test(version)) {
@@ -23,7 +24,7 @@ export function scaffoldChangelog(issuesDir: string, version: string, date = new
   parseVersion(version);
   const stamp = new Intl.DateTimeFormat('en', {month: 'short', year: 'numeric', timeZone: 'UTC'})
     .format(date).toLowerCase();
-  const lines = [`# ${version} (${stamp})`, '', 'replace this line with a one-sentence release summary.'];
+  const lines = [`# ${version} (${stamp})`, '', summaryPlaceholder];
   const groups = new Map<string, string[]>();
   for (const name of readdirSync(issuesDir).filter(name => /^\d{4}-.+\.md$/.test(name)).sort()) {
     const [title, status, ...body] = readFileSync(join(issuesDir, name), 'utf8')
@@ -86,6 +87,9 @@ export function validateRelease(repo: string, version: string): string {
   if (!existsSync(notes)) throw new Error(`missing ${relative(repo, notes)}. run just release-notes ${version}, then edit and commit it`);
   const release = parseChangelog(readFileSync(notes, 'utf8'));
   if (release.version !== version) throw new Error(`expected ${version} in ${relative(repo, notes)}`);
+  if (release.summary === summaryPlaceholder) {
+    throw new Error(`replace the placeholder summary in ${relative(repo, notes)}, then commit the edit`);
+  }
 
   // A read-only remote check keeps dry runs from fetching refs into this repository.
   const refs = new Map(git(repo, ['ls-remote', '--refs', 'origin', 'refs/heads/main', tag])
@@ -134,7 +138,16 @@ function release(repo: string, version: string, homelabDir: string, dryRun: bool
   git(repo, ['add', '--', 'package.json', relative(repo, notes)]);
   git(repo, ['commit', '-m', `chore: release ${version}`, '--', 'package.json', relative(repo, notes)]);
   git(repo, ['tag', '-a', version, '-m', `furl ${version}`]);
-  git(repo, ['push', '--atomic', 'origin', 'refs/heads/main', `refs/tags/${version}`]);
+  try {
+    git(repo, ['push', '--atomic', 'origin', 'refs/heads/main', `refs/tags/${version}`]);
+  } catch (error) {
+    console.error([
+      'if origin still has the previous main and no release tag, undo the local release and keep the bump staged:',
+      `  git tag -d ${version}`,
+      '  git reset --soft HEAD~1',
+    ].join('\n'));
+    throw error;
+  }
   try {
     writeFileSync(pinPath, pinFurlVersion(readFileSync(pinPath, 'utf8'), version));
   } catch (error) {

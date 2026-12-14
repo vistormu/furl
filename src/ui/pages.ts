@@ -33,17 +33,16 @@ async function visitorCount(): Promise<number | null> {
 }
 const led = (count: number | null) => (count === null ? '——————' : String(Math.min(count, 999_999)).padStart(6, '0'));
 
-const releases = loadChangelog();
 const releaseTitle = ({version, date}: Release) => `${version} (${date})`;
 const changelogHash = '#changelog';
 let onHomeHistory: ((event: PopStateEvent) => void) | undefined;
 
-// Register before the app router so a home-only hash change keeps the portal mounted.
+// app.ts imports this module before registering its popstate router. Handle the home hash first to keep the portal mounted.
 if (typeof window !== 'undefined') {
   window.addEventListener('popstate', event => onHomeHistory?.(event));
 }
 
-function mountHomeChangelog(root: HTMLElement): () => void {
+function mountHomeChangelog(root: HTMLElement, releases: Release[]): () => void {
   const latest = releases[0];
   if (!latest) {
     root.querySelector('.portal-news')?.remove();
@@ -134,6 +133,7 @@ function mountHomeChangelog(root: HTMLElement): () => void {
 }
 
 export async function mountHome(ctx: PageContext): Promise<Page> {
+  const releases = loadChangelog();
   const cube = D.PUZZLES[0]!;
   ctx.root.innerHTML = `
     <section class="box hero" aria-label="welcome to furl">
@@ -219,7 +219,7 @@ export async function mountHome(ctx: PageContext): Promise<Page> {
   renderer.setAnalytics({analysis: cube.analyzeEffect(previewState(cube, cube.heroSequence))});
   renderer.setZoom(0.78);
   renderer.renderNow();
-  const disposeChangelog = mountHomeChangelog(ctx.root);
+  const disposeChangelog = mountHomeChangelog(ctx.root, releases);
 
   let alive = true;
   void visitorCount().then(count => {

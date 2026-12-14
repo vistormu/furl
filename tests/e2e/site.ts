@@ -97,9 +97,19 @@ async function homeChangelog(page: Page, url: string) {
   assert.equal(await news.locator('.news-summary').textContent(), latest.summary);
   const preview = page.getByTestId('home-preview');
   await preview.evaluate(e => e.setAttribute('data-changelog-test', 'mounted'));
-  await sidebar.getByRole('button', {name: 'see more'}).click();
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({width: 390, height: 844});
+  const fitsPhone = (locator: Locator) => locator.evaluate(e => {
+    const {left, right, width} = e.getBoundingClientRect();
+    return width > 0 && left >= 0 && right <= innerWidth && document.documentElement.scrollWidth <= innerWidth;
+  });
+  const seeMore = sidebar.getByRole('button', {name: 'see more'});
+  assert.ok(await fitsPhone(seeMore), 'phone: see more fits without horizontal overflow');
+  await seeMore.click();
   await page.waitForURL(/\/#changelog$/);
   await changelog.waitFor();
+  assert.ok(await fitsPhone(changelog), 'phone: changelog fits without horizontal overflow');
+  await page.setViewportSize(viewport);
   assert.equal(await portal.getByRole('heading', {name: 'what furl does'}).count(), 0);
   assert.equal(await portal.getByRole('heading', {name: 'sequence notation'}).count(), 0);
   assert.equal(await preview.getAttribute('data-changelog-test'), 'mounted');
