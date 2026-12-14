@@ -48,29 +48,40 @@ const fresh = (puzzleKey: string): Tab => ({
 export {blockedMoveMessage};
 
 const LABELS_PREFIX = "furl:sticker-labels:";
+// ids whose latest labels are not confirmed in storage; their in-memory copy wins over whatever storage still holds
 const memoryLabels = new Map<string, Record<string, string>>();
+const unsaved = new Set<string>();
+
+type LabelStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+const resolveStorage = (storage?: LabelStorage): LabelStorage | undefined => storage ?? globalThis.localStorage;
 
 /** Sticker labels are per workspace and outlive the mount: they survive route changes and reloads. */
-export function loadStickerLabels(id: string, storage: Pick<Storage, "getItem"> | undefined = globalThis.localStorage): Map<string, string> {
+export function loadStickerLabels(id: string, storage?: Pick<Storage, "getItem">): Map<string, string> {
   let raw: unknown = memoryLabels.get(id);
-  try {
-    const text = storage?.getItem(LABELS_PREFIX + id);
-    if (text != null) raw = JSON.parse(text);
-  } catch { /* unavailable or corrupt storage falls back to memory */ }
+  if (!unsaved.has(id)) {
+    try {
+      const text = (storage ?? globalThis.localStorage)?.getItem(LABELS_PREFIX + id);
+      if (text != null) raw = JSON.parse(text);
+    } catch { /* unavailable or corrupt storage falls back to memory */ }
+  }
   const labels = new Map<string, string>();
   if (raw && typeof raw === "object" && !Array.isArray(raw))
     for (const [k, v] of Object.entries(raw)) if (typeof v === "string" && v) labels.set(k, v);
   return labels;
 }
 
-export function saveStickerLabels(id: string, labels: ReadonlyMap<string, string>, storage: Pick<Storage, "setItem" | "removeItem"> | undefined = globalThis.localStorage) {
+export function saveStickerLabels(id: string, labels: ReadonlyMap<string, string>, storage?: Pick<Storage, "setItem" | "removeItem">) {
   const record = Object.fromEntries(labels);
   if (labels.size) memoryLabels.set(id, record);
-  else memoryLabels.delete(id);
+  else memoryLabels.set(id, {});
+  unsaved.add(id);
   try {
-    if (labels.size) storage?.setItem(LABELS_PREFIX + id, JSON.stringify(record));
-    else storage?.removeItem(LABELS_PREFIX + id);
-  } catch { /* the in-memory copy still carries the labels across routes */ }
+    const target = resolveStorage(storage as LabelStorage | undefined)!;
+    if (labels.size) target.setItem(LABELS_PREFIX + id, JSON.stringify(record));
+    else target.removeItem(LABELS_PREFIX + id);
+    unsaved.delete(id);
+    if (!labels.size) memoryLabels.delete(id);
+  } catch { /* the pending in-memory copy stays authoritative until a write succeeds */ }
 }
 
 export type WorkspaceHooks = { setCrumb(text: string): void };
