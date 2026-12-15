@@ -84,6 +84,8 @@ function mountAppSettings(ctx: PageContext): Page {
 }
 
 export async function mountApp(root: HTMLElement, storage: StorageClient) {
+  // history navigation never moves the viewport on its own: pages restore their own scroll
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   root.innerHTML = `<div class="shell">
     <div class="site-band"><strong>Welcome to furl!</strong><span class="sep">|</span>v${version}<span class="hide-mobile"><span class="sep">|</span>best viewed in any browser</span></div>
     <div class="page">
@@ -254,13 +256,33 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     root.dataset.ready = 'true';
   }
 
+  // `scrollRestoration` is manual, so each history entry keeps its own scroll position: recorded while it is shown, put back on popstate
+  const positions = new Map<string, {x: number; y: number}>();
+  const entryKey = () => {
+    const state = history.state as {furlKey?: unknown} | null;
+    if (typeof state?.furlKey === 'string') return state.furlKey;
+    const furlKey = crypto.randomUUID();
+    history.replaceState({...(state && typeof state === 'object' ? state : {}), furlKey}, '');
+    return furlKey;
+  };
+  let currentKey = entryKey();
+  let tracking = true; // off while a route is being swapped, so the shrinking page never overwrites a saved position
+  window.addEventListener('scroll', () => { if (tracking) positions.set(currentKey, {x: window.scrollX, y: window.scrollY}); }, {passive: true});
+  const settle = (x: number, y: number) => {
+    window.scrollTo(x, y);
+    requestAnimationFrame(() => { window.scrollTo(x, y); tracking = true; positions.set(currentKey, {x: window.scrollX, y: window.scrollY}); });
+  };
+
   function go(path: string, {keepScroll = false} = {}) {
     const url = new URL(path, location.origin);
     if (parseRoute(url.pathname).name === 'agents') path = '/settings' + url.search + url.hash; // canonical before the same-URL check
     if (path === location.pathname + location.search) return;
-    history.pushState(null, '', path);
     const {scrollX, scrollY} = window;
-    void render().then(() => window.scrollTo(keepScroll ? scrollX : 0, keepScroll ? scrollY : 0));
+    positions.set(currentKey, {x: scrollX, y: scrollY});
+    tracking = false;
+    currentKey = crypto.randomUUID();
+    history.pushState({furlKey: currentKey}, '', path);
+    void render().then(() => settle(keepScroll ? scrollX : 0, keepScroll ? scrollY : 0));
   }
 
   root.addEventListener('click', event => {
@@ -273,7 +295,12 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     const previous = tab && tab !== activeTab(parseRoute(location.pathname)) ? remembered.get(tab) : undefined;
     go(previous?.path ?? url.pathname + url.search, {keepScroll: true});
   });
-  window.addEventListener('popstate', () => void render());
+  window.addEventListener('popstate', () => {
+    tracking = false;
+    currentKey = entryKey();
+    const saved = positions.get(currentKey);
+    void render().then(() => settle(saved?.x ?? 0, saved?.y ?? 0));
+  });
   bindWorkspaces(storage);
   bindGuides(storage);
   onGuidesChanged(() => {

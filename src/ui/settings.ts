@@ -4,7 +4,7 @@ import {faceSwatchesHtml, paintFaceSwatches} from './face-swatches.ts';
 import {mountDropdown, positionDropdown} from './dropdown.ts';
 import * as D from '../domain/index.ts';
 import type {CameraStep} from '../renderer/index.ts';
-import {createWorkspace, deleteWorkspace, existingCategories, loadWorkspaces, normalizeCategory, putWorkspace, restoreWorkspace, type Workspace} from '../storage/index.ts';
+import {createWorkspace, deleteWorkspace, existingCategories, loadWorkspaces, normalizeCategory, putWorkspace, restoreWorkspace, setTabState, type Entry, type GuideDraft, type GuideRecord, type Workspace} from '../storage/index.ts';
 import type {Page, PageContext} from './app.ts';
 import {hexToHsv, hsvToHex, isHex, PRESET_BACKGROUNDS, type Hsv} from './colors.ts';
 
@@ -225,9 +225,85 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
     save();
     openCategories();
   };
+  const showView = () => {
+    viewSelect.value = draft.defaultView;
+    resetPreview();
+    renderer.setCameraView(D.getView(puzzle, draft.defaultView).direction, true);
+  };
+  /** a tab of the workspace page keeps its own copy of the text, so the saved tabs are rewritten with the sequences */
+  type TabCopy = {entry: Entry; text: string};
+  const rewriteTabs = (tabState: unknown, rewriter: D.ViewRewriter): {ok: true; tabState: unknown} | D.RewriteFailure => {
+    const state = tabState as {tabs?: TabCopy[]} | undefined;
+    if (!state || !Array.isArray(state.tabs)) return {ok: true, tabState};
+    const tabs: TabCopy[] = [];
+    for (const tab of state.tabs) {
+      const entry = rewriter.entry(tab.entry), text = rewriter.sequence(tab.text);
+      if (!entry.ok) return entry;
+      if (!text.ok) return text;
+      tabs.push({...tab, entry: entry.entry, text: text.text});
+    }
+    return {ok: true, tabState: {...state, tabs}};
+  };
+  // one view change (or its undo) at a time: the dropdown is off while one is being written
+  const viewButton = q<HTMLButtonElement>('#ws-view');
+  const setBusy = (busy: boolean) => { viewButton.disabled = busy; };
+  /** Back to what the draft shows, after a change was refused or failed. */
+  const revertView = (reason: string) => { showView(); ctx.undo.error(reason); };
+  /**
+   * Changing the view renames every saved move into the new frame, so sequences, guides and open tabs keep their physical
+   * moves. The workspace, sequences, guides and recovery drafts are rewritten from the committed data in one transaction, or
+   * nothing changes and the reason is shown. The undo banner restores all of it.
+   */
+  const changeView = async (next: string) => {
+    if (next === draft.defaultView) return;
+    setBusy(true);
+    let tabs: {ok: true; tabState: unknown} | D.RewriteFailure = {ok: true, tabState: draft.tabState};
+    try {
+      const result = await ctx.storage.transformWorkspaceView(draft.id, before => {
+        const rewriter = D.createViewRewriter(puzzle, before.workspace.primitives, before.workspace.defaultView, next);
+        if (!rewriter.ok) return rewriter;
+        const fail = (r: {ok: boolean}) => r.ok ? undefined : r as D.RewriteFailure;
+        const entries: Entry[] = [], guides: GuideRecord[] = [], guideDrafts: GuideDraft[] = [];
+        for (const e of before.entries) { const r = rewriter.entry(e); if (!r.ok) return r; entries.push(r.entry); }
+        for (const g of before.guides) { const r = rewriter.guide(g.body); if (!r.ok) return r; guides.push({...g, body: r.body}); }
+        for (const g of before.guideDrafts) { const r = rewriter.guide(g.body); if (!r.ok) return r; guideDrafts.push({...g, body: r.body}); }
+        let draftEntry: Entry | null = null;
+        if (before.draft) { const r = rewriter.entry(before.draft.entry); if (!r.ok) return r; draftEntry = r.entry; }
+        tabs = rewriteTabs(draft.tabState, rewriter);
+        const failed = fail(tabs);
+        if (failed) return failed;
+        return {ok: true, after: {
+          workspace: {...before.workspace, defaultView: next, primitives: rewriter.primitives},
+          entries, guides, guideDrafts, draft: before.draft && draftEntry ? {...before.draft, entry: draftEntry} : null,
+        }};
+      });
+      if (!result.ok) { revertView(result.reason); return; }
+      const previous = {view: result.before.workspace.defaultView, primitives: structuredClone(result.before.workspace.primitives), tabState: structuredClone(draft.tabState)};
+      draft.defaultView = next;
+      draft.primitives = structuredClone(result.after.workspace.primitives);
+      if (tabs.ok && draft.tabState !== undefined) { draft.tabState = tabs.tabState; setTabState(draft.id, draft.tabState); }
+      showView();
+      renderList(false);
+      ctx.undo.show(`changed default view to ${D.getView(puzzle, next).label}`, () => {
+        setBusy(true);
+        ctx.storage.restoreWorkspaceView(result.before).then(() => {
+          draft.defaultView = previous.view;
+          draft.primitives = previous.primitives;
+          draft.tabState = previous.tabState;
+          if (previous.tabState !== undefined) setTabState(draft.id, previous.tabState);
+          showView();
+          renderList(false);
+        }).catch(() => ctx.undo.error('could not restore the default view')).finally(() => setBusy(false));
+      });
+    } catch {
+      revertView('could not rewrite sequences for the new default view');
+    } finally {
+      setBusy(false);
+    }
+  };
   viewSelect.onchange = () => {
+    if (settings) { void changeView(viewSelect.value); return; }
     draft.defaultView = viewSelect.value;
-    save();
     resetPreview();
     renderer.setCameraView(D.getView(puzzle, draft.defaultView).direction, true);
   };

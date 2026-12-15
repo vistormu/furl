@@ -124,12 +124,12 @@ const relabel = (fields: SyncedWorkspace, labels: Record<string, string> | undef
  * Writes every workspace field except sticker labels: the stored labels are kept, so a settings page opened before a label
  * edit (here or on another device) never reverts it. Labels change only through `putStickerLabels`.
  */
-export function putWorkspace(workspace: Workspace, index?: number) {
+export function putWorkspace(workspace: Workspace, index?: number, guides: readonly GuideRecord[] = []) {
   const current = getWorkspace(workspace.id);
   const fields = relabel(toSynced(workspace), current?.stickerLabels);
   if (workspace.tabState !== undefined && canonical(workspace.tabState) !== canonical(current?.tabState))
     setTabState(workspace.id, workspace.tabState);
-  return editWorkspace({id:fields.id, workspace:fields, index}, [], undefined, [], undefined, 'keepLabels');
+  return editWorkspace({id:fields.id, workspace:fields, index}, guides, undefined, [], undefined, 'keepLabels');
 }
 
 /** Replaces only the sticker labels of the stored workspace; `fill` writes them only while it has none. */
