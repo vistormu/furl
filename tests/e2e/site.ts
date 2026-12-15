@@ -960,10 +960,8 @@ async function syncedStickerLabels(page: Page, url: string, wsPath: string, serv
   };
   /** the label the loaded workspace shows for `sticker` */
   const shown = async (sticker: string, expected: string, what: string) => {
-    await until(what, async () => {
-      assert.equal(await app.pickCubeSticker(), sticker);
-      return label.inputValue();
-    }, v => v === expected);
+    assert.equal(await app.pickCubeSticker(), sticker);
+    await until(what, () => label.inputValue(), v => v === expected);
   };
   const nudge = () => page.evaluate(() => dispatchEvent(new Event('focus')));
   await putLabels();

@@ -289,7 +289,8 @@ export default async function agent(page:Page,url:string,errors:string[],server:
   const shot=async(state:string)=>{if(dir)await page.screenshot({path:dir+'/'+(page.viewportSize()!.width<600?'mobile':'desktop')+'-'+state+'.png',fullPage:true});};
   await until('empty panel',()=>panel.innerText(),s=>s.includes('no connections yet.'));
   assert.equal(await panel.getByRole('textbox').count(),0,'no free-text inputs');
-  assert.deepEqual(await panel.getByLabel('access',{exact:true}).locator('..').locator('[role=option]').allTextContents(),['read','read and edit']);
+  const accessMenuId = await panel.getByLabel('access',{exact:true}).getAttribute('aria-controls');
+  assert.deepEqual(await page.locator(`#${accessMenuId} [role=option]`).allTextContents(),['read','read and edit']);
   assert.equal((await panel.innerText()).includes('let an agent client'),false);
   await shot("empty");
   await chooseDropdown(panel.getByLabel('agent',{exact:true}), 'claude');
