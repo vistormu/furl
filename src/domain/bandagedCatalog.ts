@@ -59,10 +59,10 @@ export const MONDRIAN_CUBE = createBandaged3x3({
 const ORE_BASE_BLOCK = ['DBL', 'DL', 'BL', 'L', 'DB', 'D', 'B'] as const;
 
 export const ORE_COAL = createBandaged3x3({
-  id: 'ore-coal',
-  name: 'ore coal',
+  id: 'coal-ore',
+  name: 'coal ore',
   category: 'bandaged',
-  defaultWorkspaceName: 'my ore coal',
+  defaultWorkspaceName: 'my coal ore',
   background: '#fdf6e3',
   thumbnailSequence: "U R F'",
   heroSequence: "R F' U R U'",
@@ -70,10 +70,10 @@ export const ORE_COAL = createBandaged3x3({
 });
 
 export const ORE_OPAL = createBandaged3x3({
-  id: 'ore-opal',
-  name: 'ore opal',
+  id: 'opal-ore',
+  name: 'opal ore',
   category: 'bandaged',
-  defaultWorkspaceName: 'my ore opal',
+  defaultWorkspaceName: 'my opal ore',
   background: '#fdf6e3',
   thumbnailSequence: "R' U' R",
   heroSequence: "R U F' R' F",
@@ -81,10 +81,10 @@ export const ORE_OPAL = createBandaged3x3({
 });
 
 export const ORE_OBSIDIAN = createBandaged3x3({
-  id: 'ore-obsidian',
-  name: 'ore obsidian',
+  id: 'obsidian-ore',
+  name: 'obsidian ore',
   category: 'bandaged',
-  defaultWorkspaceName: 'my ore obsidian',
+  defaultWorkspaceName: 'my obsidian ore',
   background: '#fdf6e3',
   thumbnailSequence: 'R2 F U',
   heroSequence: 'R2 F U2 F2 U',
@@ -92,10 +92,10 @@ export const ORE_OBSIDIAN = createBandaged3x3({
 });
 
 export const ORE_QUARTZ = createBandaged3x3({
-  id: 'ore-quartz',
-  name: 'ore quartz',
+  id: 'quartz-ore',
+  name: 'quartz ore',
   category: 'bandaged',
-  defaultWorkspaceName: 'my ore quartz',
+  defaultWorkspaceName: 'my quartz ore',
   background: '#fdf6e3',
   thumbnailSequence: "R' U' R",
   heroSequence: 'R U F',
@@ -103,10 +103,10 @@ export const ORE_QUARTZ = createBandaged3x3({
 });
 
 export const ORE_DIAMOND = createBandaged3x3({
-  id: 'ore-diamond',
-  name: 'ore diamond',
+  id: 'diamond-ore',
+  name: 'diamond ore',
   category: 'bandaged',
-  defaultWorkspaceName: 'my ore diamond',
+  defaultWorkspaceName: 'my diamond ore',
   background: '#fdf6e3',
   thumbnailSequence: "R' F' U",
   heroSequence: "F' U' R U F'",
@@ -114,10 +114,10 @@ export const ORE_DIAMOND = createBandaged3x3({
 });
 
 export const ORE_TOPAZ = createBandaged3x3({
-  id: 'ore-topaz',
-  name: 'ore topaz',
+  id: 'topaz-ore',
+  name: 'topaz ore',
   category: 'bandaged',
-  defaultWorkspaceName: 'my ore topaz',
+  defaultWorkspaceName: 'my topaz ore',
   background: '#fdf6e3',
   thumbnailSequence: "F' U' R'",
   heroSequence: "R U F' U' R'",
@@ -125,10 +125,10 @@ export const ORE_TOPAZ = createBandaged3x3({
 });
 
 export const ORE_AMETHYST = createBandaged3x3({
-  id: 'ore-amethyst',
-  name: 'ore amethyst',
+  id: 'amethyst-ore',
+  name: 'amethyst ore',
   category: 'bandaged',
-  defaultWorkspaceName: 'my ore amethyst',
+  defaultWorkspaceName: 'my amethyst ore',
   background: '#fdf6e3',
   thumbnailSequence: 'R U F',
   heroSequence: 'R U F R',
@@ -136,10 +136,10 @@ export const ORE_AMETHYST = createBandaged3x3({
 });
 
 export const ORE_SAPPHIRE = createBandaged3x3({
-  id: 'ore-sapphire',
-  name: 'ore sapphire',
+  id: 'sapphire-ore',
+  name: 'sapphire ore',
   category: 'bandaged',
-  defaultWorkspaceName: 'my ore sapphire',
+  defaultWorkspaceName: 'my sapphire ore',
   background: '#fdf6e3',
   thumbnailSequence: "R' U' R",
   heroSequence: "R' U' R F U'",
@@ -147,10 +147,10 @@ export const ORE_SAPPHIRE = createBandaged3x3({
 });
 
 export const ORE_RUBY = createBandaged3x3({
-  id: 'ore-ruby',
-  name: 'ore ruby',
+  id: 'ruby-ore',
+  name: 'ruby ore',
   category: 'bandaged',
-  defaultWorkspaceName: 'my ore ruby',
+  defaultWorkspaceName: 'my ruby ore',
   background: '#fdf6e3',
   thumbnailSequence: "F U F'",
   heroSequence: "R' U' R F U'",
@@ -158,10 +158,10 @@ export const ORE_RUBY = createBandaged3x3({
 });
 
 export const ORE_EMERALD = createBandaged3x3({
-  id: 'ore-emerald',
-  name: 'ore emerald',
+  id: 'emerald-ore',
+  name: 'emerald ore',
   category: 'bandaged',
-  defaultWorkspaceName: 'my ore emerald',
+  defaultWorkspaceName: 'my emerald ore',
   background: '#fdf6e3',
   thumbnailSequence: "R' U' R'",
   heroSequence: "R' U' R F' U",
@@ -169,10 +169,10 @@ export const ORE_EMERALD = createBandaged3x3({
 });
 
 export const ORE_COPPER = createBandaged3x3({
-  id: 'ore-copper',
-  name: 'ore copper',
+  id: 'copper-ore',
+  name: 'copper ore',
   category: 'bandaged',
-  defaultWorkspaceName: 'my ore copper',
+  defaultWorkspaceName: 'my copper ore',
   background: '#fdf6e3',
   thumbnailSequence: "F' U F'",
   heroSequence: "R U' R' F' U'",
@@ -180,10 +180,10 @@ export const ORE_COPPER = createBandaged3x3({
 });
 
 export const ORE_IRON = createBandaged3x3({
-  id: 'ore-iron',
-  name: 'ore iron',
+  id: 'iron-ore',
+  name: 'iron ore',
   category: 'bandaged',
-  defaultWorkspaceName: 'my ore iron',
+  defaultWorkspaceName: 'my iron ore',
   background: '#fdf6e3',
   thumbnailSequence: "U' F' U'",
   heroSequence: 'U F R U R',
@@ -191,10 +191,10 @@ export const ORE_IRON = createBandaged3x3({
 });
 
 export const ORE_COBALT = createBandaged3x3({
-  id: 'ore-cobalt',
-  name: 'ore cobalt',
+  id: 'cobalt-ore',
+  name: 'cobalt ore',
   category: 'bandaged',
-  defaultWorkspaceName: 'my ore cobalt',
+  defaultWorkspaceName: 'my cobalt ore',
   background: '#fdf6e3',
   thumbnailSequence: "R' F' U'",
   heroSequence: "R' U F U R",
@@ -202,10 +202,10 @@ export const ORE_COBALT = createBandaged3x3({
 });
 
 export const ORE_NICKEL = createBandaged3x3({
-  id: 'ore-nickel',
-  name: 'ore nickel',
+  id: 'nickel-ore',
+  name: 'nickel ore',
   category: 'bandaged',
-  defaultWorkspaceName: 'my ore nickel',
+  defaultWorkspaceName: 'my nickel ore',
   background: '#fdf6e3',
   thumbnailSequence: "U F' U'",
   heroSequence: "F' U' F R U'",
@@ -213,10 +213,10 @@ export const ORE_NICKEL = createBandaged3x3({
 });
 
 export const ORE_SILVER = createBandaged3x3({
-  id: 'ore-silver',
-  name: 'ore silver',
+  id: 'silver-ore',
+  name: 'silver ore',
   category: 'bandaged',
-  defaultWorkspaceName: 'my ore silver',
+  defaultWorkspaceName: 'my silver ore',
   background: '#fdf6e3',
   thumbnailSequence: 'F R U',
   heroSequence: "F' U' F U F",
@@ -224,10 +224,10 @@ export const ORE_SILVER = createBandaged3x3({
 });
 
 export const ORE_GOLD = createBandaged3x3({
-  id: 'ore-gold',
-  name: 'ore gold',
+  id: 'gold-ore',
+  name: 'gold ore',
   category: 'bandaged',
-  defaultWorkspaceName: 'my ore gold',
+  defaultWorkspaceName: 'my gold ore',
   background: '#fdf6e3',
   thumbnailSequence: "F' U' F",
   heroSequence: "F R' F' R' F",
@@ -235,10 +235,10 @@ export const ORE_GOLD = createBandaged3x3({
 });
 
 export const ORE_PLATINUM = createBandaged3x3({
-  id: 'ore-platinum',
-  name: 'ore platinum',
+  id: 'platinum-ore',
+  name: 'platinum ore',
   category: 'bandaged',
-  defaultWorkspaceName: 'my ore platinum',
+  defaultWorkspaceName: 'my platinum ore',
   background: '#fdf6e3',
   thumbnailSequence: "U F' U",
   heroSequence: "U F' U' F' R",
@@ -246,10 +246,10 @@ export const ORE_PLATINUM = createBandaged3x3({
 });
 
 export const ORE_TIN = createBandaged3x3({
-  id: 'ore-tin',
-  name: 'ore tin',
+  id: 'tin-ore',
+  name: 'tin ore',
   category: 'bandaged',
-  defaultWorkspaceName: 'my ore tin',
+  defaultWorkspaceName: 'my tin ore',
   background: '#fdf6e3',
   thumbnailSequence: "R U R'",
   heroSequence: "U F R' F' R'",

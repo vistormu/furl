@@ -226,7 +226,7 @@ async function puzzlesAndSetup(page: Page, url: string) {
   assert.deepEqual(await named('cuboids'), ['2×2×3', '2×3×4', '3×3×2', '3×3×4', '3×4×5']);
   assert.deepEqual(await named('3x3x3 modifications'), ['mixup 3×3×3', 'super 3×3×3']);
   const ORES = ['amethyst', 'cobalt', 'coal', 'copper', 'diamond', 'emerald', 'gold', 'iron', 'nickel', 'obsidian', 'opal', 'platinum', 'quartz', 'ruby', 'sapphire', 'silver', 'tin', 'topaz'];
-  assert.deepEqual(await named('bandaged'), ['mondrian cube', ...ORES.sort().map(o => `ore ${o}`), 'pocket cube']);
+  assert.deepEqual(await named('bandaged'), ['mondrian cube', 'pocket cube', ...ORES.map(o => `${o} ore`)].sort((a, b) => a.localeCompare(b, undefined, {numeric: true})));
   assert.equal(await tiles.first().locator('.thumb-well').count(), 1);
   assert.equal(await tiles.locator('.thumb-well img').count(), await tiles.count(), 'every puzzle has a rendered thumbnail');
   assert.ok(await tiles.locator('.thumb-well img').evaluateAll(imgs => imgs.every(img => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0)), 'puzzle thumbnails decode cleanly');

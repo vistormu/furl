@@ -615,7 +615,7 @@ describe('mondrian cube', () => {
 });
 
 describe('bandaged catalog and ore cubes', () => {
-  const ores = BANDAGED_3X3_CATALOG.filter(p => p.definition.id.startsWith('ore-'));
+  const ores = BANDAGED_3X3_CATALOG.filter(p => p.definition.id.endsWith('-ore'));
 
   test('all 20 presets are registered in the bandaged category', () => {
     expect(BANDAGED_3X3_CATALOG).toHaveLength(20);
@@ -642,24 +642,24 @@ describe('bandaged catalog and ore cubes', () => {
   const BASE = ['DBL', 'DL', 'BL', 'L', 'DB', 'D', 'B'];
   const TOP = ['U', 'UB', 'UBL', 'UL'];
   const EXPECTED: Record<string, string[][]> = {
-    'ore-coal': [],
-    'ore-opal': [['DFR', 'FR', 'UFR']],
-    'ore-obsidian': [['BR', 'DBR', 'UBR'], ['DFL', 'FL', 'UFL']],
-    'ore-quartz': [TOP, ['DFR', 'FR', 'UFR']],
-    'ore-diamond': [['DFR', 'FR'], ['UBR', 'UR'], ['UF', 'UFL']],
-    'ore-topaz': [TOP, ['DFR', 'FR'], ['UBR', 'UR'], ['UF', 'UFL']],
-    'ore-amethyst': [['DFR', 'FR', 'UFR'], ['DBR', 'DR'], ['DF', 'DFL'], ['UBR', 'UR'], ['UF', 'UFL']],
-    'ore-sapphire': [['DFR', 'FR', 'UFR'], ['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DR', 'R']],
-    'ore-ruby': [['DFR', 'FR', 'UFR'], ['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DR', 'R'], ['U', 'UB']],
-    'ore-emerald': [['DFR', 'FR', 'UFR'], ['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DR', 'R'], ['U', 'UB'], ['UBL', 'UL']],
-    'ore-copper': [['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DR', 'R'], ['UBR', 'UR'], ['UF', 'UFL']],
-    'ore-iron': [['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DFR', 'FR'], ['DR', 'R']],
-    'ore-cobalt': [['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DFR', 'FR'], ['DR', 'R'], ['U', 'UB']],
-    'ore-nickel': [['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DFR', 'FR'], ['DR', 'R'], ['U', 'UB'], ['UBL', 'UL']],
-    'ore-silver': [['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DFR', 'FR'], ['DR', 'R'], ['UBR', 'UR'], ['UF', 'UFL']],
-    'ore-gold': [['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DFR', 'FR'], ['DR', 'R'], ['U', 'UB'], ['UBL', 'UL'], ['UBR', 'UR']],
-    'ore-platinum': [TOP, ['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DFR', 'FR'], ['DR', 'R']],
-    'ore-tin': [['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DFR', 'FR'], ['DR', 'R'], ['U', 'UF'], ['UB', 'UBL'], ['UBR', 'UR'], ['UFL', 'UL']],
+    'coal-ore': [],
+    'opal-ore': [['DFR', 'FR', 'UFR']],
+    'obsidian-ore': [['BR', 'DBR', 'UBR'], ['DFL', 'FL', 'UFL']],
+    'quartz-ore': [TOP, ['DFR', 'FR', 'UFR']],
+    'diamond-ore': [['DFR', 'FR'], ['UBR', 'UR'], ['UF', 'UFL']],
+    'topaz-ore': [TOP, ['DFR', 'FR'], ['UBR', 'UR'], ['UF', 'UFL']],
+    'amethyst-ore': [['DFR', 'FR', 'UFR'], ['DBR', 'DR'], ['DF', 'DFL'], ['UBR', 'UR'], ['UF', 'UFL']],
+    'sapphire-ore': [['DFR', 'FR', 'UFR'], ['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DR', 'R']],
+    'ruby-ore': [['DFR', 'FR', 'UFR'], ['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DR', 'R'], ['U', 'UB']],
+    'emerald-ore': [['DFR', 'FR', 'UFR'], ['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DR', 'R'], ['U', 'UB'], ['UBL', 'UL']],
+    'copper-ore': [['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DR', 'R'], ['UBR', 'UR'], ['UF', 'UFL']],
+    'iron-ore': [['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DFR', 'FR'], ['DR', 'R']],
+    'cobalt-ore': [['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DFR', 'FR'], ['DR', 'R'], ['U', 'UB']],
+    'nickel-ore': [['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DFR', 'FR'], ['DR', 'R'], ['U', 'UB'], ['UBL', 'UL']],
+    'silver-ore': [['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DFR', 'FR'], ['DR', 'R'], ['UBR', 'UR'], ['UF', 'UFL']],
+    'gold-ore': [['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DFR', 'FR'], ['DR', 'R'], ['U', 'UB'], ['UBL', 'UL'], ['UBR', 'UR']],
+    'platinum-ore': [TOP, ['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DFR', 'FR'], ['DR', 'R']],
+    'tin-ore': [['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DFR', 'FR'], ['DR', 'R'], ['U', 'UF'], ['UB', 'UBL'], ['UBR', 'UR'], ['UFL', 'UL']],
   };
   const partition = (blocks: readonly (readonly string[])[]) => blocks.map(b => b.map(f => resolveCubie(f).id as string).sort().join()).sort();
 
