@@ -858,25 +858,62 @@ export default async function site(page: Page, url: string, errors: string[], se
   assert.deepEqual(errors, []);
 }
 
-/** 0065: legacy localStorage labels move into the synced workspace record and leave localStorage. */
+/** 0065: labels live in the synced record; legacy localStorage labels fill an empty record after sync and never overwrite one. */
 async function syncedStickerLabels(page: Page, url: string, wsPath: string, server: Server) {
   const id = wsPath.split('/').filter(Boolean).at(-1)!;
-  const synced = async () => (await serverWorkspaces(server)).find(w => w.id === id)?.workspace?.stickerLabels ?? null;
-  await go(page, url, 'collection');
-  await page.evaluate(id => localStorage.setItem('furl:sticker-labels:' + id, JSON.stringify({'UFR/U': 'legacy'})), id);
+  const app = new App(page, url);
+  const legacyKey = 'furl:sticker-labels:' + id;
+  const record = async () => (await serverWorkspaces(server)).find(w => w.id === id)!.workspace;
+  const synced = async () => (await record()).stickerLabels ?? null;
+  const putLabels = async (labels?: Record<string, string>) => {
+    const {stickerLabels: _, ...rest} = await record();
+    await furlOp(server, ['put', 'workspaces', id, '-'], JSON.stringify(labels ? {...rest, stickerLabels: labels} : rest));
+  };
+  const legacy = () => page.evaluate(key => localStorage.getItem(key), legacyKey);
+  const label = page.getByRole('textbox', {name: 'Sticker label', exact: true});
+  const reload = async (legacyLabels?: Record<string, string>) => {
+    if (legacyLabels) await page.evaluate(([key, value]) => localStorage.setItem(key!, value!), [legacyKey, JSON.stringify(legacyLabels)]);
+    await page.reload(NAV);
+    await ready(page);
+  };
+  /** the label the loaded workspace shows for `sticker` */
+  const shown = async (sticker: string, expected: string, what: string) => {
+    await until(what, async () => {
+      assert.equal(await app.pickCubeSticker(), sticker);
+      return label.inputValue();
+    }, v => v === expected);
+  };
+  const nudge = () => page.evaluate(() => dispatchEvent(new Event('focus')));
+  await putLabels();
   await go(page, url, wsPath.slice(1));
-  await until('legacy labels synced', synced, labels => labels?.['UFR/U'] === 'legacy', 15000);
-  assert.equal(await page.evaluate(id => localStorage.getItem('furl:sticker-labels:' + id), id), null, 'the legacy key is gone');
-  // a label written on another device is kept: the record is not re-migrated on the next mount
-  const row = (await serverWorkspaces(server)).find(w => w.id === id)!.workspace;
-  await furlOp(server, ['put', 'workspaces', id, '-'], JSON.stringify({...row, stickerLabels: {'UFR/U': 'remote'}}));
-  await page.reload(NAV);
-  await ready(page);
-  await page.evaluate(() => dispatchEvent(new Event('focus')));
-  await until('the synced record wins over nothing left to migrate', synced, labels => labels?.['UFR/U'] === 'remote');
-  // clearing every label drops the field
-  await furlOp(server, ['put', 'workspaces', id, '-'], JSON.stringify({...row, stickerLabels: {}}));
-  await until('labels cleared', synced, labels => labels === null);
+  const sticker = await app.pickCubeSticker();
+
+  // an empty record takes the legacy labels once synced; the legacy key goes after the server confirms them
+  await reload({[sticker]: 'legacy'});
+  await until('legacy labels synced', synced, labels => labels?.[sticker] === 'legacy', 15000);
+  await until('legacy key removed once confirmed', async () => { await nudge(); return legacy(); }, v => v === null, 15000);
+  await reload();
+  await shown(sticker, 'legacy', 'migrated label shown after reload');
+
+  // a stale legacy copy never overwrites a label the server already has
+  await putLabels({[sticker]: 'remote'});
+  await reload({[sticker]: 'stale'});
+  await shown(sticker, 'remote', 'server label shown over the stale legacy copy');
+  await until('stale legacy key dropped', async () => { await nudge(); return legacy(); }, v => v === null, 15000);
+  assert.deepEqual(await synced(), {[sticker]: 'remote'});
+
+  // a label set on another device appears in the open workspace after sync
+  await putLabels({[sticker]: 'other'});
+  await nudge();
+  await until('remote edit reaches the open workspace', async () => { await nudge(); return label.inputValue(); }, v => v === 'other', 15000);
+
+  // an edit survives an immediate reload, then syncs; clearing it drops the field
+  await label.fill('typed');
+  await reload();
+  await shown(sticker, 'typed', 'edit kept across an immediate reload');
+  await until('edit synced', synced, labels => labels?.[sticker] === 'typed', 15000);
+  await label.fill('');
+  await until('labels cleared', synced, labels => labels === null, 15000);
 }
 
 /** 0063: the palette preset in /settings recolours the sticker strip, banners and cubes, persists and syncs. */

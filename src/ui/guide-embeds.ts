@@ -93,6 +93,10 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
   const collapseViewers: (() => void)[] = [];
   const cleanup: (() => void)[] = [];
   const {puzzle, workspace} = ctx;
+  // a new palette preset redraws the stills in place; live wells repaint themselves, and cursors stay where they are
+  const stopPalette = D.onPaletteChanged(() => {
+    for (const e of byWell.values()) if (!e.live && e.still) { e.still = null; snapshot(e); }
+  });
 
   const prefix = (e: Embed) => e.sequence.moves.slice(0, e.cursor);
   const shown = (e: Embed) => puzzle!.applyMoves(e.sequence.start, prefix(e));
@@ -525,6 +529,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
   return () => {
     near?.disconnect();
     seen?.disconnect();
+    stopPalette();
     collapseViewers.forEach(collapse => collapse());
     cleanup.forEach(fn => fn());
     snapshotter.dispose();

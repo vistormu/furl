@@ -10,6 +10,7 @@ import {Store} from '../../server/store';
 import {createServer} from '../../server/index';
 import {categoryTone, CATEGORY_TONES} from '../../src/ui/pages.ts';
 import {storageFixture} from './storage-fixture';
+import {bindWorkspaces, getWorkspace, migrateLegacyStickerLabels, putStickerLabels, putWorkspace} from '../../src/storage/workspaces';
 
 afterEach(() => { D.setActivePalette('classic'); });
 
@@ -105,7 +106,10 @@ test('workspace sticker labels decode sorted, drop empties and reject bad input'
   expect(Object.entries(decodeSyncedWorkspace(w).stickerLabels!)).toEqual([['a/U', 'α'], ['b/R', 'β']]);
   expect('stickerLabels' in decodeSyncedWorkspace(workspace({'a/U': ''}))).toBe(false);
   expect('stickerLabels' in decodeSyncedWorkspace(workspace())).toBe(false);
-  assert.throws(() => decodeSyncedWorkspace(workspace({'a/U': 'x'.repeat(33)})), /invalid sticker label/);
+  expect(decodeSyncedWorkspace(workspace({'a/U': 'x'.repeat(256)})).stickerLabels!['a/U']!.length).toBe(256);
+  assert.throws(() => decodeSyncedWorkspace(workspace({'a/U': 'x'.repeat(257)})), /invalid sticker label/);
+  for (const id of ['', 'no-slash', 'a/b/c', 'a b/U', 'a/toolong'])
+    assert.throws(() => decodeSyncedWorkspace(workspace({[id]: 'x'})), /invalid sticker label/, id);
   assert.throws(() => decodeSyncedWorkspace({...workspace(), stickerLabels: {'a/U': 3}}), /invalid sticker label/);
   assert.throws(() => decodeSyncedWorkspace({...workspace(), stickerLabels: []}), /invalid object/);
   const many = Object.fromEntries(Array.from({length: 513}, (_, i) => [`p${i}/U`, 'x']));
@@ -154,6 +158,73 @@ test('two devices share the palette preset and sticker labels through /api/sync'
   } finally {
     a.close();
     b.close();
+    await server.stop(true);
+    fixture.restore();
+  }
+});
+
+test('sticker label maps reject prototype keys instead of dropping or applying them', () => {
+  for (const key of ['__proto__', 'constructor', 'prototype']) {
+    const raw = JSON.parse(`{"id":"${crypto.randomUUID()}","puzzleId":"3x3x3","name":"w","background":"#e7f0fb","defaultView":"iso-ufr","primitives":[],"libraryKey":"3x3x3","stickerLabels":{"${key}":"x","a/U":"α"}}`);
+    raw.libraryKey = `3x3x3:${raw.id}`;
+    assert.throws(() => decodeSyncedWorkspace(raw), /invalid sticker label/, key);
+  }
+  const polluted = JSON.parse('{"__proto__": {"polluted": "yes"}}');
+  assert.throws(() => decodeSyncedWorkspace({...workspace(), stickerLabels: polluted}));
+  expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+});
+
+test('settings saves keep the latest labels; label writes touch only labels; fill never overwrites', async () => {
+  const fixture = storageFixture();
+  const client = await new StorageClient('labels-merge', '', false).open();
+  try {
+    bindWorkspaces(client);
+    const w = workspace();
+    await client.writeWorkspace(w.id, w);
+    const stale = getWorkspace(w.id)!; // a settings page opened before the label edit
+    await putStickerLabels(w.id, {'a/U': 'α'});
+    await putWorkspace({...stale, name: 'renamed'});
+    expect(client.workspaceSnapshot[0]).toMatchObject({name: 'renamed', stickerLabels: {'a/U': 'α'}});
+    await putStickerLabels(w.id, {'a/U': 'β'}, true);
+    expect(client.workspaceSnapshot[0]?.stickerLabels).toEqual({'a/U': 'α'});
+    await putStickerLabels(w.id, undefined);
+    expect(client.workspaceSnapshot[0]).toEqual({...w, name: 'renamed'});
+  } finally {
+    client.close();
+    fixture.restore();
+  }
+});
+
+test('legacy labels migrate only after sync, never over a server label, and leave once confirmed', async () => {
+  const fixture = storageFixture();
+  const server = createServer('dist', {dbPath: ':memory:'});
+  const remote = workspace({'a/U': 'remote'}), bare = workspace();
+  const store = new Map<string, string>([
+    [`furl:sticker-labels:${remote.id}`, JSON.stringify({'a/U': 'stale'})],
+    [`furl:sticker-labels:${bare.id}`, JSON.stringify({'b/R': 'legacy'})],
+  ]);
+  const local = {getItem: (k: string) => store.get(k) ?? null, removeItem: (k: string) => void store.delete(k)};
+  const seed = await new StorageClient('labels-seed', server.url.origin, false).open();
+  const client = await new StorageClient('labels-device', server.url.origin, false).open();
+  try {
+    await seed.writeWorkspace(remote.id, remote);
+    await seed.writeWorkspace(bare.id, bare);
+    await seed.sync();
+    bindWorkspaces(client);
+    await client.sync();
+    await migrateLegacyStickerLabels(client, local);
+    expect(client.workspaceSnapshot.find(x => x.id === remote.id)?.stickerLabels).toEqual({'a/U': 'remote'});
+    expect(store.has(`furl:sticker-labels:${remote.id}`)).toBe(false); // the confirmed server label wins
+    expect(client.workspaceSnapshot.find(x => x.id === bare.id)?.stickerLabels).toEqual({'b/R': 'legacy'});
+    expect(store.has(`furl:sticker-labels:${bare.id}`)).toBe(true); // kept until the server confirms the write
+    await client.sync();
+    await migrateLegacyStickerLabels(client, local);
+    expect(store.size).toBe(0);
+    await seed.sync();
+    expect(seed.workspaceSnapshot.find(x => x.id === bare.id)?.stickerLabels).toEqual({'b/R': 'legacy'});
+  } finally {
+    seed.close();
+    client.close();
     await server.stop(true);
     fixture.restore();
   }

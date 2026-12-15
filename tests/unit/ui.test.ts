@@ -10,7 +10,8 @@ import {
   referenceAlias,
   escapeHtml,
 } from "../../src/ui/helpers.ts";
-import { clearLegacyStickerLabels, readLegacyStickerLabels, stickerLabelsOnMount } from "../../src/ui/workspace.ts";
+import { stickerLabelsOnMount } from "../../src/ui/workspace.ts";
+import { clearLegacyStickerLabels, readLegacyStickerLabels } from "../../src/storage/workspaces.ts";
 import { createBanner } from "../../src/ui/undo.ts";
 import type { SequenceErrorCode } from "../../src/domain/index.ts";
 import type { Entry } from "../../src/storage/index.ts";
@@ -166,35 +167,31 @@ describe("generic notice banner", () => {
   });
 });
 
-describe("sticker label migration", () => {
+describe("legacy sticker labels", () => {
   const memory = (entries: Record<string, string> = {}) => {
     const m = new Map<string, string>(Object.entries(entries));
     return {getItem: (k: string) => m.get(k) ?? null, removeItem: (k: string) => void m.delete(k), m};
   };
-  test("legacy localStorage labels move into a record that has none", () => {
-    const s = memory({"furl:sticker-labels:w1": JSON.stringify({"b/R": "β", "a/U": "α", "c/L": ""})});
-    expect(stickerLabelsOnMount({id: "w1"}, s)).toEqual({labels: {"a/U": "α", "b/R": "β"}, migrate: true});
+  test("the synced record wins; legacy labels only show while it has none", () => {
+    const s = memory({"furl:sticker-labels:w1": JSON.stringify({"b/R": "β", "a/U": "α"})});
+    expect(stickerLabelsOnMount({id: "w1"}, s)).toEqual({labels: {"b/R": "β", "a/U": "α"}, fromRecord: false});
+    expect(stickerLabelsOnMount({id: "w1", stickerLabels: {"a/U": "new"}}, s)).toEqual({labels: {"a/U": "new"}, fromRecord: true});
+    expect(stickerLabelsOnMount({id: "w2"}, s)).toEqual({labels: undefined, fromRecord: false});
     clearLegacyStickerLabels("w1", s);
     expect(s.m.size).toBe(0);
-    expect(stickerLabelsOnMount({id: "w1"}, s)).toEqual({labels: undefined, migrate: false});
   });
-  test("the synced record wins over legacy labels", () => {
-    const s = memory({"furl:sticker-labels:w1": JSON.stringify({"a/U": "old"})});
-    expect(stickerLabelsOnMount({id: "w1", stickerLabels: {"a/U": "new"}}, s)).toEqual({labels: {"a/U": "new"}, migrate: false});
+  test("legacy text is kept losslessly; only labels that fit unchanged may migrate", () => {
+    const long = "x".repeat(300);
+    expect(readLegacyStickerLabels("w", {getItem: () => JSON.stringify({"a/U": "α", "b/R": "β"})})).toEqual({labels: {"a/U": "α", "b/R": "β"}, exact: true});
+    expect(readLegacyStickerLabels("w", {getItem: () => JSON.stringify({"a/U": long})})).toEqual({labels: {"a/U": long}, exact: false});
+    expect(readLegacyStickerLabels("w", {getItem: () => JSON.stringify({"a/U": "α", "b/R": 3})})).toEqual({labels: {"a/U": "α"}, exact: false});
+    expect(readLegacyStickerLabels("w", {getItem: () => '{"__proto__": "x", "a/U": "α"}'})).toEqual({labels: {"a/U": "α"}, exact: false});
   });
-  test("labels never leak between workspaces", () => {
-    const s = memory({"furl:sticker-labels:w1": JSON.stringify({"a/U": "α"})});
-    expect(readLegacyStickerLabels("w2", s)).toBeUndefined();
-  });
-  test("corrupt, empty or unreadable storage has nothing to migrate", () => {
+  test("corrupt, empty or unreadable storage has nothing to show", () => {
     expect(readLegacyStickerLabels("w1", {getItem: () => "{nope"})).toBeUndefined();
     expect(readLegacyStickerLabels("w1", {getItem: () => "[1]"})).toBeUndefined();
     expect(readLegacyStickerLabels("w1", {getItem: () => JSON.stringify({"a/U": ""})})).toBeUndefined();
     expect(readLegacyStickerLabels("w1", {getItem: () => { throw new Error("denied"); }})).toBeUndefined();
-    expect(() => clearLegacyStickerLabels("w1", {getItem: () => null, removeItem: () => { throw new Error("denied"); }})).not.toThrow();
-  });
-  test("over-long legacy labels are clipped to the synced limit", () => {
-    const labels = readLegacyStickerLabels("w1", {getItem: () => JSON.stringify({"a/U": "x".repeat(50), "b/R": 3})});
-    expect(labels).toEqual({"a/U": "x".repeat(32)});
+    expect(() => clearLegacyStickerLabels("w1", {removeItem: () => { throw new Error("denied"); }})).not.toThrow();
   });
 });

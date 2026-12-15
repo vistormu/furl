@@ -10,6 +10,7 @@ import type {FlatFrame, FlatSlot} from './flat.ts';
 import {itemsToSvg, projector} from './overlay.ts';
 import {centerUp, clampProgress, normalOf, type Pose} from './poses.ts';
 import {paintStickerColors} from './sticker-colors.ts';
+import {onPaletteChanged} from '../domain/palette.ts';
 
 const BODY_COLOR = 0x1a1a2e;
 const GRID_COLOR = 0x1a1a2e;
@@ -129,6 +130,9 @@ export class PuzzleSceneRenderer {
   private height = 1;
   private frame = 0;
   private disposed = false;
+  /** this renderer's workspace overrides; a new global palette preset repaints every other face live */
+  private stickerOverrides?: StickerColors;
+  private readonly stopPalette = onPaletteChanged(() => this.setStickerColors(this.stickerOverrides));
   private animation: {start: number; duration: number; move: Move; from: PuzzleState; done: (completed: boolean) => void} | null = null;
   private pointer: {id: number; x: number; y: number; lastX: number; lastY: number; dragged: boolean} | null = null;
   private readonly cleanup: (() => void)[] = [];
@@ -165,6 +169,7 @@ export class PuzzleSceneRenderer {
     this.solvedOutline = built.solvedOutline;
     this.stickerOutline = built.stickerOutline;
     // always paint: the active palette preset can recolor faces the workspace did not customize
+    this.stickerOverrides = options.stickerColors;
     paintStickerColors(this.pieces.values(), spec.defaultStickerColors, BODY_COLOR, options.stickerColors);
 
     this.listen(this.canvas, 'pointerdown', e => this.onPointerDown(e as PointerEvent));
@@ -221,6 +226,8 @@ export class PuzzleSceneRenderer {
   setPlaying(playing: boolean): void { this.playing = playing; this.invalidate(); }
 
   setStickerColors(colors?: StickerColors): void {
+    if (this.disposed) return;
+    this.stickerOverrides = colors;
     paintStickerColors(this.pieces.values(), this.spec.defaultStickerColors, BODY_COLOR, colors);
     this.invalidate();
   }
@@ -630,6 +637,7 @@ export class PuzzleSceneRenderer {
     if (this.disposed) return;
     this.endAnimation(false);
     this.disposed = true;
+    this.stopPalette();
     if (this.frame) cancelAnimationFrame(this.frame);
     this.flatListener = null;
     this.resizeObserver?.disconnect();

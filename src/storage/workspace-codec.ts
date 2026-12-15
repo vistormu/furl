@@ -36,15 +36,21 @@ export type WorkspaceSnapshot = {
 
 const HEX = /^#[0-9a-f]{6}$/i;
 export const MAX_STICKER_LABELS = 512;
-export const MAX_STICKER_LABEL_LENGTH = 32;
+export const MAX_STICKER_LABEL_LENGTH = 256;
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+/** `<piece id>/<face>`: no whitespace, one slash */
+const STICKER_ID = /^[^\s/]{1,60}\/[^\s/]{1,3}$/;
 
-/** Sticker labels in a stable key order with empty labels dropped; undefined when none remain. */
+/** Sticker labels in a stable key order with empty labels dropped; undefined when none remain. Reads own data properties only. */
 export function normalizeStickerLabels(raw: unknown): Record<string, string> | undefined {
-  const entries = Object.entries(object(raw));
-  if (entries.length > MAX_STICKER_LABELS) throw new Error('too many sticker labels');
+  const source = object(raw);
+  const ids = Object.keys(source);
+  if (ids.length > MAX_STICKER_LABELS) throw new Error('too many sticker labels');
   const labels: Record<string, string> = {};
-  for (const [id, label] of entries.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
-    if (!id.length || id.length > 64 || typeof label !== 'string' || label.length > MAX_STICKER_LABEL_LENGTH)
+  for (const id of ids.sort()) {
+    const property = Object.getOwnPropertyDescriptor(source, id);
+    const label: unknown = property && 'value' in property ? property.value : undefined;
+    if (FORBIDDEN_KEYS.has(id) || !STICKER_ID.test(id) || typeof label !== 'string' || label.length > MAX_STICKER_LABEL_LENGTH)
       throw new Error('invalid sticker label');
     if (label) labels[id] = label;
   }

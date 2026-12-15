@@ -1,7 +1,7 @@
 import {decodeEntry, decodeOperation, decodeReceipt, decodeSnapshot, canonical, uuid, puzzleKey, type Entry, type Operation, type Receipt, type Draft, type RecordValue} from './codec';
 import {decide, validate, incomingDraft} from './domain';
 import {asSyncOp, decodeSyncOp, decodeSyncResponse} from './sync-codec';
-import {decodeWorkspaceSnapshot, type SyncedWorkspace, type WorkspaceRecord} from './workspace-codec';
+import {decodeSyncedWorkspace, decodeWorkspaceSnapshot, type SyncedWorkspace, type WorkspaceRecord} from './workspace-codec';
 import {legacyWorkspaceEnvelope, mergeRows, readLegacyWorkspaces, removeLegacyWorkspaceEnvelope, workspaceDelete, workspaceProjection, workspacePut, workspaceSeeds, type WorkspaceOutgoing} from './workspace-state';
 import {publishWorkspaces} from './workspaces';
 import {decodeGuide, decodeGuideDraft, decodeGuideRows, type GuideDraft, type GuideRecord, type GuideRow} from './guide-codec';
@@ -40,6 +40,24 @@ function deleteAssetsOf(state: StoredState, guideIds: ReadonlySet<string>): Guid
   return doomed;
 }
 const versionKey = (versions: ReadonlyMap<string, string>) => [...versions].map(([id, v]) => `${id}:${v}`).join('|');
+
+/**
+ * How a workspace put treats sticker labels, resolved inside the local transaction against the latest visible row:
+ * `keepLabels` writes every other field and keeps the stored labels, `onlyLabels` writes the labels onto the stored row,
+ * `fillLabels` does the same only while the stored row has no labels.
+ */
+export type WorkspaceMerge = 'keepLabels' | 'onlyLabels' | 'fillLabels';
+
+function mergeWorkspace(workspace: SyncedWorkspace, current: SyncedWorkspace | undefined, merge: WorkspaceMerge): SyncedWorkspace | null {
+  const withLabels = (base: SyncedWorkspace, labels: SyncedWorkspace['stickerLabels']) => {
+    const {stickerLabels: _, ...rest} = base;
+    return decodeSyncedWorkspace(labels ? {...rest, stickerLabels:labels} : rest, false);
+  };
+  if (merge === 'keepLabels') return withLabels(workspace, current?.stickerLabels);
+  if (!current || (merge === 'fillLabels' && current.stickerLabels)) return null;
+  const next = withLabels(current, workspace.stickerLabels);
+  return canonical(next) === canonical(current) ? null : next;
+}
 
 export const SYNC_BATCH_BYTES = 8 * 1024 * 1024;
 /** The longest prefix of `ops` whose JSON fits `budget` bytes, and never less than one op. */
@@ -382,8 +400,8 @@ export class StorageClient {
   }
 
   async writeWorkspace(id: string, workspace?: SyncedWorkspace, index?: number, migrateBareKey = false, restoreGuides: readonly GuideRecord[] = [],
-      deletedGuides?: GuideRecord[], restoreAssets: readonly GuideAsset[] = [], deletedAssets?: GuideAsset[]) {
-    const outgoing = workspace ? workspacePut(workspace) : workspaceDelete(id);
+      deletedGuides?: GuideRecord[], restoreAssets: readonly GuideAsset[] = [], deletedAssets?: GuideAsset[], merge?: WorkspaceMerge) {
+    let outgoing = workspace ? workspacePut(workspace) : workspaceDelete(id);
     decodeSyncOp(outgoing.operation);
     const restored = restoreGuides.map(g => decodeGuide(g));
     if (restored.some(g => g.workspaceId !== id)) throw new Error('guide belongs to another workspace');
@@ -391,6 +409,11 @@ export class StorageClient {
     if (restoredAssets.some(a => !restored.some(g => g.id === a.guideId))) throw new Error('asset belongs to another guide');
     return this.queued(state => {
       const visible = workspaceProjection(state, workspaceOps(state.outbox));
+      if (workspace && merge) {
+        const merged = mergeWorkspace(workspace, visible.find(w => w.id === id), merge);
+        if (!merged) return false;
+        outgoing = workspacePut(merged);
+      }
       if (migrateBareKey && workspace && (state.migratedPuzzleKeys?.includes(workspace.puzzleId)
           || visible.some(w => w.libraryKey === workspace.puzzleId))) return false;
       const order = visible.map(w => w.id);
@@ -417,6 +440,11 @@ export class StorageClient {
       }
       return true;
     }, !workspace || restored.length > 0);
+  }
+
+  /** The server-confirmed row of a workspace, without pending local operations. */
+  async confirmedWorkspace(id: string) {
+    return (await this.readState()).workspaces.find(row => row.id === id)?.workspace ?? null;
   }
 
   /** Confirmed live guides with pending operations applied, plus device-local drafts. */

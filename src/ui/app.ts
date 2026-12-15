@@ -2,7 +2,7 @@ import {mountAgentsPanel} from '../agent/panel.ts';
 import {startAgentBridge} from '../agent/bridge.ts';
 import furlCubeSvg from '../assets/furl-cube.svg?raw';
 import furlWordmarkSvg from '../assets/furl-wordmark.svg?raw';
-import {StorageClient, bindWorkspaces, bindGuides, ensureLegacyWorkspaces, getWorkspace, getGuide, onGuidesChanged, onWorkspacesChanged} from '../storage/index.ts';
+import {StorageClient, bindWorkspaces, bindGuides, ensureLegacyWorkspaces, migrateLegacyStickerLabels, getWorkspace, getGuide, onGuidesChanged, onWorkspacesChanged} from '../storage/index.ts';
 import * as D from '../domain/index.ts';
 import {NAV_ICONS} from './icons.ts';
 import {version} from '../../package.json';
@@ -302,6 +302,8 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
   });
   storage.onSynced = () => {
     void ensureLegacyWorkspaces(storage).catch(() => banner.error('local workspace save failed'));
+    // only after a sync: the authoritative record decides whether legacy localStorage labels may fill it
+    void migrateLegacyStickerLabels(storage).catch(() => banner.error('local workspace save failed'));
   };
   await ensureLegacyWorkspaces(storage);
   await startAgentBridge(storage);
