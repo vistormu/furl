@@ -59,6 +59,11 @@ function mergeWorkspace(workspace: SyncedWorkspace, current: SyncedWorkspace | u
   return canonical(next) === canonical(current) ? null : next;
 }
 
+/** Everything one workspace's default-view change rewrites: the workspace, its sequences and guides, and their recovery drafts. */
+export type WorkspaceViewBundle = {workspace: SyncedWorkspace; entries: Entry[]; guides: GuideRecord[]; draft: Draft | null; guideDrafts: GuideDraft[]};
+export type ViewTransform = (before: WorkspaceViewBundle) => {ok: true; after: WorkspaceViewBundle} | {ok: false; reason: string};
+class ViewChangeError extends Error {}
+
 export const SYNC_BATCH_BYTES = 8 * 1024 * 1024;
 /** The longest prefix of `ops` whose JSON fits `budget` bytes, and never less than one op. */
 export function syncBatch<T>(ops: readonly T[], budget: number): T[] {
@@ -90,6 +95,48 @@ const sequenceView = (state: StoredState): LocalState => {
   const {version, deviceId, revision, records, outbox, draft, activeId, resetEpoch, serverEpoch} = state;
   return {version, deviceId, revision, records, outbox:sequenceOps(outbox), draft, activeId, resetEpoch, serverEpoch};
 };
+
+/** The committed (visible) data of one workspace as a view change sees it, or undefined when the workspace is gone. */
+function viewBundle(state: StoredState, id: string): WorkspaceViewBundle | undefined {
+  const workspace = workspaceProjection(state, workspaceOps(state.outbox)).find(w => w.id === id);
+  if (!workspace) return undefined;
+  const key = workspace.libraryKey;
+  return structuredClone({
+    workspace,
+    entries: projection(sequenceView(state)).library.filter(e => e.puzzle === key),
+    guides: guideProjection(state.guides, guideOps(state.outbox)).filter(g => g.workspaceId === id),
+    draft: state.draft && state.draft.entry.puzzle === key ? state.draft : null,
+    guideDrafts: state.guideDrafts.filter(d => d.workspaceId === id),
+  });
+}
+
+/**
+ * Queues `next` over what the workspace has now, inside the caller's transaction: only rows that changed are put, rows deleted
+ * meanwhile stay deleted, sticker labels and the active sequence are left alone. Throws when a put is refused.
+ */
+function applyViewBundle(state: StoredState, next: WorkspaceViewBundle) {
+  const current = viewBundle(state, next.workspace.id);
+  if (!current) throw new ViewChangeError('the workspace no longer exists');
+  state.outbox.push(workspacePut(mergeWorkspace(next.workspace, current.workspace, 'keepLabels')!));
+  for (const entry of next.entries) {
+    const now = current.entries.find(e => e.id === entry.id);
+    if (!now || canonical(now) === canonical(entry)) continue;
+    const operation: Operation = {version:1, id:crypto.randomUUID(), deviceId:state.deviceId, kind:'put', entry:decodeEntry(entry)};
+    const decision = decide(projection(sequenceView(state)).library, operation);
+    if (!decision.accepted) throw new ViewChangeError(decision.reason);
+    state.outbox.push({operation, status:'pending'});
+  }
+  for (const guide of next.guides) {
+    const now = current.guides.find(g => g.id === guide.id);
+    if (now && now.body !== guide.body) state.outbox.push(guidePut(decodeGuide({...guide, updatedAt:Math.max(Date.now(), now.updatedAt + 1)})));
+  }
+  if (next.draft && state.draft?.entry.id === next.draft.entry.id) {
+    decodeEntry(next.draft.entry, true);
+    state.draft = next.draft;
+  }
+  for (const draft of next.guideDrafts)
+    if (state.guideDrafts.some(d => d.id === draft.id)) state.guideDrafts = state.guideDrafts.map(d => d.id === draft.id ? decodeGuideDraft(draft) : d);
+}
 
 function validateState(state: StoredState) {
   if (state.version !== 1) throw new Error('unsupported local version');
@@ -440,6 +487,33 @@ export class StorageClient {
       }
       return true;
     }, !workspace || restored.length > 0);
+  }
+
+  /**
+   * Rewrites a workspace for a new default view in one local transaction: `transform` sees the committed workspace, sequences,
+   * guides and recovery drafts and returns their new versions, and all of them are queued together or none are. Resolves with
+   * the committed data from before (for an undo) and after, or the reason the transform refused.
+   */
+  async transformWorkspaceView(id: string, transform: ViewTransform): Promise<{ok: true; before: WorkspaceViewBundle; after: WorkspaceViewBundle} | {ok: false; reason: string}> {
+    try {
+      const outcome = await this.queued(state => {
+        const before = viewBundle(state, id);
+        if (!before) throw new ViewChangeError('the workspace no longer exists');
+        const result = transform(structuredClone(before));
+        if (!result.ok) throw new ViewChangeError(result.reason);
+        applyViewBundle(state, result.after);
+        return {before, after:result.after};
+      }, true);
+      return {ok:true, ...outcome};
+    } catch (error) {
+      if (error instanceof ViewChangeError) return {ok:false, reason:error.message};
+      throw error;
+    }
+  }
+
+  /** The undo of `transformWorkspaceView`: queues `before` back in one local transaction. */
+  async restoreWorkspaceView(before: WorkspaceViewBundle) {
+    await this.queued(state => { applyViewBundle(state, before); return true; }, true);
   }
 
   /** The server-confirmed row of a workspace, without pending local operations. */

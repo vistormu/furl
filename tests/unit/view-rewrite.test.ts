@@ -1,13 +1,17 @@
 import {describe, expect, test} from 'bun:test';
 import {
-  buildCatalog, compileLibrary, composerSource, getPuzzle, POCKET_CUBE, resolveWorkspaceMoves, rewriteEntryForView, rewriteGuideEmbedsForView,
-  rewritePrimitivesForView, rewriteSequenceForView, validateMoves, type Move, type Primitive, type PuzzleDefinition,
+  buildCatalog, compileLibrary, composerSource, getPuzzle, POCKET_CUBE, resolveWorkspaceMoves, rewriteEntryForView as entryResult, rewriteGuideEmbedsForView as guideResult,
+  rewritePrimitivesForView as primitivesResult, rewriteSequenceForView as sequenceResult, validateMoves, type Move, type RewriteFailure, type Primitive, type PuzzleDefinition,
 } from '../../src/domain/index.ts';
 
 const CUBE = getPuzzle('3x3x3')!;
 const POCKET = POCKET_CUBE.definition;
 const UFR = 'iso-ufr', UBR = 'iso-ubr';
-const rewrite = (p: PuzzleDefinition, from: string, to: string, text: string, primitives: readonly Primitive[] = p.defaultPrimitives) => rewriteSequenceForView(p, primitives, from, to, text);
+const must = <T extends {ok: boolean}>(r: T | RewriteFailure): T => { if (!r.ok) throw new Error((r as RewriteFailure).reason); return r as T; };
+const rewrite = (p: PuzzleDefinition, from: string, to: string, text: string, primitives: readonly Primitive[] = p.defaultPrimitives) => must(sequenceResult(p, primitives, from, to, text) as {ok: true; text: string}).text;
+const rewritePrimitivesForView = (...args: Parameters<typeof primitivesResult>) => must(primitivesResult(...args) as {ok: true; primitives: Primitive[]}).primitives;
+const rewriteEntryForView = (...args: Parameters<typeof entryResult>) => must(entryResult(...args) as {ok: true; entry: any}).entry;
+const rewriteGuideEmbedsForView = (...args: Parameters<typeof guideResult>) => must(guideResult(...args) as {ok: true; body: string}).body;
 // the Pocket Cube names its UFR corner view `front`
 const ufr = (p: PuzzleDefinition) => p.defaultView;
 
@@ -111,9 +115,32 @@ describe('rewriteSequenceForView', () => {
     expect(physical(CUBE, next, UBR, 'R U')).toEqual(physical(CUBE, primitives, UFR, 'R U'));
   });
 
-  test('a removed target primitive falls back to the puzzle name', () => {
-    const primitives = CUBE.defaultPrimitives.filter(p => p.symbol !== 'F');
-    expect(rewrite(CUBE, UFR, UBR, 'R', primitives)).toBe('F');
+  test('refuses instead of writing a wrong move when the target primitive is gone or reassigned', () => {
+    const removed = CUBE.defaultPrimitives.filter(p => p.symbol !== 'F');
+    const gone = sequenceResult(CUBE, removed, UFR, UBR, 'R');
+    expect(gone.ok).toBe(false);
+    expect((gone as RewriteFailure).reason).toContain('R');
+    const reassigned = CUBE.defaultPrimitives.map(p => p.symbol === 'F' ? {symbol: 'F', move: 'U'} : p);
+    expect(sequenceResult(CUBE, reassigned, UFR, UBR, 'R').ok).toBe(false);
+    // text that never needs the missing primitive still rewrites
+    expect(sequenceResult(CUBE, removed, UFR, UBR, 'U D').ok).toBe(true);
+    expect(entryResult(CUBE, removed, UFR, UBR, {expression: 'R', bindings: []}).ok).toBe(false);
+    expect(guideResult(CUBE, removed, UFR, UBR, '# T\n\n```player\nR\n```\n').ok).toBe(false);
+  });
+
+  test('refuses a custom primitive that would have to turn backwards', () => {
+    const primitives: Primitive[] = [...CUBE.defaultPrimitives, {symbol: 'Q', move: 'M'}];
+    const result = primitivesResult(CUBE, primitives, UFR, UBR);
+    expect(result.ok).toBe(false);
+    expect((result as RewriteFailure).reason).toContain('Q');
+    expect(sequenceResult(CUBE, primitives, UFR, UBR, 'R U').ok).toBe(false);
+  });
+
+  test('cancelling a spaced inverse mark keeps the whitespace', () => {
+    // M becomes S' in UBR, so a following inverse mark cancels it
+    expect(rewrite(CUBE, UFR, UBR, "M '")).toBe('S ');
+    expect(rewrite(CUBE, UFR, UBR, "M\t' U")).toBe('S\t U');
+    expect(rewrite(CUBE, UFR, UBR, 'M')).toBe("S'");
   });
 });
 
@@ -140,6 +167,14 @@ describe('rewriteGuideEmbedsForView', () => {
       '- item', '', '  ```result', '  [F, U]', '  ---', '  L2', '  ```', '', '::scratchpad', '', '~~~player extra', '$a = F', '$a L', '~~~', '', '    ```player', '    R', '',
     ].join('\n'));
     expect(rewriteGuideEmbedsForView(CUBE, CUBE.defaultPrimitives, UBR, UFR, out)).toBe(body);
+  });
+
+  test('a literal player fence inside another fence is code, not an embed, even with an identical body', () => {
+    const f = '```';
+    const build = (move: string) => ['# T', '', '````text', f + 'player', 'R U', f, '````', '', '~~~md', f + 'player', 'R U', f, '~~~', '', '- item', '', '  ````text', '  ' + f + 'player', '  R U', '  ' + f, '  ````', '', '  ' + f + 'player', '  ' + move, '  ' + f, '', f + 'player', move, f, ''].join('\n');
+    // only the two real embeds change; the three identical literal bodies inside text and md fences stay
+    expect(rewriteGuideEmbedsForView(CUBE, CUBE.defaultPrimitives, UFR, UBR, build('R U'))).toBe(build('F U'));
+    expect(rewriteGuideEmbedsForView(CUBE, CUBE.defaultPrimitives, UBR, UFR, build('F U'))).toBe(build('R U'));
   });
 
   test('keeps CRLF line endings and an unchanged view', () => {
