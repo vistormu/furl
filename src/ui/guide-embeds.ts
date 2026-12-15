@@ -9,7 +9,7 @@ import type {CameraStep} from '../renderer/index.ts';
 import {dpadHtml} from './dpad.ts';
 import {highlightFurl} from './guide-editor.ts';
 import {diagnosticTitle, escapeHtml as esc} from './helpers.ts';
-import {bindSequenceActions, paintTurnStrip, sequenceActionsHtml} from './sequence-controls.ts';
+import {bindSequenceActions, mountSpeedDropdown, paintTurnStrip, sequenceActionsHtml} from './sequence-controls.ts';
 import {createSnapshotter, overlayImage, type Snapshot} from './thumbs.ts';
 
 /** total WebGL contexts a guide may hold: the shared offscreen snapshot renderer plus the live wells */
@@ -207,11 +207,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
         <button type="button" class="icon" data-action="next" aria-label="Next turn">${ICONS.next}</button>
         <button type="button" class="icon" data-action="end" aria-label="Go to end">${ICONS.end}</button>
         <output aria-label="Playback step">00/00</output>
-        <div class="speed-control">
-          <button type="button" class="speed-btn" aria-label="Playback speed" aria-haspopup="listbox" aria-expanded="false"><span class="speed-val">1×</span><span aria-hidden="true">▾</span></button>
-          <div class="speed-menu" role="listbox" aria-label="Playback speed options" hidden><div class="speed-menu-list">${
-            D.PLAYBACK_SPEEDS.map((s, k) => `<button type="button" role="option" data-speed-index="${k}" aria-selected="false">${s}×</button>`).join('')}</div></div>
-        </div>
+        <button type="button" class="speed-btn" aria-label="Playback speed"></button>
         <span class="spacer"></span>
         <div class="embed-tools">
           ${sequenceActionsHtml(puzzle!)}
@@ -239,8 +235,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
         for (const b of [...transport, analyticsButton]) b.disabled = !valid;
         analyticsButton.setAttribute('aria-pressed', String(e.analytics));
         actions.paint({...sequence.transform, valid});
-        el('.speed-val').textContent = `${D.PLAYBACK_SPEEDS[e.speed]}×`;
-        viewer.querySelectorAll<HTMLElement>('[data-speed-index]').forEach(o => o.setAttribute('aria-selected', String(Number(o.dataset.speedIndex) === e.speed)));
+        speed.value = String(e.speed);
       },
     };
     const stop = () => { e.token++; e.playing = false; };
@@ -329,25 +324,9 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
       else refresh(e);
       e.paint();
     });
-    const menu = el('.speed-menu'), btn = el('.speed-btn');
-    const closeMenu = () => { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
-    btn.addEventListener('click', ev => {
-      ev.stopPropagation();
-      menu.hidden = !menu.hidden;
-      btn.setAttribute('aria-expanded', String(!menu.hidden));
-    });
-    viewer.querySelectorAll<HTMLButtonElement>('[data-speed-index]').forEach(o => o.addEventListener('click', ev => {
-      ev.stopPropagation();
-      e.speed = Number(o.dataset.speedIndex);
-      closeMenu();
-      btn.focus();
-      e.paint();
-    }));
-    const outside = (ev: Event) => { if (!menu.hidden && !el('.speed-control').contains(ev.target as Node)) closeMenu(); };
-    const escape = (ev: KeyboardEvent) => { if (ev.key === 'Escape' && !menu.hidden) { closeMenu(); btn.focus(); } };
-    document.addEventListener('click', outside);
-    document.addEventListener('keydown', escape);
-    cleanup.push(() => { document.removeEventListener('click', outside); document.removeEventListener('keydown', escape); });
+    const speed = mountSpeedDropdown(el<HTMLButtonElement>('.speed-btn'));
+    speed.onchange = () => { e.speed = Number(speed.value); e.paint(); };
+    cleanup.push(speed.dispose);
 
     e.paint();
     byWell.set(well, e);

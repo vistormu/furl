@@ -24,7 +24,7 @@ export type Palette = {
 const WESTERN: Readonly<Record<StickerFace, Hue>> = {U: 'yellow', D: 'white', F: 'blue', B: 'green', R: 'red', L: 'orange'};
 const JAPANESE: Readonly<Record<StickerFace, Hue>> = {U: 'white', D: 'blue', F: 'red', B: 'orange', R: 'green', L: 'yellow'};
 
-const CLASSIC_HUES: Record<Hue, string> = {white: '#f4f4f4', yellow: '#f2c200', blue: '#2457d6', green: '#1e9e4a', red: '#d8342c', orange: '#f08a00'};
+const CLASSIC_HUES: Record<Hue, string> = {white: '#F4F4F4', yellow: '#F2C200', blue: '#2457D6', green: '#1E9E4A', red: '#D8342C', orange: '#F08A00'};
 const CLASSIC_BANNERS: Record<BannerTone, string> = {
   navy: '#1b2a5c', blue: '#2457d6', green: '#1e9e4a', orange: '#f08a00', burnt: '#e0701a', scratch: '#b35400', red: '#c22e27',
 };
@@ -37,18 +37,18 @@ function palette(id: PaletteId, label: string, hues: Record<Hue, string>, scheme
 
 export const PALETTES: Readonly<Record<PaletteId, Palette>> = Object.freeze({
   classic: palette('classic', 'classic', CLASSIC_HUES, WESTERN, CLASSIC_BANNERS),
-  furl: palette('furl', 'furl', {white: '#fbf6e8', yellow: '#ffc928', blue: '#1f3d99', green: '#11915a', red: '#c4122f', orange: '#d9601a'}, WESTERN, {
-    navy: '#14214a', blue: '#1f3d99', green: '#0d7a4b', orange: '#b04a0e', burnt: '#a8460f', scratch: '#9a3f0c', red: '#a50f28',
+  furl: palette('furl', 'furl', {white: '#F9F4EE', yellow: '#E9B143', blue: '#81A7D4', green: '#609A63', red: '#B64545', orange: '#E7894E'}, WESTERN, {
+    navy: '#3F5D82', blue: '#5479A2', green: '#4B7D4E', orange: '#B3602D', burnt: '#B3602D', scratch: '#9E5428', red: '#963535',
   }),
-  pastel: palette('pastel', 'pastel', {white: '#fdfbf5', yellow: '#fbe49a', blue: '#a7c4ee', green: '#a8dcb6', red: '#f2a5a2', orange: '#f8c595'}, WESTERN, {
-    navy: '#c9cfe8', blue: '#bcd3f2', green: '#c3e6cc', orange: '#f9d6b3', burnt: '#f6c9a6', scratch: '#f2bf9a', red: '#f4c0bd',
-  }, '#1a1a2e'),
-  'high-contrast': palette('high-contrast', 'high contrast', {white: '#ffffff', yellow: '#f0e442', blue: '#0072b2', green: '#009e73', red: '#d55e00', orange: '#cc79a7'}, WESTERN, {
-    navy: '#000000', blue: '#005a8c', green: '#00664a', orange: '#8a3d00', burnt: '#8a3d00', scratch: '#7a3600', red: '#a3300a',
+  pastel: palette('pastel', 'pastel', {white: '#FFFFFF', yellow: '#FFE652', blue: '#4BA3E3', green: '#4CD080', red: '#FF5E99', orange: '#FF9642'}, WESTERN, {
+    navy: '#2F6FA3', blue: '#337BB5', green: '#27874E', orange: '#BC5A0F', burnt: '#BC5A0F', scratch: '#AD5515', red: '#C4356B',
+  }),
+  'high-contrast': palette('high-contrast', 'high contrast', {white: '#FFFFFF', yellow: '#FFEE00', blue: '#0055FF', green: '#00D632', red: '#D90429', orange: '#FF6A00'}, WESTERN, {
+    navy: '#002E99', blue: '#0047D6', green: '#008A20', orange: '#C75000', burnt: '#C75000', scratch: '#AD4600', red: '#B80322',
   }),
   japanese: palette('japanese', 'japanese', CLASSIC_HUES, JAPANESE, CLASSIC_BANNERS),
-  retro: palette('retro', 'retro', {white: '#e8e0cc', yellow: '#d9b54a', blue: '#4a6a9a', green: '#5f8a5a', red: '#b04a3c', orange: '#c97c3a'}, WESTERN, {
-    navy: '#33395a', blue: '#405d88', green: '#4d6e48', orange: '#8f5427', burnt: '#8a4f24', scratch: '#7d4520', red: '#94392e',
+  retro: palette('retro', 'retro', {white: '#F5F5F0', yellow: '#E6B800', blue: '#003B8E', green: '#007A3D', red: '#A6121F', orange: '#D35400'}, WESTERN, {
+    navy: '#00265E', blue: '#003B8E', green: '#007A3D', orange: '#B34700', burnt: '#B34700', scratch: '#993D00', red: '#A6121F',
   }),
 });
 

@@ -1,3 +1,4 @@
+import {actionIcon} from '../ui/action-icon.ts';
 import {mountDropdown} from '../ui/dropdown.ts';
 import {activeBridge} from './bridge.ts';
 import {isVendor, snippet, VENDORS, VENDOR_ICONS, VENDOR_NAMES, type Vendor} from './vendors.ts';
@@ -16,7 +17,7 @@ const ACCESS_NAMES:Record<Access,string>={observe:'read',edit:'read and edit'};
 export function mountAgentsPanel(root:HTMLElement) {
   const section=document.createElement('section');section.className='box';section.ariaLabel='agent connections';
   section.innerHTML=`<h2>agents</h2><div class="box-body">
-    <div class="field-row agent-create"><label class="field-label" for="agent-vendor">agent</label><button class="select" id="agent-vendor"></button><label class="field-label" for="agent-access">access</label><button class="select" id="agent-access"></button><button type="button">create</button></div>
+    <div class="field-row agent-create"><label class="field-label" for="agent-vendor">agent</label><button class="select" id="agent-vendor"></button><label class="field-label" for="agent-access">access</label><button class="select" id="agent-access"></button><button type="button">${actionIcon('add')}create</button></div>
     <p aria-live="polite"></p><div class="agent-created"></div><div class="agent-connections"></div></div>`;
   root.append(section);
   const bridge=activeBridge, vendorSelect=mountDropdown(section.querySelector<HTMLButtonElement>('#agent-vendor')!, VENDORS.map(v => ({value:v,label:VENDOR_NAMES[v]}))), access=mountDropdown(section.querySelector<HTMLButtonElement>('#agent-access')!, [{value:'observe',label:'read'},{value:'edit',label:'read and edit'}]), create=section.querySelector<HTMLButtonElement>('.agent-create > button')!;

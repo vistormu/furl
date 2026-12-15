@@ -1,6 +1,7 @@
 // The global cube palette: the `/settings` box that picks a preset, and the CSS tokens that carry it to banners and the sticker strip.
 import * as D from '../domain/index.ts';
 import {SETTINGS_ID, type StorageClient} from '../storage/index.ts';
+import {faceSwatchesHtml, paintFaceSwatches} from './face-swatches.ts';
 import {mountDropdown} from './dropdown.ts';
 
 /** Writes the active preset's sticker and banner tokens onto `target` (the document root by default). */
@@ -18,12 +19,6 @@ export function bindPalette(storage: StorageClient) {
   return D.onPaletteChanged(() => applyPaletteCss());
 }
 
-/** One swatch per face, lettered so the preview does not rely on colour alone. */
-function previewHtml(palette: D.Palette) {
-  return D.STICKER_FACES.map(face =>
-    `<span class="palette-swatch" data-face="${face}" style="background:${palette.faces[face]}"><span>${face}</span></span>`).join('');
-}
-
 export function mountPaletteBox(root: HTMLElement, storage: StorageClient) {
   const section = document.createElement('section');
   section.className = 'box palette-box';
@@ -32,16 +27,19 @@ export function mountPaletteBox(root: HTMLElement, storage: StorageClient) {
     <div class="field-row palette-row">
       <label class="field-label" for="palette-select">preset</label>
       <button id="palette-select"></button>
-      <span class="palette-preview" role="img" data-testid="palette-preview"></span>
+      </div>
+    <div class="field-row sticker-row">
+      <span class="field-label">stickers</span>
+      <span class="face-swatches" role="img" data-testid="palette-preview">${faceSwatchesHtml()}</span>
     </div></div>`;
   root.append(section);
-  const preview = section.querySelector<HTMLElement>('.palette-preview')!;
+  const preview = section.querySelector<HTMLElement>('.face-swatches')!;
   const select = mountDropdown(section.querySelector<HTMLButtonElement>('#palette-select')!,
     D.PALETTE_IDS.map(id => ({value: id, label: D.PALETTES[id].label})));
   const show = () => {
     const palette = D.activePalette();
     select.value = palette.id;
-    preview.innerHTML = previewHtml(palette);
+    paintFaceSwatches(preview, face => palette.faces[face]);
     preview.setAttribute('aria-label', `${palette.label} palette: ${D.STICKER_FACES.map(f => `${f} ${palette.faces[f]}`).join(', ')}`);
   };
   select.onchange = () => {

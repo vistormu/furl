@@ -1,4 +1,5 @@
-import {bindSequenceActions, paintTurnStrip, sequenceActionsHtml} from "./sequence-controls.ts";
+import {actionIcon} from "./action-icon.ts";
+import {bindSequenceActions, mountSpeedDropdown, paintTurnStrip, sequenceActionsHtml} from "./sequence-controls.ts";
 import {patchWorkspace, registerAgentView} from "../agent/bridge.ts";
 import * as D from "../domain/index.ts";
 import {blockedMoveMessage} from "../domain/puzzles.ts";
@@ -194,8 +195,8 @@ async function mountWorkspaceParts(
           <div class="simplified turns" aria-label="Transformed turns" data-testid="simplified-turns" hidden></div>
         </div>
         <div class="library" hidden>
-          <div class="list-well" role="table" aria-label="Sequence library"></div>
-          <button type="button" class="primary" data-action="new">new sequence</button>
+          <div class="list-well table-well" role="table" aria-label="Sequence library"></div>
+          <button type="button" class="primary" data-action="new">${actionIcon("add")}new sequence</button>
         </div>
       </div>
     </section>
@@ -212,12 +213,7 @@ async function mountWorkspaceParts(
           <button type="button" class="icon" data-action="next" aria-label="Next turn">${TRANSPORT_ICONS.next}</button>
           <button type="button" class="icon" data-action="end" aria-label="Go to end">${TRANSPORT_ICONS.end}</button>
           <output aria-label="Playback step" data-testid="step-counter">00/00</output>
-          <div class="speed-control">
-            <button type="button" class="speed-btn" aria-label="Playback speed" aria-haspopup="listbox" aria-expanded="false"><span class="speed-val">1×</span><span aria-hidden="true">▾</span></button>
-            <div class="speed-menu" role="listbox" aria-label="Playback speed options" hidden>
-              <div class="speed-menu-list">${D.PLAYBACK_SPEEDS.map((s, i) => `<button type="button" role="option" data-speed-index="${i}" aria-selected="${i === state.speedIndex}">${s}×</button>`).join("")}</div>
-            </div>
-          </div>
+          <button type="button" class="speed-btn" aria-label="Playback speed"></button>
           <span class="spacer"></span>
           <span class="sticker-swatch" data-testid="piece-swatches" role="img" aria-label="No sticker selected"></span>
           <input id="piece-label" aria-label="Sticker label" autocomplete="off" maxlength="${MAX_STICKER_LABEL_LENGTH}" disabled />
@@ -236,9 +232,9 @@ async function mountWorkspaceParts(
     root.querySelector<T>(s)!;
   const editor = el<HTMLTextAreaElement>("textarea"),
     popup = el(".completion"),
-    popupList = el(".completion-list"),
-    speedBtn = el<HTMLButtonElement>(".speed-btn"),
-    speedMenu = el(".speed-menu");
+    popupList = el(".completion-list");
+  const speed = mountSpeedDropdown(el<HTMLButtonElement>(".speed-btn"));
+  disposers.push(speed.dispose);
   const current = (): Tab | undefined => tabs.find((t) => t.entry.id === active);
 
   function updateBreadcrumb() {
@@ -516,16 +512,6 @@ async function mountWorkspaceParts(
     stopAndPaint();
   }
 
-  function updateSpeedUI() {
-    el(".speed-val").textContent = `${D.PLAYBACK_SPEEDS[state.speedIndex]}×`;
-    speedMenu.querySelectorAll<HTMLButtonElement>("[data-speed-index]").forEach((opt) => {
-      opt.setAttribute(
-        "aria-selected",
-        String(Number(opt.dataset.speedIndex) === state.speedIndex),
-      );
-    });
-  }
-
   function paint() {
     const hasTransform = inverse || mirror !== null || simplify !== null;
     if (state.cursor !== lastCursor) direction = state.cursor > lastCursor ? 1 : -1;
@@ -559,7 +545,7 @@ async function mountWorkspaceParts(
     el('[data-action="play"]').ariaLabel = state.playing ? "Pause" : "Play";
     el("output").textContent =
       `${String(state.cursor).padStart(2, "0")}/${String(state.length).padStart(2, "0")}`;
-    updateSpeedUI();
+    speed.value = String(state.speedIndex);
     updateBreadcrumb();
   }
 
@@ -782,7 +768,7 @@ async function mountWorkspaceParts(
   function renderLibrary() {
     const well = el(".list-well");
     well.innerHTML =
-      '<div class="library-head" role="row"><span role="columnheader">name</span><span role="columnheader">notation</span></div>';
+      '<div class="library-head table-head" role="row"><span role="columnheader">name</span><span role="columnheader">notation</span></div>';
     const rejected = local.outbox
       .filter((o) => o.status === "rejected" && o.operation.kind === "put")
       .map((o) => (o.operation.kind === "put" ? o.operation.entry : null))
@@ -806,7 +792,7 @@ async function mountWorkspaceParts(
 
     for (const e of rows) {
       const row = document.createElement("div");
-      row.className = "library-row";
+      row.className = "library-row table-row";
       row.dataset.entryId = e.id;
       row.classList.toggle("is-selected", e.id === selectedLibraryId);
       row.setAttribute("aria-selected", String(e.id === selectedLibraryId));
@@ -863,9 +849,9 @@ async function mountWorkspaceParts(
       };
       const del = document.createElement("button");
       del.type = "button";
-      del.className = "row-delete";
-      del.textContent = "delete";
-      del.ariaLabel = `Delete ${e.name ?? "sequence"}`;
+      del.className = "row-remove";
+      del.textContent = "×";
+      del.ariaLabel = `delete ${e.name ?? "New sequence"}`;
       del.onclick = (event) => {
         event.stopPropagation();
         void deleteSequence(e).catch((err) => {
@@ -1173,40 +1159,12 @@ async function mountWorkspaceParts(
   });
   disposers.push(sequenceActions.dispose);
 
-  function closeSpeedMenu() {
-    speedMenu.hidden = true;
-    speedBtn.setAttribute("aria-expanded", "false");
-  }
-
-  speedBtn.onclick = (e) => {
-    e.stopPropagation();
-    const opening = speedMenu.hidden;
-    speedMenu.hidden = !opening;
-    speedBtn.setAttribute("aria-expanded", String(opening));
+  speed.onchange = () => {
+    const playing = state.playing;
+    state = D.setSpeed(state, Number(speed.value));
+    stopAndPaint();
+    if (playing) void run();
   };
-
-  speedMenu.querySelectorAll<HTMLButtonElement>("[data-speed-index]").forEach((opt) => {
-    opt.onclick = (e) => {
-      e.stopPropagation();
-      const playing = state.playing;
-      state = D.setSpeed(state, Number(opt.dataset.speedIndex));
-      closeSpeedMenu();
-      stopAndPaint();
-      if (playing) void run();
-    };
-  });
-
-  listen("click", (e) => {
-    if (!speedMenu.hidden && !el(".speed-control").contains(e.target as Node))
-      closeSpeedMenu();
-  });
-
-  listen("keydown", (e) => {
-    if (e.key === "Escape" && !speedMenu.hidden) {
-      closeSpeedMenu();
-      speedBtn.focus();
-    }
-  });
 
   listenWindow("focus", () => void refresh().catch(fail));
   const poll = setInterval(() => void refresh().catch(fail), 1500);

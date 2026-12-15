@@ -1,19 +1,34 @@
 export type DropdownChoice = {value: string; label: string};
+type DropdownOptions = {
+  menuClass?: string;
+  menuLabel?: string;
+  alignEnd?: boolean;
+  triggerLabel?: (choice: DropdownChoice) => string;
+};
 let nextId = 0;
 
 /** A labelled button with an anchored, keyboard navigable single-choice list. */
-export function mountDropdown(button: HTMLButtonElement, choices: readonly DropdownChoice[]) {
+export function mountDropdown(
+  button: HTMLButtonElement,
+  choices: readonly DropdownChoice[],
+  {menuClass = '', menuLabel, alignEnd = false, triggerLabel = choice => choice.label}: DropdownOptions = {},
+) {
   const control = document.createElement('span');
-  control.className = 'dropdown';
+  control.className = alignEnd ? 'dropdown dropdown-end' : 'dropdown';
   button.before(control);
   control.append(button);
   button.type = 'button';
   button.classList.add('select');
   const label = document.createElement('span'), caret = document.createElement('span');
+  label.className = 'dropdown-value';
+  caret.className = 'dropdown-caret';
   caret.textContent = '▾'; caret.setAttribute('aria-hidden', 'true');
   button.replaceChildren(label, caret);
   const menu = document.createElement('div');
-  menu.className = 'dropdown-menu'; menu.hidden = true;
+  menu.className = `dropdown-menu ${menuClass}`.trim(); menu.hidden = true;
+  const list = document.createElement('div');
+  list.className = 'dropdown-list';
+  menu.append(list);
   menu.id = `dropdown-${++nextId}`;
   menu.setAttribute('role', 'listbox');
   const associatedLabels = [...(button.labels ?? [])];
@@ -25,7 +40,7 @@ export function mountDropdown(button: HTMLButtonElement, choices: readonly Dropd
     label.id = `${menu.id}-value`;
     button.setAttribute('aria-labelledby', [...labelIds, label.id].join(' '));
     menu.setAttribute('aria-label', associatedLabels.map(element => element.textContent?.trim()).join(' ') + ' options');
-  } else menu.setAttribute('aria-label', button.getAttribute('aria-label') ?? 'options');
+  } else menu.setAttribute('aria-label', menuLabel ?? button.getAttribute('aria-label') ?? 'options');
   button.setAttribute('aria-haspopup', 'listbox');
   button.setAttribute('aria-controls', menu.id);
   button.setAttribute('aria-expanded', 'false');
@@ -36,7 +51,7 @@ export function mountDropdown(button: HTMLButtonElement, choices: readonly Dropd
     option.type = 'button'; option.tabIndex = -1;
     option.setAttribute('role', 'option'); option.dataset.value = choice.value;
     option.textContent = choice.label;
-    menu.append(option);
+    list.append(option);
     option.onclick = () => { if (!button.disabled) { api.value = choice.value; close(true); api.onchange?.(); } };
     return option;
   });
@@ -49,18 +64,13 @@ export function mountDropdown(button: HTMLButtonElement, choices: readonly Dropd
     if (disposed || button.disabled || !choices.length) return;
     active = Math.max(0, choices.findIndex(c => c.value === value));
     menu.hidden = false; button.setAttribute('aria-expanded', 'true');
-    control.classList.remove('dropdown-up');
-    const rect = button.getBoundingClientRect();
-    const below = window.innerHeight - rect.bottom;
-    const upward = below < Math.min(220, menu.scrollHeight) && rect.top > below;
-    control.classList.toggle('dropdown-up', upward);
-    menu.style.maxHeight = `${Math.max(28, Math.min(220, upward ? rect.top : below))}px`;
+    positionDropdown(control, menu);
     focusOption();
   }
   button.onclick = () => menu.hidden ? open() : close();
   const keydown = (event: KeyboardEvent) => {
-    if (event.key === 'Escape' && !menu.hidden) { event.preventDefault(); close(true); return; }
     if (!control.contains(event.target as Node)) return;
+    if (event.key === 'Escape' && !menu.hidden) { event.preventDefault(); close(true); return; }
     if (event.key === 'Tab') { close(); return; }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
@@ -80,7 +90,9 @@ export function mountDropdown(button: HTMLButtonElement, choices: readonly Dropd
     set value(next: string) {
       button.value = next;
       value = choices.some(c => c.value === next) ? next : '';
-      label.textContent = choices.find(c => c.value === value)?.label ?? '';
+      const choice = choices.find(c => c.value === value);
+      label.textContent = choice ? triggerLabel(choice) : '';
+      label.title = label.textContent;
       options.forEach((option, i) => option.setAttribute('aria-selected', String(choices[i]!.value === value)));
     },
     get disabled() { return button.disabled; },
@@ -95,4 +107,15 @@ export function mountDropdown(button: HTMLButtonElement, choices: readonly Dropd
   };
   api.value = value;
   return api;
+}
+
+export function positionDropdown(control: HTMLElement, menu: HTMLElement) {
+  const rect = control.getBoundingClientRect();
+  const room = control.classList.contains('dropdown-end') ? rect.right : document.documentElement.clientWidth - rect.left;
+  menu.style.setProperty('--dropdown-room', `${room - 8}px`);
+  const below = window.innerHeight - rect.bottom;
+  menu.style.maxHeight = '';
+  const upward = below < menu.scrollHeight + 4 && rect.top > below;
+  control.classList.toggle('dropdown-up', upward);
+  menu.style.maxHeight = `${Math.max(28, Math.min(220, (upward ? rect.top : below) - 4))}px`;
 }

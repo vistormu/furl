@@ -563,7 +563,7 @@ export default async function acceptance(page: Page, url: string, errors: string
 
   await section('13 deletion of a referenced sequence is blocked; cycles are ordinary errors', async () => {
     await app.openLibrary();
-    await app.row(A).getByRole('button', {name: `Delete ${A}`, exact: true}).click();
+    await app.row(A).getByRole('button', {name: `delete ${A}`, exact: true}).click();
     await until('blocked with the dependent named', () => page.locator('.notice-banner[data-kind="error"]').textContent(), t => !!t && t.includes(B));
     assert.equal(await app.row(A).count(), 1);
     await app.tab(A).evaluate(press);
@@ -577,7 +577,7 @@ export default async function acceptance(page: Page, url: string, errors: string
     await reset(app);
     await app.name(loose, 'D');
     await app.openLibrary();
-    await app.row(loose).getByRole('button', {name: `Delete ${loose}`, exact: true}).click();
+    await app.row(loose).getByRole('button', {name: `delete ${loose}`, exact: true}).click();
     await until('unreferenced entry deleted', () => app.row(loose).count(), n => n === 0);
   });
 
@@ -674,7 +674,7 @@ export default async function acceptance(page: Page, url: string, errors: string
       await remote.page.evaluate(() => window.dispatchEvent(new Event('focus')));
       await remote.openLibrary();
       await until('B sees target', () => remote.row(target).count(), n => n === 1);
-      await remote.row(target).getByRole('button', {name: `Delete ${target}`, exact: true}).click();
+      await remote.row(target).getByRole('button', {name: `delete ${target}`, exact: true}).click();
       await until('B deleted target', () => remote.row(target).count(), n => n === 0);
       // B's delete is delivered shortly after the click; A reconnects only once the server has applied it
       await until('target deleted on the server', async () => !(await serverEntry(server, target)), Boolean, 15000);
@@ -738,7 +738,7 @@ export default async function acceptance(page: Page, url: string, errors: string
       await until('B sees X', () => remote.row(x).count(), n => n === 1, 15000);
       await app.openLibrary();
       await page.context().setOffline(true);
-      await app.row(x).getByRole('button', {name: `Delete ${x}`, exact: true}).click();
+      await app.row(x).getByRole('button', {name: `delete ${x}`, exact: true}).click();
       await until('X gone locally', () => app.row(x).count(), n => n === 0);
       await remote.newSequence();
       await remote.link(x);

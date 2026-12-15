@@ -1,5 +1,7 @@
 import {dpadHtml} from './dpad.ts';
-import {mountDropdown} from './dropdown.ts';
+import {actionIcon} from './action-icon.ts';
+import {faceSwatchesHtml, paintFaceSwatches} from './face-swatches.ts';
+import {mountDropdown, positionDropdown} from './dropdown.ts';
 import * as D from '../domain/index.ts';
 import type {CameraStep} from '../renderer/index.ts';
 import {createWorkspace, deleteWorkspace, existingCategories, loadWorkspaces, normalizeCategory, putWorkspace, restoreWorkspace, type Workspace} from '../storage/index.ts';
@@ -37,17 +39,13 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
           <button type="button" class="color-trigger" aria-labelledby="bg-label" aria-haspopup="dialog" aria-expanded="false" aria-controls="workspace-picker" data-testid="color-trigger"><span class="swatch"></span><span class="caret" aria-hidden="true">▾</span></button>
           <span class="row-break" aria-hidden="true"></span>
           <label class="field-label view-label" for="ws-view"><span class="long">default view</span><span class="short">view</span></label>
-          <button id="ws-view" class="select grow-mobile"></button>
+          <button id="ws-view" class="grow-mobile"></button>
         </div>
         <div class="field-row sticker-row">
           <span class="field-label" id="sticker-label">stickers</span>
-          <div class="sticker-controls">
-            <div class="sticker-buttons" role="group" aria-labelledby="sticker-label">
-              ${D.STICKER_FACES.map(face => `<button type="button" class="color-trigger sticker-trigger" data-face="${face}" aria-label="${face} sticker color" aria-haspopup="dialog" aria-expanded="false" aria-controls="workspace-picker">${face}<span class="swatch"></span></button>`).join('')}
-            </div>
-          </div>
+          <div class="face-swatches" role="group" aria-labelledby="sticker-label">${faceSwatchesHtml('workspace-picker')}</div>
         </div>
-        <div class="field-row category-row"><label class="field-label" for="ws-category">category</label><div class="combo grow"><input id="ws-category" role="combobox" aria-expanded="false" aria-controls="ws-categories" aria-autocomplete="list" placeholder="uncategorized" autocomplete="off" maxlength="60" /><ul class="combo-list" id="ws-categories" role="listbox" hidden></ul></div></div>
+        <div class="field-row category-row"><label class="field-label" for="ws-category">category</label><div class="dropdown combo grow"><input id="ws-category" role="combobox" aria-expanded="false" aria-controls="ws-categories" aria-autocomplete="list" placeholder="uncategorized" autocomplete="off" maxlength="60" /><button type="button" class="dropdown-caret" tabindex="-1" aria-label="Show categories">▾</button><div class="dropdown-menu" hidden><ul class="dropdown-list" id="ws-categories" role="listbox" aria-label="Categories"></ul></div></div></div>
         <div class="picker" id="workspace-picker" role="dialog" aria-labelledby="picker-title" hidden>
           <div class="picker-head"><span id="picker-title">background color</span><button type="button" class="picker-close" aria-label="Close color picker">×</button></div>
           <div class="picker-body">
@@ -73,14 +71,14 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
           <div class="prim-play"><button type="button" class="icon play" aria-label="Play primitive">►</button><output class="readout" data-testid="primitive-readout"></output></div>
         </div>
         <div class="prim-table">
-          <div class="prim-tablewell">
-            <div class="prim-head" aria-hidden="true"><span>symbol</span><span>move</span></div>
+          <div class="prim-tablewell table-well">
+            <div class="prim-head table-head" aria-hidden="true"><span>symbol</span><span>move</span></div>
             <div class="prim-list" role="listbox" aria-label="Primitives"></div>
           </div>
           <div class="prim-add">
             <input class="symbol-input" aria-label="Primitive symbol" aria-describedby="prim-error" placeholder="symbol" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="8" />
-            <button class="select legal-move" aria-label="Legal move"></button>
-            <button type="button" class="add-btn"><span class="long">+ add</span><span class="short">+ add primitive</span></button>
+            <button class="legal-move" aria-label="Legal move"></button>
+            <button type="button" class="add-btn">${actionIcon('add')}<span class="long">add</span><span class="short">add primitive</span></button>
             <button type="button" class="cancel-btn" hidden>cancel</button>
             <span id="prim-error" class="prim-error" role="status" aria-live="polite"></span>
           </div>
@@ -96,15 +94,27 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   const faceColor = (face: D.StickerFace) => D.resolveStickerColor(face, defaultColor(face), draft.stickerColors);
   const categoryInput = q<HTMLInputElement>('#ws-category');
   const categoryList = q<HTMLUListElement>('#ws-categories');
+  const categoryMenu = q('.combo .dropdown-menu');
+  const categoryCaret = q<HTMLButtonElement>('.combo button');
   const known = existingCategories(loadWorkspaces());
   draft.category = normalizeCategory(draft.category);
   if (draft.category === undefined) delete draft.category;
   categoryInput.value = draft.category ?? '';
   let active = -1;
-  const closeCategories = () => { categoryList.hidden = true; categoryInput.setAttribute('aria-expanded', 'false'); active = -1; };
+  const closeCategories = () => {
+    categoryMenu.hidden = true;
+    categoryInput.setAttribute('aria-expanded', 'false');
+    categoryInput.removeAttribute('aria-activedescendant');
+    active = -1;
+  };
   const highlight = (index: number) => {
     active = index;
-    [...categoryList.children].forEach((li, i) => { li.classList.toggle('active', i === index); li.setAttribute('aria-selected', String(i === index)); });
+    [...categoryList.children].forEach((li, i) => li.setAttribute('aria-selected', String(i === index)));
+    const option = categoryList.children[index];
+    if (option) {
+      categoryInput.setAttribute('aria-activedescendant', option.id);
+      option.scrollIntoView({block: 'nearest'});
+    } else categoryInput.removeAttribute('aria-activedescendant');
   };
   const pickCategory = (name: string) => {
     categoryInput.value = name;
@@ -113,48 +123,58 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
     save();
     closeCategories();
   };
-  const openCategories = () => {
-    const typed = categoryInput.value.trim().toLowerCase();
+  const openCategories = (all = false) => {
+    const typed = all ? '' : categoryInput.value.trim().toLowerCase();
     const matches = known.filter(name => !typed || name.toLowerCase().includes(typed));
-    categoryList.replaceChildren(...matches.map(name => {
+    categoryList.replaceChildren(...matches.map((name, index) => {
       const li = document.createElement('li');
+      li.id = `ws-category-option-${index}`;
       li.setAttribute('role', 'option');
       li.textContent = name;
-      li.onmousedown = e => { e.preventDefault(); pickCategory(name); };
+      li.onmousedown = e => e.preventDefault();
+      li.onclick = () => pickCategory(name);
       return li;
     }));
-    active = -1;
-    categoryList.hidden = !matches.length;
+    highlight(-1);
+    categoryMenu.hidden = !matches.length;
     categoryInput.setAttribute('aria-expanded', String(matches.length > 0));
+    if (matches.length) positionDropdown(q('.combo'), categoryMenu);
   };
-  categoryInput.onfocus = openCategories;
+  categoryInput.onfocus = () => openCategories();
+  categoryCaret.onmousedown = event => event.preventDefault();
+  categoryCaret.onclick = () => {
+    const open = categoryMenu.hidden;
+    categoryInput.focus();
+    if (open) openCategories(true); else closeCategories();
+  };
   categoryInput.onblur = closeCategories;
   categoryInput.onkeydown = e => {
     const count = categoryList.children.length;
-    if (e.key === 'Escape') { if (!categoryList.hidden) { e.preventDefault(); e.stopPropagation(); closeCategories(); } return; }
+    if (e.key === 'Escape') { if (!categoryMenu.hidden) { e.preventDefault(); e.stopPropagation(); closeCategories(); } return; }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      if (categoryList.hidden) openCategories();
+      if (categoryMenu.hidden) openCategories(true);
       const n = categoryList.children.length;
-      if (n) highlight(e.key === 'ArrowDown' ? (active + 1) % n : (active - 1 + n) % n);
+      if (n) highlight(e.key === 'ArrowDown' ? (active + 1) % n : (active < 0 ? n - 1 : (active - 1 + n) % n));
       return;
     }
-    if (e.key === 'Enter' && !categoryList.hidden && active >= 0 && active < count) { e.preventDefault(); pickCategory(categoryList.children[active]!.textContent!); }
+    if (e.key === 'Enter' && !categoryMenu.hidden && active >= 0 && active < count) { e.preventDefault(); pickCategory(categoryList.children[active]!.textContent!); }
   };
   nameInput.value = draft.name;
   viewSelect.value = draft.defaultView;
 
   // ---- action row -------------------------------------------------------
   const actions = q('.action-row');
-  const button = (label: string, className = '') => {
+  const button = (label: string, className = '', icon?: Parameters<typeof actionIcon>[0]) => {
     const b = document.createElement('button');
     b.type = 'button';
-    b.textContent = label;
+    if (icon) b.innerHTML = actionIcon(icon) + label;
+    else b.textContent = label;
     if (className) b.className = className;
     return b;
   };
   if (!settings) {
-    const create = button('create workspace »', 'primary');
+    const create = button('create workspace »', 'primary', 'add');
     create.onclick = () => {
       draft.name = draft.name.trim() || puzzle.defaultWorkspaceName;
       const {id: _id, tabState: _tab, ...rest} = draft;
@@ -163,7 +183,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
     };
     actions.append(create);
   } else {
-    const reset = button('reset defaults');
+    const reset = button('reset defaults', '', 'reset');
     reset.onclick = () => {
       closePicker();
       const before = structuredClone(draft.primitives);
@@ -182,7 +202,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
         renderList();
       });
     };
-    const del = button('delete workspace', 'danger');
+    const del = button('delete workspace', 'danger', 'delete');
     del.onclick = () => {
       const removed = deleteWorkspace(draft.id);
       ctx.navigate('/collection');
@@ -221,7 +241,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   };
   applyBackground();
   const paintFaceButtons = () => {
-    for (const {face, button} of faceButtons) button.querySelector<HTMLElement>('.swatch')!.style.background = faceColor(face);
+    paintFaceSwatches(q('.face-swatches'), faceColor);
   };
   const setStickerColors = (colors: D.StickerColors | undefined) => {
     draft.stickerColors = colors;
@@ -276,7 +296,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
     for (const p of draft.primitives) {
       const legal = D.legalMove(puzzle, p.move);
       const row = document.createElement('div');
-      row.className = 'prim-row' + (!adding && p.symbol === selected ? ' is-selected' : '') + (isCustom(p) ? ' is-custom' : '');
+      row.className = 'prim-row table-row' + (!adding && p.symbol === selected ? ' is-selected' : '') + (isCustom(p) ? ' is-custom' : '');
       row.role = 'option';
       row.tabIndex = 0;
       row.dataset.symbol = p.symbol;
@@ -482,7 +502,9 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   document.addEventListener('keydown', onKey);
   window.addEventListener('resize', positionPicker);
 
+  const stopPalette = D.onPaletteChanged(paintFaceButtons);
   return () => {
+    stopPalette();
     viewSelect.dispose(); moveSelect.dispose();
     playing++;
     document.removeEventListener('keydown', onKey);

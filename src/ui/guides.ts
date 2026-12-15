@@ -1,3 +1,4 @@
+import {actionIcon} from './action-icon.ts';
 // `/guides/<id>`: one guide rendered straight on the page with `read` and `edit` folder tabs (no enclosing window).
 import DOMPurify from 'dompurify';
 import {Marked, type Tokens} from 'marked';
@@ -252,7 +253,7 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
     editor = mountGuideEditor({body, catalog, library: () => library, onChange: changed, upload});
     const actions = document.createElement('div');
     actions.className = 'guide-actions';
-    actions.innerHTML = '<button type="button" class="delete-guide" data-action="delete-guide">delete guide</button>';
+    actions.innerHTML = `<button type="button" class="delete-guide danger" data-action="delete-guide">${actionIcon('delete')}delete guide</button>`;
     actions.querySelector('button')!.addEventListener('click', remove);
     actions.prepend(editor.controls);
     panel.replaceChildren(editor.element, actions);
