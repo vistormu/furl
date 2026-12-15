@@ -100,7 +100,7 @@ export default async function offline(page: Page, url: string, errors: string[])
   const app = await new App(page, url).open();
   const guidesURL = new URL('/guides', url).href;
   await page.goto(guidesURL, NAV);
-  await app.button('+ new guide').click();
+  await app.button('new guide').click();
   const editor = page.getByRole('textbox', {name: 'Guide markdown'});
   const initial = '# Offline guide\n\nAvailable without a connection.';
   const edited = '# Edited offline\n\nSaved without a connection.';
