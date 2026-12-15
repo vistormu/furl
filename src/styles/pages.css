@@ -991,6 +991,7 @@ button.danger {
   background: transparent;
   color: var(--color-white);
 }
+.embed-header .embed-toggle:hover { opacity: .8; }
 .embed-header .embed-toggle:active:not(:disabled) { background: transparent; box-shadow: none; }
 .embed-header .embed-toggle:focus-visible { outline-color: var(--color-white); outline-offset: -2px; }
 .embed-toggle svg { width: 20px; height: 20px; }
@@ -1087,11 +1088,14 @@ button.danger {
 /* Iconizable actions in headers and rows stay flat in every interaction state. */
 .picker-head .picker-close,
 .picker-head .picker-close:active:not(:disabled),
-.agent-row button,
-.agent-row button:active:not(:disabled),
+.agent-row .agent-revoke,
+.agent-row .agent-revoke:active:not(:disabled),
 .prim-row :is(.row-edit, .row-remove):active:not(:disabled) {
   background: transparent;
   box-shadow: none;
   color: inherit;
 }
 .picker-head .picker-close:focus-visible { outline-color: var(--color-white); outline-offset: -2px; }
+
+.agent-row .agent-revoke { color: #a51e18; text-decoration: underline; font-weight: 400; }
+.agent-row .agent-revoke.is-confirming { font-weight: 700; }

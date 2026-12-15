@@ -6,7 +6,7 @@
 .portal-news .news {
   width: 100%;
 }
-.news-toggle { color: var(--color-link); }
+.news-toggle { color: var(--color-link); margin-left: 3px; }
 .changelog-releases article + article {
   border-top: 1px solid var(--color-border-warm);
   box-shadow: inset 0 1px var(--color-white);

@@ -105,6 +105,7 @@ async function homeChangelog(page: Page, url: string) {
   });
   const seeMore = sidebar.getByRole('link', {name: 'see more'});
   assert.ok(await fitsPhone(seeMore), 'phone: see more fits without horizontal overflow');
+  assert.equal(await seeMore.evaluate(e => Math.abs(e.getBoundingClientRect().left - document.querySelector('.news h2')!.getBoundingClientRect().left) < 1), true, 'news link aligns with the window header');
   assert.deepEqual(await seeMore.evaluate(e => { const s = getComputedStyle(e); return [s.color, s.backgroundColor, s.boxShadow]; }), ['rgb(26, 63, 204)', 'rgba(0, 0, 0, 0)', 'none']);
   await seeMore.click();
   await page.waitForURL(/\/#changelog$/);

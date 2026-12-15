@@ -4,7 +4,14 @@ furl looks like a 2000s web page, cleaned up: a centered page on a tiled backgro
 
 the cleanup is frame `A5 · A, bevel and inset principles` in `brainstorming`: A's page, with its controls built the way 2000s desktop software built them. actions are raised (light top-left edge, dark bottom-right edge), inputs and readouts are sunken (the reverse), the current choice is pressed in, separators are engraved lines, and boxes keep a hard drop shadow.
 
-window header banners never contain buttons with a background fill. stateful buttons such as `invert` and `analytics` are raised when inactive and pressed when active. dropdown list controls such as `mirror` and speed use the shared dropdown. table header controls use the raised table header style. iconizable actions such as add, delete, edit, collapse, expand and close have no background in headers, list items or banners; standalone controls such as the d-pad may have a background.
+control rules:
+
+- window header banners (`.box > h2`, `.box-head`, `.changelog-header` and embed headers) never contain buttons with a background fill. the floating bottom undo notice is a toast, not a window header banner; its `undo` button is ink on paper.
+- stateful buttons such as `invert` and `analytics` are raised when inactive and pressed when active.
+- dropdown list controls such as `mirror` and speed use the shared dropdown styles.
+- table header controls use the raised table header style.
+- iconizable actions such as add, delete, edit, collapse, expand and close have no background in headers, list items or banners; standalone controls such as the d-pad may have a background.
+- the sequences folder-tab `+` (`.tab-plus`) belongs to the folder tab strip, not the iconizable list or header actions.
 
 controls share one size: buttons, fields, counters and box headers are 28px tall, and notation has a single text size. widths follow the content or the column.
 
