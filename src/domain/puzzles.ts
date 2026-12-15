@@ -102,7 +102,7 @@ export type PuzzleView = {
 export type MoveCheck = {readonly ok: true} | {readonly ok: false; readonly reason: string};
 
 /** Groups on the puzzles page, in display order. */
-export const PUZZLE_CATEGORIES = ['nxnxn', 'cuboids', '3x3x3 modifications'] as const;
+export const PUZZLE_CATEGORIES = ['nxnxn', 'cuboids', '3x3x3 modifications', 'bandaged'] as const;
 export type PuzzleCategory = (typeof PUZZLE_CATEGORIES)[number];
 
 export type PuzzleDefinition = {

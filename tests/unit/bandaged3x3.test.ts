@@ -253,7 +253,7 @@ describe('catalog', () => {
     expect(getPuzzle('pocket-cube')).toBe(P);
     expect(getBuiltinPuzzle('pocket-cube')).toBe(P);
     expect(PUZZLES.filter(p => p.id === 'pocket-cube')).toHaveLength(1);
-    expect(P).toMatchObject({id: 'pocket-cube', name: 'pocket cube', category: '3x3x3 modifications', defaultView: 'front', familyCount: 18});
+    expect(P).toMatchObject({id: 'pocket-cube', name: 'pocket cube', category: 'bandaged', defaultView: 'front', familyCount: 18});
     expect(P.views.find(v => v.id === P.defaultView)!.direction).toEqual([1, 1, 1]);
     expect(new Set(P.views.map(v => v.id)).size).toBe(P.views.length);
   });
@@ -570,7 +570,7 @@ describe('mondrian cube', () => {
     expect(getPuzzle('mondrian-cube')).toBe(M);
     expect(getBuiltinPuzzle('mondrian-cube')).toBe(M);
     expect(PUZZLES.filter(p => p.id === 'mondrian-cube')).toHaveLength(1);
-    expect(M).toMatchObject({id: 'mondrian-cube', name: 'mondrian cube', category: '3x3x3 modifications', defaultView: 'iso-ufr', familyCount: 18});
+    expect(M).toMatchObject({id: 'mondrian-cube', name: 'mondrian cube', category: 'bandaged', defaultView: 'iso-ufr', familyCount: 18});
     for (const text of [M.thumbnailSequence, M.heroSequence]) {
       const moves = notation(text, M);
       expect(validateMoves(M, moves).ok).toBe(true);
@@ -611,5 +611,45 @@ describe('mondrian cube', () => {
       members: MONDRIAN_CUBE.blocks[11]!.map(p => p.id as string),
     });
     expect(MONDRIAN_CUBE.analyze(playM('U F R')).identity).toBe(false);
+  });
+});
+
+describe('bandaged catalog and ore cubes', () => {
+  const ORE_BASE = ['DBL', 'DL', 'BL', 'L', 'DB', 'D', 'B'].map(f => resolveCubie(f).id as string).sort();
+  const ores = BANDAGED_3X3_CATALOG.filter(p => p.definition.id.startsWith('ore-'));
+
+  test('all 20 presets are registered in the bandaged category', () => {
+    expect(BANDAGED_3X3_CATALOG).toHaveLength(20);
+    expect(ores).toHaveLength(18);
+    for (const p of BANDAGED_3X3_CATALOG) {
+      expect(p.definition.category).toBe('bandaged');
+      expect(getPuzzle(p.definition.id)).toBe(p.definition);
+      expect(getBuiltinPuzzle(p.definition.id)).toBe(p.definition);
+    }
+  });
+
+  test('every preset thumbnail and hero sequence parses and is legal from solved', () => {
+    for (const p of BANDAGED_3X3_CATALOG) {
+      const d = p.definition;
+      for (const text of [d.thumbnailSequence, d.heroSequence]) {
+        const moves = notation(text, d);
+        expect(moves.length).toBeGreaterThan(1);
+        expect(validateMoves(d, moves).ok).toBe(true);
+        expect(d.analyzeEffect(d.applyMoves(SOLVED_3X3, moves)).identity).toBe(false);
+      }
+    }
+  });
+
+  test('every ore cube has the 2×2×2 DBL block, a connected block list and its own partition', () => {
+    const partitions = new Set<string>();
+    for (const p of ores) {
+      const lists = p.blocks.map(b => b.map(m => m.id as string));
+      expect(lists.some(l => l.length === 7 && [...l].sort().join() === ORE_BASE.join()), p.definition.id).toBe(true);
+      expect(p.definition.name).toBe(p.definition.id.replace('-', ' '));
+      expect(p.definition.defaultWorkspaceName).toBe(`my ${p.definition.name}`);
+      expect(new Set(lists.flat()).size).toBe(lists.flat().length);
+      partitions.add(lists.map(l => [...l].sort().join()).sort().join('|'));
+    }
+    expect(partitions.size).toBe(18);
   });
 });

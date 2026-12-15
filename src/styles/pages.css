@@ -252,6 +252,9 @@ button.danger {
 .puzzle-category.category-3x3x3-modifications h2 {
   background: var(--banner-burnt);
 }
+.puzzle-category.category-bandaged h2 {
+  background: var(--banner-red);
+}
 .puzzle-category > .grid.box-body {
   display: grid;
 }

@@ -383,7 +383,7 @@ export function createBandaged3x3(spec: Bandaged3x3Spec): Bandaged3x3Puzzle {
   const definition: PuzzleDefinition = Object.freeze({
     id: spec.id,
     name: spec.name,
-    category: spec.category ?? '3x3x3 modifications',
+    category: spec.category ?? 'bandaged',
     defaultWorkspaceName: spec.defaultWorkspaceName ?? `my ${spec.name}`,
     defaultBackground: spec.background ?? '#fff3e3',
     defaultStickerColors: CUBOID_STICKER_COLORS,

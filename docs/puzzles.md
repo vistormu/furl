@@ -4,7 +4,7 @@ each puzzle owns its domain logic and 3d visual specification and registers itse
 
 ## domain contract
 
-a puzzle definition supplies its category on the puzzles page (`nxnxn`, `cuboids` or `3x3x3 modifications`, listed in `PUZZLE_CATEGORIES`, with puzzles sorted by name, numbers compared numerically, inside each category; `createCuboidPuzzle` derives `nxnxn` or `cuboids` from the dimensions), solved state, exact move application, orbit-based cycle and orientation analysis, algebraic simplification, per-family move orders, view-relative move mapping, legal moves, default primitives and sticker metadata. register every built-in puzzle module in `src/domain/builtin.ts` as well as `src/domain/index.ts` so the server sync codec recognizes its puzzle id without importing browser code.
+a puzzle definition supplies its category on the puzzles page (`nxnxn`, `cuboids`, `3x3x3 modifications` or `bandaged`, listed in `PUZZLE_CATEGORIES`, with puzzles sorted by name, numbers compared numerically, inside each category; `createCuboidPuzzle` derives `nxnxn` or `cuboids` from the dimensions), solved state, exact move application, orbit-based cycle and orientation analysis, algebraic simplification, per-family move orders, view-relative move mapping, legal moves, default primitives and sticker metadata. register every built-in puzzle module in `src/domain/builtin.ts` as well as `src/domain/index.ts` so the server sync codec recognizes its puzzle id without importing browser code.
 
 derive permutation and orientation tables from 3d rigid rotations or a verified generator rather than hand-writing index tables. reuse the shared domain building blocks instead of duplicating boilerplate:
 
@@ -49,6 +49,7 @@ higher-order families (such as order-8 45-degree slices on the mixup 3x3x3) can 
 - presets live in `BANDAGED_3X3_CATALOG` (`src/domain/bandagedCatalog.ts`); adding one is one entry. `src/renderer/bandaged3x3.ts` registers them in a loop: each cubie stays its own mesh, while stickers on faces shared inside a block grow to meet and grid lines between block cubies are dropped, so a block reads as one piece.
 - the Pocket Cube (`pocket-cube`) has 3 2×2×1 and 3 1×1×2 blocks. its blocks keep the 6 axis permutations: 3 rotations about UFR–DBL and 3 diagonal mirror planes (`rf`, `uf`, `ur`). its `front` view looks at the UFR corner, and the face-on view is `front-face`.
 - the Mondrian Cube (`mondrian-cube`, Meffert's) has 11 1×1×2 blocks, 1 L-shaped 3-cubie block (`L–DL–D`) and 1 singleton (`UFR`). from solved only `U`, `R`, `F` (and their wide complements `Dw`, `Lw`, `Bw`) turn; its block partition is asymmetric (no mirror planes).
+- the 18 ore cubes (`ore-coal` … `ore-tin`, one per mineral, background `#fdf6e3`) share a 2×2×2 block on the DBL corner (`ORE_BASE_BLOCK`) plus pillars, tripods or belts of 1×1×2 and 1×1×3 blocks; each has a distinct block partition, verified against the figma `ore` page. pillar cubes block `U` from solved and `tin` blocks `F`, so their thumbnail and hero sequences are chosen legal from solved. every bandaged preset is in the `bandaged` category (red banner), shown after `3x3x3 modifications`.
 
 ## shape-shifting cuboids
 
