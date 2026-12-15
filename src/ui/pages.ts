@@ -114,7 +114,7 @@ function mountHomeChangelog(root: HTMLElement, releases: Release[]): () => void 
     } else {
       history.pushState({homeChangelog: true}, '', route + changelogHash);
       showCurrentView();
-      heading.focus();
+      heading.focus({preventScroll: true});
     }
   };
 

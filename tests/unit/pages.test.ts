@@ -23,7 +23,7 @@ describe('puzzle registry', () => {
     expect(D.getPuzzle('nope')).toBeUndefined();
     expect(cube.name).toBe('3×3×3');
     expect(cube.defaultBackground).toBe('#e7f0fb');
-    expect(D.getView(cube, cube.defaultView).label).toBe('isometric (UFR)');
+    expect(D.getView(cube, cube.defaultView).label).toBe('UFR');
     const move = (id: string) => D.legalMove(cube, id)?.description;
     expect(move('U')).toBe('top face, 90°');
     expect(move('R')).toBe('right face, 90°');

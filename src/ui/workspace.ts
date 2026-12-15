@@ -190,7 +190,7 @@ async function mountWorkspaceParts(
             <span id="sequence-diagnostic" class="diagnostic" role="status"></span>
             <div class="completion" role="listbox" aria-label="Sequence completion" hidden><div class="completion-list"></div></div>
           </div>
-          ${sequenceActionsHtml(puzzle)}
+          ${sequenceActionsHtml(puzzle, workspace.defaultView)}
           <div class="turns" aria-label="Expanded turns" data-testid="expanded-turns"></div>
           <div class="simplified turns" aria-label="Transformed turns" data-testid="simplified-turns" hidden></div>
         </div>
@@ -1156,7 +1156,7 @@ async function mountWorkspaceParts(
       setSimplify(mode);
       stopAndPaint();
     },
-  });
+  }, workspace.defaultView);
   disposers.push(sequenceActions.dispose);
 
   speed.onchange = () => {

@@ -254,12 +254,13 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     root.dataset.ready = 'true';
   }
 
-  function go(path: string) {
+  function go(path: string, {keepScroll = false} = {}) {
     const url = new URL(path, location.origin);
     if (parseRoute(url.pathname).name === 'agents') path = '/settings' + url.search + url.hash; // canonical before the same-URL check
     if (path === location.pathname + location.search) return;
     history.pushState(null, '', path);
-    void render().then(() => window.scrollTo(0, 0));
+    const {scrollX, scrollY} = window;
+    void render().then(() => window.scrollTo(keepScroll ? scrollX : 0, keepScroll ? scrollY : 0));
   }
 
   root.addEventListener('click', event => {
@@ -270,7 +271,7 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     const url = new URL(a.href);
     const tab = nav.contains(a) ? a.dataset.tab : undefined;
     const previous = tab && tab !== activeTab(parseRoute(location.pathname)) ? remembered.get(tab) : undefined;
-    go(previous?.path ?? url.pathname + url.search);
+    go(previous?.path ?? url.pathname + url.search, {keepScroll: true});
   });
   window.addEventListener('popstate', () => void render());
   bindWorkspaces(storage);

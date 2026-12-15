@@ -87,3 +87,7 @@ approved frames on `app` (`https://www.figma.com/design/4LiMuy5krWmmXFkplwKqfh/f
 - `guides · mobile`: `?node-id=162-145842`
 - `guide · read · mobile`: `?node-id=162-146036`
 - `guide · edit · mobile`: `?node-id=162-146405`
+
+## navigation and view labels
+
+link navigation and the homepage changelog toggle preserve scroll position where page height allows; programmatic navigation starts at the top. default view choices use corner or face notation (`UFR`, `UBR`, `F`).
