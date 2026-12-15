@@ -164,7 +164,8 @@ export class PuzzleSceneRenderer {
     this.pieces = built.pieces;
     this.solvedOutline = built.solvedOutline;
     this.stickerOutline = built.stickerOutline;
-    if (options.stickerColors) paintStickerColors(this.pieces.values(), spec.defaultStickerColors, BODY_COLOR, options.stickerColors);
+    // always paint: the active palette preset can recolor faces the workspace did not customize
+    paintStickerColors(this.pieces.values(), spec.defaultStickerColors, BODY_COLOR, options.stickerColors);
 
     this.listen(this.canvas, 'pointerdown', e => this.onPointerDown(e as PointerEvent));
     this.listen(this.canvas, 'pointermove', e => this.onPointerMove(e as PointerEvent));

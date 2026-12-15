@@ -47,10 +47,10 @@ button.danger {
 .box.hero h2,
 .box.specs h2,
 .box.workspace-box h2 {
-  background: var(--color-navy);
+  background: var(--banner-navy);
 }
 .box.news h2 {
-  background: #e0701a;
+  background: var(--banner-burnt);
 }
 .box.visitors h2,
 .box.notation h2,
@@ -90,12 +90,13 @@ button.danger {
   background: var(--color-blue);
   color: #fff;
 }
-.box.collection-category h2 {
-  background: var(--sticker-green);
+.box.collection-category h2,
+.box.palette-box h2 {
+  background: var(--banner-green);
 }
 .box.does h2,
 .box.primitives-box h2 {
-  background: var(--color-blue);
+  background: var(--banner-blue);
 }
 
 /* ---- home ---- */
@@ -269,13 +270,13 @@ button.danger {
 /* ---- puzzles and collection grids ---- */
 /* each puzzle category is its own window with a coloured title banner */
 .puzzle-category.category-nxnxn h2 {
-  background: var(--color-navy);
+  background: var(--banner-navy);
 }
 .puzzle-category.category-cuboids h2 {
-  background: var(--sticker-green);
+  background: var(--banner-green);
 }
 .puzzle-category.category-3x3x3-modifications h2 {
-  background: #e0701a;
+  background: var(--banner-burnt);
 }
 .puzzle-category > .grid.box-body {
   display: grid;
@@ -886,7 +887,7 @@ button.danger {
 .agent-created pre { margin: 0 0 8px; padding: 8px; border: 1px solid #b9c2dd; background: #f4f6fb; font: 12px/16px Cousine, monospace; }
 .agent-created .field-row { flex-wrap: wrap; }
 
-.box.guides h2 { background: var(--sticker-green); }
+.box.guides h2 { background: var(--banner-green); }
 .guides-actions { gap: 8px; }
 .guides .tile-name { white-space: normal; overflow-wrap: anywhere; }
 .guides .tile-tag { max-width: 100%; overflow-wrap: anywhere; }
@@ -969,10 +970,10 @@ button.danger {
 .guide-doc th { background: var(--color-recess); font-weight: 700; }
 
 /* embeds: furl boxes with coloured header bars */
-.guide-embed { --embed-color: var(--sticker-green); }
+.guide-embed { --embed-color: var(--banner-green); }
 /* a burnt orange keeps white header text, chevron and focus ring at >= 4.5:1 */
-.guide-embed.embed-scratchpad { --embed-color: #b35400; }
-.guide-doc .guide-embed h2 { margin: 0; background: var(--embed-color); color: var(--color-white); font: 700 12px/16px Arimo, Arial, sans-serif; }
+.guide-embed.embed-scratchpad { --embed-color: var(--banner-scratch); }
+.guide-doc .guide-embed h2 { margin: 0; background: var(--embed-color); color: var(--banner-text); font: 700 12px/16px Arimo, Arial, sans-serif; }
 .embed-header {
   display: flex;
   align-items: center;
@@ -989,11 +990,11 @@ button.danger {
   border: 0;
   box-shadow: none;
   background: transparent;
-  color: var(--color-white);
+  color: var(--banner-text);
 }
 .embed-header .embed-toggle:hover { opacity: .8; }
 .embed-header .embed-toggle:active:not(:disabled) { background: transparent; box-shadow: none; }
-.embed-header .embed-toggle:focus-visible { outline-color: var(--color-white); outline-offset: -2px; }
+.embed-header .embed-toggle:focus-visible { outline-color: var(--banner-text); outline-offset: -2px; }
 .embed-toggle svg { width: 20px; height: 20px; }
 .embed-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
 .embed-viewer:not([hidden]) { display: flex; flex-direction: column; gap: 8px; }
@@ -1057,6 +1058,33 @@ button.danger {
 }
 
 /* ---- collection categories ---- */
+/* category windows cycle through the palette's banner tones so neighbours never share a colour */
+.box.collection-category.tone-green h2 { background: var(--banner-green); }
+.box.collection-category.tone-navy h2 { background: var(--banner-navy); }
+.box.collection-category.tone-burnt h2 { background: var(--banner-burnt); }
+.box.collection-category.tone-blue h2 { background: var(--banner-blue); }
+.box.collection-category.tone-red h2 { background: var(--banner-red); }
+
+/* ---- global cube palette (settings) ---- */
+.palette-row { flex-wrap: wrap; }
+.palette-row > .field-label { width: 72px; color: var(--color-ink); }
+.palette-row .dropdown { min-width: 140px; }
+.palette-preview { display: flex; gap: 4px; }
+.palette-swatch {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  box-shadow: var(--sunken);
+  border: 1px solid var(--color-ink);
+  box-sizing: border-box;
+}
+.palette-swatch > span {
+  padding: 0 3px;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font: 700 10px/12px Cousine, monospace;
+}
 .field-row.category-row > .field-label {
   width: 72px;
   color: var(--color-ink);

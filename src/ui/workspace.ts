@@ -17,7 +17,7 @@ const TRANSPORT_ICONS = {
 import { dpadHtml } from "./dpad.ts";
 import type { CameraStep } from "../renderer/index.ts";
 import { createFlatView } from "../renderer/flat.ts";
-import { StorageClient, projection, getWorkspace, setTabState, putWorkspace, loadWorkspaces, workspaceLibraryKey, type Entry, type Workspace } from "../storage/index.ts";
+import { StorageClient, projection, getWorkspace, setTabState, putWorkspace, loadWorkspaces, workspaceLibraryKey, normalizeStickerLabels, MAX_STICKER_LABEL_LENGTH, MAX_STICKER_LABELS, type Entry, type Workspace } from "../storage/index.ts";
 import {
   completionEntries,
   diagnosticTitle,
@@ -49,40 +49,35 @@ const fresh = (puzzleKey: string): Tab => ({
 export {blockedMoveMessage};
 
 const LABELS_PREFIX = "furl:sticker-labels:";
-// ids whose latest labels are not confirmed in storage; their in-memory copy wins over whatever storage still holds
-const memoryLabels = new Map<string, Record<string, string>>();
-const unsaved = new Set<string>();
+type LabelStorage = Pick<Storage, "getItem" | "removeItem">;
 
-type LabelStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-const resolveStorage = (storage?: LabelStorage): LabelStorage | undefined => storage ?? globalThis.localStorage;
-
-/** Sticker labels are per workspace and outlive the mount: they survive route changes and reloads. */
-export function loadStickerLabels(id: string, storage?: Pick<Storage, "getItem">): Map<string, string> {
-  let raw: unknown = memoryLabels.get(id);
-  if (!unsaved.has(id)) {
-    try {
-      const text = (storage ?? globalThis.localStorage)?.getItem(LABELS_PREFIX + id);
-      if (text != null) raw = JSON.parse(text);
-    } catch { /* unavailable or corrupt storage falls back to memory */ }
+/** Labels that v0.7.0 and earlier kept in localStorage, per workspace, before they moved into the synced workspace record. */
+export function readLegacyStickerLabels(id: string, storage?: Pick<Storage, "getItem">): Record<string, string> | undefined {
+  try {
+    const text = (storage ?? globalThis.localStorage)?.getItem(LABELS_PREFIX + id);
+    if (text == null) return undefined;
+    const raw: unknown = JSON.parse(text);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+    const kept = Object.entries(raw).filter(([k, v]) => typeof v === "string" && k.length <= 64)
+      .map(([k, v]) => [k, (v as string).slice(0, MAX_STICKER_LABEL_LENGTH)] as const).slice(0, MAX_STICKER_LABELS);
+    return normalizeStickerLabels(Object.fromEntries(kept));
+  } catch {
+    return undefined; // unavailable or corrupt storage has nothing to migrate
   }
-  const labels = new Map<string, string>();
-  if (raw && typeof raw === "object" && !Array.isArray(raw))
-    for (const [k, v] of Object.entries(raw)) if (typeof v === "string" && v) labels.set(k, v);
-  return labels;
 }
 
-export function saveStickerLabels(id: string, labels: ReadonlyMap<string, string>, storage?: Pick<Storage, "setItem" | "removeItem">) {
-  const record = Object.fromEntries(labels);
-  if (labels.size) memoryLabels.set(id, record);
-  else memoryLabels.set(id, {});
-  unsaved.add(id);
-  try {
-    const target = resolveStorage(storage as LabelStorage | undefined)!;
-    if (labels.size) target.setItem(LABELS_PREFIX + id, JSON.stringify(record));
-    else target.removeItem(LABELS_PREFIX + id);
-    unsaved.delete(id);
-    if (!labels.size) memoryLabels.delete(id);
-  } catch { /* the pending in-memory copy stays authoritative until a write succeeds */ }
+/**
+ * The labels a workspace mounts with. The synced record wins; legacy localStorage labels move into it once, when it has none.
+ * `migrate` is set when the record must be written; the legacy key is dropped after that write (or right away when the record already wins).
+ */
+export function stickerLabelsOnMount(workspace: Pick<Workspace, "id" | "stickerLabels">, storage?: Pick<Storage, "getItem">) {
+  if (workspace.stickerLabels) return {labels: workspace.stickerLabels, migrate: false};
+  const legacy = readLegacyStickerLabels(workspace.id, storage);
+  return legacy ? {labels: legacy, migrate: true} : {labels: undefined, migrate: false};
+}
+
+export function clearLegacyStickerLabels(id: string, storage?: LabelStorage) {
+  try { (storage ?? globalThis.localStorage)?.removeItem(LABELS_PREFIX + id); } catch { /* read-only storage keeps a harmless stale copy */ }
 }
 
 export type WorkspaceHooks = { setCrumb(text: string): void };
@@ -192,7 +187,7 @@ async function mountWorkspaceParts(
   let lastCursor = 0, direction: 1 | -1 = 1;
   let shownId = "";
   let selected: string | null = null,
-    labels = loadStickerLabels(workspace.id),
+    labels = new Map(Object.entries(stickerLabelsOnMount(workspace).labels ?? {})),
     popupChoices: Entry[] = [],
     popupIndex = -1,
     popupStart = -1,
@@ -245,7 +240,7 @@ async function mountWorkspaceParts(
           </div>
           <span class="spacer"></span>
           <span class="sticker-swatch" data-testid="piece-swatches" role="img" aria-label="No sticker selected"></span>
-          <input id="piece-label" aria-label="Sticker label" autocomplete="off" disabled />
+          <input id="piece-label" aria-label="Sticker label" autocomplete="off" maxlength="${MAX_STICKER_LABEL_LENGTH}" disabled />
           <button type="button" class="analytics-toggle" data-action="analytics" aria-pressed="false">analytics</button>
         </div>
       </div>
@@ -307,6 +302,28 @@ async function mountWorkspaceParts(
   el(".cube-well").dataset.view = workspace.defaultView;
   renderer.setCameraView(D.getView(puzzle, workspace.defaultView).direction);
   if (labels.size) renderer.setStickerLabels(labels);
+  // labels live in the synced workspace record; a typing burst becomes one write
+  let labelTimer: ReturnType<typeof setTimeout> | undefined;
+  const labelRecord = () => labels.size ? normalizeStickerLabels(Object.fromEntries(labels)) : undefined;
+  function persistLabels() {
+    clearTimeout(labelTimer);
+    labelTimer = undefined;
+    const saved = getWorkspace(workspace.id);
+    if (!saved) return Promise.resolve(false);
+    const stickerLabels = labelRecord();
+    if (JSON.stringify(saved.stickerLabels) === JSON.stringify(stickerLabels)) return Promise.resolve(true);
+    workspace.stickerLabels = stickerLabels;
+    return putWorkspace({...saved, stickerLabels}).then(() => true, () => false);
+  }
+  disposers.push(() => { if (labelTimer !== undefined) void persistLabels(); });
+  // a new global palette preset repaints the faces this workspace did not customize, in both views
+  disposers.push(D.onPaletteChanged(() => {
+    renderer.setStickerColors(workspace.stickerColors);
+    selectSticker(selected);
+  }));
+  const mountedLabels = stickerLabelsOnMount(workspace);
+  if (mountedLabels.migrate) void persistLabels().then(saved => { if (saved) clearLegacyStickerLabels(workspace.id); });
+  else if (workspace.stickerLabels) clearLegacyStickerLabels(workspace.id);
   void document.fonts?.load("700 16px Cousine", "Aα").then(() => renderer.refreshPatches()).catch(() => {});
 
   el<HTMLInputElement>("#piece-label").oninput = (e) => {
@@ -315,8 +332,9 @@ async function mountWorkspaceParts(
     if (selected) {
       if (input.value) labels.set(selected, input.value);
       else labels.delete(selected);
-      saveStickerLabels(workspace.id, labels);
       renderer.setStickerLabels(labels);
+      clearTimeout(labelTimer);
+      labelTimer = setTimeout(persistLabels, 300);
     }
   };
 
@@ -956,6 +974,14 @@ async function mountWorkspaceParts(
       }
       catalog = D.buildCatalog(puzzle, workspace.primitives);
       el('.cube-well').style.background = el('.flat-well').style.background = workspace.background;
+    }
+    // labels edited on another device (or tab) replace these unless a local edit is still waiting to be written
+    if (savedWorkspace && labelTimer === undefined && JSON.stringify(savedWorkspace.stickerLabels) !== JSON.stringify(labelRecord())) {
+      labels.clear();
+      for (const [id, text] of Object.entries(savedWorkspace.stickerLabels ?? {})) labels.set(id, text);
+      workspace.stickerLabels = savedWorkspace.stickerLabels;
+      renderer.setStickerLabels(labels);
+      selectSticker(selected);
     }
     const outboxChanged =
       JSON.stringify(next.outbox) !== JSON.stringify(local.outbox);

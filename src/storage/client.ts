@@ -8,11 +8,13 @@ import {decodeGuide, decodeGuideDraft, decodeGuideRows, type GuideDraft, type Gu
 import {guideAssetDelete, guideAssetProjection, guideAssetPut, guideAssetVersions, guideDelete, guideProjection, guidePut, type GuideAssetOutgoing, type GuideOutgoing} from './guide-state';
 import {decodeGuideAsset, decodeGuideAssetRows, type GuideAsset, type GuideAssetRow} from './guide-asset-codec';
 import {publishGuides} from './guides';
+import {decodeAppSettings, decodeSettingsRows, settingsProjection, settingsPut, type AppSettings, type SettingsOutgoing, type SettingsRow} from './settings-codec';
 
 export type Outgoing = {table?:'records'; operation:Operation; status:'pending'|'acknowledged'|'rejected'; receipt?:Receipt; error?:string};
 export type LocalState = {version:1; deviceId:string; revision:number; records:RecordValue[]; outbox:Outgoing[]; draft:Draft|null; activeId:string|null; resetEpoch?:number; serverEpoch?:string};
 type StoredState = Omit<LocalState,'outbox'> & {
-  outbox:(Outgoing | WorkspaceOutgoing | GuideOutgoing | GuideAssetOutgoing)[];
+  outbox:(Outgoing | WorkspaceOutgoing | GuideOutgoing | GuideAssetOutgoing | SettingsOutgoing)[];
+  settings:SettingsRow[];
   workspaces:WorkspaceRecord[];
   guides:GuideRow[];
   guideAssets:GuideAssetRow[];
@@ -29,6 +31,7 @@ const sequenceOps = (outbox: StoredState['outbox']) => outbox.filter((row): row 
 const workspaceOps = (outbox: StoredState['outbox']) => outbox.filter((row): row is WorkspaceOutgoing => row.table === 'workspaces');
 const guideOps = (outbox: StoredState['outbox']) => outbox.filter((row): row is GuideOutgoing => row.table === 'guides');
 const assetOps = (outbox: StoredState['outbox']) => outbox.filter((row): row is GuideAssetOutgoing => row.table === 'guide_assets');
+const settingsOps = (outbox: StoredState['outbox']) => outbox.filter((row): row is SettingsOutgoing => row.table === 'settings');
 const visibleAssets = (state: StoredState) => guideAssetProjection(state.guideAssets, assetOps(state.outbox));
 /** Queues deletes of a guide's visible assets and returns them (data included) for an undo. */
 function deleteAssetsOf(state: StoredState, guideIds: ReadonlySet<string>): GuideAsset[] {
@@ -77,15 +80,17 @@ function validateState(state: StoredState) {
   state.guides ??= [];
   state.guideDrafts ??= [];
   state.guideAssets ??= [];
+  state.settings ??= [];
   decodeSnapshot({version:1, revision:state.revision, records:state.records}, false);
   if (state.workspaces !== undefined)
     decodeWorkspaceSnapshot({version:1, revision:state.revision, records:state.workspaces});
   decodeGuideRows(state.guides, state.revision);
   decodeGuideAssetRows(state.guideAssets, state.revision);
+  decodeSettingsRows(state.settings, state.revision);
   if (!Array.isArray(state.guideDrafts)) throw new Error('invalid guide drafts');
   state.guideDrafts.forEach(decodeGuideDraft);
   for (const row of state.outbox) {
-    if (row.table === 'workspaces' || row.table === 'guides' || row.table === 'guide_assets') decodeSyncOp(row.operation, false, false);
+    if (row.table === 'workspaces' || row.table === 'guides' || row.table === 'guide_assets' || row.table === 'settings') decodeSyncOp(row.operation, false, false);
     else decodeOperation(row.operation, false);
     if (!['pending','acknowledged','rejected'].includes(row.status)) throw new Error('invalid outbox state');
     if (row.receipt) decodeReceipt(row.receipt, row.operation.id);
@@ -123,6 +128,7 @@ function reconcile(state: StoredState, response: ReturnType<typeof decodeSyncRes
   }
   state.guides = replace ? response.guides : mergeRows(state.guides, response.guides);
   state.guideAssets = replace ? response.assets : mergeRows(state.guideAssets, response.assets);
+  state.settings = replace ? response.settings : mergeRows(state.settings, response.settings);
   state.records = records;
   state.workspaces = replace ? response.workspaces : mergeRows(state.workspaces, response.workspaces);
   state.revision = response.rev;
@@ -163,6 +169,9 @@ export class StorageClient {
   onQueued?: () => void;
   onSynced?: () => void;
   onWorkspaceWriteFailed?: (error: unknown) => void;
+  /** runs when the synced app settings change: a local write, another tab or a sync */
+  onSettingsChanged?: () => void;
+  settingsSnapshot: AppSettings | null = null;
   workspaceSnapshot: readonly SyncedWorkspace[] = [];
   guideSnapshot: readonly GuideRecord[] = [];
   guideDraftSnapshot: readonly GuideDraft[] = [];
@@ -260,7 +269,11 @@ export class StorageClient {
     this.guideDraftSnapshot = state.guideDrafts;
     this.guideAssetSnapshot = assets;
     if (guidesChanged && notify) publishGuides(this);
-    return changed || guidesChanged;
+    const settings = settingsProjection(state.settings, settingsOps(state.outbox));
+    const settingsChanged = canonical(this.settingsSnapshot) !== canonical(settings);
+    this.settingsSnapshot = settings;
+    if (settingsChanged) this.onSettingsChanged?.();
+    return changed || guidesChanged || settingsChanged;
   }
 
   private change<T>(update: (state: StoredState) => T, notify = false): Promise<T> {
@@ -273,7 +286,7 @@ export class StorageClient {
         try {
           state = request.result ? validateState(request.result) : {
             version:1, deviceId:crypto.randomUUID(), revision:0, records:[], outbox:[], draft:null, activeId:null,
-            workspaces:[], workspaceOrder:[], legacyWorkspaces:[], guides:[], guideDrafts:[], guideAssets:[],
+            workspaces:[], workspaceOrder:[], legacyWorkspaces:[], guides:[], guideDrafts:[], guideAssets:[], settings:[],
           };
           result = update(state);
           store.put(state, 'state');
@@ -489,6 +502,17 @@ export class StorageClient {
     await this.change(state => { state.guideDrafts = state.guideDrafts.filter(d => d.id !== id); }, true);
   }
 
+  /** Queues the synced app settings (the global palette preset). */
+  async saveSettings(settings: AppSettings) {
+    const decoded = decodeAppSettings(settings);
+    return this.queued(state => {
+      if (canonical(settingsProjection(state.settings, settingsOps(state.outbox))) === canonical(decoded)) return false;
+      const outgoing = settingsPut(decoded);
+      state.outbox.push(outgoing);
+      return outgoing.operation.id;
+    });
+  }
+
   sync(): Promise<SyncStatus> {
     if (this.flight) {
       this.again = true;
@@ -511,7 +535,7 @@ export class StorageClient {
       const before = await this.readState();
       const since = before.needsBaseline ? 0 : before.revision;
       const pending = before.outbox.filter(row => row.status === 'pending')
-        .map(row => row.table === 'workspaces' || row.table === 'guides' || row.table === 'guide_assets' ? row.operation : asSyncOp(row.operation));
+        .map(row => row.table === 'workspaces' || row.table === 'guides' || row.table === 'guide_assets' || row.table === 'settings' ? row.operation : asSyncOp(row.operation));
       // ordered, byte-bounded batches: a large backlog of uploads goes over several requests, each applied on its own
       const ops = syncBatch(pending, this.maxBatchBytes);
       const more = ops.length < pending.length;

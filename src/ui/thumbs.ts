@@ -14,7 +14,7 @@ export function previewState(puzzle: D.PuzzleDefinition, notation = puzzle.thumb
 /** A still image of the puzzle from a canonical view (transparent, so the well colour shows through), drawn once and cached. */
 export function thumbnail(puzzle: D.PuzzleDefinition, viewId: string, options?: ThumbnailOptions): string {
   const stickerColors = D.normalizeStickerColors(options?.stickerColors, puzzle.defaultStickerColors);
-  const key = JSON.stringify([puzzle.id, viewId, !!options?.solved, stickerColors]);
+  const key = JSON.stringify([puzzle.id, viewId, !!options?.solved, stickerColors, D.activePalette().id]);
   const hit = cache.get(key);
   if (hit !== undefined) return hit;
   const host = document.createElement('div');
@@ -88,7 +88,8 @@ export function createSnapshotter(): Snapshotter {
           host.style.cssText = 'position:fixed;left:-10000px;top:0;pointer-events:none';
           document.body.append(host);
           try {
-            slot = {host, renderer: puzzle.createRenderer({container: host, state})};
+            // a new renderer already wears the active palette with no workspace overrides
+            slot = {host, renderer: puzzle.createRenderer({container: host, state}), colorKey: JSON.stringify([undefined, D.activePalette().id])};
           } catch (error) {
             host.remove();
             throw error;
@@ -101,7 +102,7 @@ export function createSnapshotter(): Snapshotter {
         (renderer as {resize?: () => void}).resize?.();
         renderer.setState(state);
         const colors = D.normalizeStickerColors(stickerColors, puzzle.defaultStickerColors);
-        const colorKey = JSON.stringify(colors);
+        const colorKey = JSON.stringify([colors, D.activePalette().id]);
         if (slot.colorKey !== colorKey) {
           renderer.setStickerColors(colors);
           slot.colorKey = colorKey;

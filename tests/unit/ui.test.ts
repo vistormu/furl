@@ -10,7 +10,7 @@ import {
   referenceAlias,
   escapeHtml,
 } from "../../src/ui/helpers.ts";
-import { loadStickerLabels, saveStickerLabels } from "../../src/ui/workspace.ts";
+import { clearLegacyStickerLabels, readLegacyStickerLabels, stickerLabelsOnMount } from "../../src/ui/workspace.ts";
 import { createBanner } from "../../src/ui/undo.ts";
 import type { SequenceErrorCode } from "../../src/domain/index.ts";
 import type { Entry } from "../../src/storage/index.ts";
@@ -166,59 +166,35 @@ describe("generic notice banner", () => {
   });
 });
 
-describe("sticker label persistence", () => {
-  const memory = () => {
-    const m = new Map<string, string>();
-    return {getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k), m};
+describe("sticker label migration", () => {
+  const memory = (entries: Record<string, string> = {}) => {
+    const m = new Map<string, string>(Object.entries(entries));
+    return {getItem: (k: string) => m.get(k) ?? null, removeItem: (k: string) => void m.delete(k), m};
   };
-  test("round-trips labels per workspace without leaking", () => {
-    const s = memory();
-    saveStickerLabels("w1", new Map([["a/U", "α"]]), s);
-    saveStickerLabels("w2", new Map([["b/R", "β"]]), s);
-    expect([...loadStickerLabels("w1", s)]).toEqual([["a/U", "α"]]);
-    expect([...loadStickerLabels("w2", s)]).toEqual([["b/R", "β"]]);
-    expect(loadStickerLabels("w3", s).size).toBe(0);
-  });
-  test("removes the key when emptied", () => {
-    const s = memory();
-    saveStickerLabels("w1", new Map([["a/U", "α"]]), s);
-    saveStickerLabels("w1", new Map(), s);
+  test("legacy localStorage labels move into a record that has none", () => {
+    const s = memory({"furl:sticker-labels:w1": JSON.stringify({"b/R": "β", "a/U": "α", "c/L": ""})});
+    expect(stickerLabelsOnMount({id: "w1"}, s)).toEqual({labels: {"a/U": "α", "b/R": "β"}, migrate: true});
+    clearLegacyStickerLabels("w1", s);
     expect(s.m.size).toBe(0);
-    expect(loadStickerLabels("w1", s).size).toBe(0);
+    expect(stickerLabelsOnMount({id: "w1"}, s)).toEqual({labels: undefined, migrate: false});
   });
-  test("ignores corrupt storage", () => {
-    expect(loadStickerLabels("w1", {getItem: () => "{nope"}).size).toBe(0);
+  test("the synced record wins over legacy labels", () => {
+    const s = memory({"furl:sticker-labels:w1": JSON.stringify({"a/U": "old"})});
+    expect(stickerLabelsOnMount({id: "w1", stickerLabels: {"a/U": "new"}}, s)).toEqual({labels: {"a/U": "new"}, migrate: false});
   });
-  test("a throwing localStorage getter does not abort load or save", () => {
-    const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-    Object.defineProperty(globalThis, "localStorage", {configurable: true, get() { throw new Error("denied"); }});
-    try {
-      expect(loadStickerLabels("wg-fresh").size).toBe(0);
-      saveStickerLabels("wg", new Map([["a/U", "δ"]]));
-      expect(loadStickerLabels("wg").get("a/U")).toBe("δ");
-      saveStickerLabels("wg", new Map());
-      expect(loadStickerLabels("wg").size).toBe(0);
-    } finally {
-      if (saved) Object.defineProperty(globalThis, "localStorage", saved);
-      else Reflect.deleteProperty(globalThis, "localStorage");
-    }
+  test("labels never leak between workspaces", () => {
+    const s = memory({"furl:sticker-labels:w1": JSON.stringify({"a/U": "α"})});
+    expect(readLegacyStickerLabels("w2", s)).toBeUndefined();
   });
-  test("storage that throws on every access falls back to memory", () => {
-    const broken = {getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("full"); }, removeItem: () => { throw new Error("denied"); }};
-    saveStickerLabels("wm", new Map([["a/U", "γ"]]), broken);
-    expect(loadStickerLabels("wm", broken).get("a/U")).toBe("γ");
-    saveStickerLabels("wm", new Map(), broken);
-    expect(loadStickerLabels("wm", broken).size).toBe(0);
+  test("corrupt, empty or unreadable storage has nothing to migrate", () => {
+    expect(readLegacyStickerLabels("w1", {getItem: () => "{nope"})).toBeUndefined();
+    expect(readLegacyStickerLabels("w1", {getItem: () => "[1]"})).toBeUndefined();
+    expect(readLegacyStickerLabels("w1", {getItem: () => JSON.stringify({"a/U": ""})})).toBeUndefined();
+    expect(readLegacyStickerLabels("w1", {getItem: () => { throw new Error("denied"); }})).toBeUndefined();
+    expect(() => clearLegacyStickerLabels("w1", {getItem: () => null, removeItem: () => { throw new Error("denied"); }})).not.toThrow();
   });
-  test("readable storage that rejects writes keeps edits and cleared labels", () => {
-    const s = memory();
-    saveStickerLabels("wr", new Map([["a/U", "α"]]), s);
-    const readOnly = {getItem: s.getItem, setItem: () => { throw new Error("quota"); }, removeItem: () => { throw new Error("denied"); }};
-    saveStickerLabels("wr", new Map([["a/U", "β"], ["b/R", "γ"]]), readOnly);
-    expect([...loadStickerLabels("wr", readOnly)]).toEqual([["a/U", "β"], ["b/R", "γ"]]);
-    saveStickerLabels("wr", new Map(), readOnly);
-    expect(loadStickerLabels("wr", readOnly).size).toBe(0); // the stale stored value does not come back
-    saveStickerLabels("wr", new Map([["c/L", "δ"]]), s); // a later successful write is authoritative again
-    expect([...loadStickerLabels("wr", s)]).toEqual([["c/L", "δ"]]);
+  test("over-long legacy labels are clipped to the synced limit", () => {
+    const labels = readLegacyStickerLabels("w1", {getItem: () => JSON.stringify({"a/U": "x".repeat(50), "b/R": 3})});
+    expect(labels).toEqual({"a/U": "x".repeat(32)});
   });
 });

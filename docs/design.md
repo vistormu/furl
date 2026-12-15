@@ -33,6 +33,10 @@ the workspace has no page title and no save or discard buttons. it consists of t
 
 `flat view` sits directly below `cube view` in an orange-header `A5` box with a sunken well matching the workspace background color. it is read-only (no pointer or keyboard interaction), dims in place alongside `cube view` when notation is invalid, and renders all six faces in canonical orientation (`U` top, `L F R B` middle row, `D` bottom) as a shared-scale 6-view orthographic projection from the puzzle's 3d geometry (preserving bandaged fused stickers, super center circles/wedges, and shape-shifted overhangs/45° slices). it stays live-synced with `cube view` for playback, sticker labels, and `analytics` (matching focus/unaffected dimming, per-face orientation arcs, and a single shared cross-face 2d overlay for cycle arrows and open paths).
 
+`/settings` opens with a green `cube palette` box above `agents`: a `preset` dropdown (`classic`, `furl`, `pastel`, `high contrast`, `japanese`, `retro`) and a row of six sunken face swatches lettered `U D F B R L`. a choice applies at once, with no save button, and syncs across devices. the preset colours every face a workspace has not customized (cube view, flat view, thumbnails, guide embeds, setup preview, agent inspect), the top sticker strip, and every window banner through the `--palette-*` and `--banner-*` tokens. `classic` is the original palette and `japanese` rearranges it; the other presets keep banner text at 4.5:1 or better, and `pastel` uses ink text on light banners.
+
+`collection` category windows cycle their banners through the palette's tones in alphabetical order: green, navy, burnt orange, blue, red, with `uncategorized` taking the next tone.
+
 the workspace box in setup and settings has a stickers row with six raised face swatches. a swatch opens the shared hsv picker with sticker presets, and changes immediately recolor the primitive preview. reset defaults restores the puzzle palette.
 
 ## responsive layout

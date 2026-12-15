@@ -12,6 +12,7 @@ import {StorageClient} from '../../src/storage/client';
 import {canonical, type Entry, type Operation} from '../../src/storage/codec';
 import {checkpoint, decide} from '../../src/storage/domain';
 import type {SyncChange, SyncOp, SyncResponse} from '../../src/storage/sync-codec';
+import {SETTINGS_ID} from '../../src/storage/settings-codec';
 import {storageFixture} from './storage-fixture';
 
 const id = (prefix: string, n: number) => `${prefix}-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
@@ -25,6 +26,7 @@ const PNG = 'iVBORw0KGgo=';
 const BODIES = ['# one', '# two', 'no title'];
 const KEYS = ['3x3x3', `3x3x2:${wsId(0)}`];
 const DEVICE = id('00000003', 0);
+const PALETTES = ['classic', 'furl', 'pastel', 'high-contrast', 'japanese', 'retro'];
 
 // ---- generated intents: identities are assigned when a run materializes them ----
 
@@ -37,6 +39,8 @@ type Intent =
   | {t:'gdel'; g:number}
   | {t:'aput'; a:number; g:number}
   | {t:'adel'; a:number}
+  | {t:'sput'; palette:string}
+  | {t:'sdel'}
   | {t:'replay'; back:number}
   | {t:'reuse'; back:number};
 
@@ -52,6 +56,8 @@ const intent: fc.Arbitrary<Intent> = fc.oneof(
   {weight:2, arbitrary:fc.record({t:fc.constant('gdel' as const), g:fc.nat(GUIDES - 1)})},
   {weight:3, arbitrary:fc.record({t:fc.constant('aput' as const), a:fc.nat(ASSETS - 1), g:fc.nat(GUIDES - 1)})},
   {weight:1, arbitrary:fc.record({t:fc.constant('adel' as const), a:fc.nat(ASSETS - 1)})},
+  {weight:2, arbitrary:fc.record({t:fc.constant('sput' as const), palette:fc.constantFrom('classic', 'furl', 'pastel', 'neon')})},
+  {weight:1, arbitrary:fc.record({t:fc.constant('sdel' as const)})},
   {weight:2, arbitrary:fc.record({t:fc.constant('replay' as const), back:fc.nat(20)})},
   {weight:1, arbitrary:fc.record({t:fc.constant('reuse' as const), back:fc.nat(20)})},
 );
@@ -78,11 +84,13 @@ function materialize(intents: Intent[], history: SyncOp[], next: () => string): 
     else if (i.t === 'gdel') op = {table:'guides', id:next(), rowId:guideId(i.g), kind:'del'};
     else if (i.t === 'aput') op = {table:'guide_assets', id:next(), rowId:assetId(i.a), kind:'put', fields:{id:assetId(i.a), guideId:guideId(i.g), name:'a.png', mime:'image/png', data:PNG, updatedAt:1}};
     else if (i.t === 'adel') op = {table:'guide_assets', id:next(), rowId:assetId(i.a), kind:'del'};
+    else if (i.t === 'sput') op = {table:'settings', id:next(), rowId:SETTINGS_ID, kind:'put', fields:{id:SETTINGS_ID, palette:i.palette}};
+    else if (i.t === 'sdel') op = {table:'settings', id:next(), rowId:SETTINGS_ID, kind:'del'};
     else if (history.length) {
       const old = history[history.length - 1 - (i.back % history.length)]!;
       if (i.t === 'replay') op = structuredClone(old);
       else op = old.kind === 'put'
-        ? {...old, fields:{...old.fields, ...(old.table === 'guides' ? {body:'# reused'} : {name:`reused ${(old.fields as {name:string}).name}`})}} as SyncOp
+        ? {...old, fields:{...old.fields, ...(old.table === 'guides' ? {body:'# reused'} : old.table === 'settings' ? {palette:old.fields.palette === 'retro' ? 'furl' : 'retro'} : {name:`reused ${(old.fields as {name:string}).name}`})}} as SyncOp
         : {...old, rowId:old.table === 'records' ? rowId(ROWS) : old.table === 'guides' ? guideId(GUIDES) : old.table === 'guide_assets' ? assetId(ASSETS) : wsId(WORKSPACES)};
     }
     if (op) { ops.push(op); history.push(op); }
@@ -92,7 +100,7 @@ function materialize(intents: Intent[], history: SyncOp[], next: () => string): 
 
 // ---- reference model of docs/storage.md, written without the bend domain ----
 
-type Row = {table:'records'|'workspaces'|'guides'|'guide_assets'; id:string; workspace?:string; guide?:string; rev:number; deleted:boolean; puzzle?:string; data:unknown};
+type Row = {table:'records'|'workspaces'|'guides'|'guide_assets'|'settings'; id:string; workspace?:string; guide?:string; rev:number; deleted:boolean; puzzle?:string; data:unknown};
 type Rejection = {id:string|null; reason:string; dependents:string[]};
 
 class Model {
@@ -156,6 +164,12 @@ class Model {
       } else if (current && !current.deleted) this.write({table:'guide_assets', id:op.rowId, rev:++this.rev, deleted:true, guide:current.guide, data:null});
       return;
     }
+    if (op.table === 'settings') {
+      if (op.kind === 'put') {
+        this.write({table:'settings', id:op.rowId, rev:++this.rev, deleted:false, data:op.fields});
+      } else if (current && !current.deleted) this.write({table:'settings', id:op.rowId, rev:++this.rev, deleted:true, data:null});
+      return;
+    }
     const library = this.live('records').map(r => r.data as Entry);
     if (op.kind === 'put') {
       const candidate = [...library.filter(e => e.id !== op.rowId), op.fields];
@@ -177,6 +191,8 @@ class Model {
       const first = this.receipts.get(op.id);
       op = {...op, puzzle:first ? JSON.parse(first.request).puzzle : this.rows.get(`records:${op.rowId}`)?.puzzle ?? '3x3x3'};
     }
+    // the server decodes before it looks up receipts, so an unknown palette is rejected whatever the op id
+    if (op.table === 'settings' && op.kind === 'put' && !PALETTES.includes(op.fields.palette)) return {id:op.id, reason:'invalid palette', dependents:[]};
     const request = canonical(op);
     const previous = this.receipts.get(op.id);
     if (previous) {
@@ -199,7 +215,7 @@ class Model {
 
 const view = (rows: {table:string; id:string; rev:number; deleted:boolean; data:unknown}[]) =>
   rows.map(r => canonical({table:r.table, id:r.id, rev:r.rev, deleted:r.deleted, data:r.data})).sort();
-const dataOf = (c: SyncChange) => c.table === 'records' ? c.entry : c.table === 'workspaces' ? c.workspace : c.table === 'guides' ? c.guide : c.asset;
+const dataOf = (c: SyncChange) => c.table === 'records' ? c.entry : c.table === 'workspaces' ? c.workspace : c.table === 'guides' ? c.guide : c.table === 'settings' ? c.settings : c.asset;
 const changeView = (changes: SyncChange[]) =>
   view(changes.map(c => ({...c, data:dataOf(c)})));
 const rejectionView = (rejected: SyncResponse['rejected'] | Rejection[]) =>

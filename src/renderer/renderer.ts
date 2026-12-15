@@ -159,7 +159,8 @@ export class CubeRenderer {
       this.scene.add(group);
       this.pieces.set(info.id, {id: info.id, group, body, outline, materials, stickers, patches: []});
     }
-    if (options.stickerColors) paintStickerColors(this.pieces.values(), STICKER_COLORS, BODY_COLOR, options.stickerColors);
+    // always paint: the active palette preset can recolor faces the workspace did not customize
+    paintStickerColors(this.pieces.values(), STICKER_COLORS, BODY_COLOR, options.stickerColors);
     this.solvedOutline = new THREE.LineSegments(outlineEdges, this.track(new THREE.LineBasicMaterial({color: 0x19c3e6})));
     this.solvedOutline.visible = false;
     this.scene.add(this.solvedOutline);

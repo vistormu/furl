@@ -16,6 +16,21 @@
   --sticker-green: #1e9e4a;
   --sticker-blue: #2457d6;
   --sticker-white: #f4f4f4;
+  /* the global cube palette (src/domain/palette.ts) overwrites these at runtime; these are the classic preset */
+  --palette-red: #d8342c;
+  --palette-orange: #f08a00;
+  --palette-yellow: #f2c200;
+  --palette-green: #1e9e4a;
+  --palette-blue: #2457d6;
+  --palette-white: #f4f4f4;
+  --banner-text: #ffffff;
+  --banner-navy: #1b2a5c;
+  --banner-blue: #2457d6;
+  --banner-green: #1e9e4a;
+  --banner-orange: #f08a00;
+  --banner-burnt: #e0701a;
+  --banner-scratch: #b35400;
+  --banner-red: #c22e27;
   --raised:
     inset 1px 1px 0 #ffffff,
     inset -1px -1px 0 #1a1a2e,
@@ -270,22 +285,22 @@ button:disabled {
 }
 
 .stickers i:nth-child(1) {
-  background: var(--sticker-red);
+  background: var(--palette-red);
 }
 .stickers i:nth-child(2) {
-  background: var(--sticker-orange);
+  background: var(--palette-orange);
 }
 .stickers i:nth-child(3) {
-  background: var(--sticker-yellow);
+  background: var(--palette-yellow);
 }
 .stickers i:nth-child(4) {
-  background: var(--sticker-green);
+  background: var(--palette-green);
 }
 .stickers i:nth-child(5) {
-  background: var(--sticker-blue);
+  background: var(--palette-blue);
 }
 .stickers i:nth-child(6) {
-  background: var(--sticker-white);
+  background: var(--palette-white);
 }
 
 /* Navy gradient nav bar */
@@ -400,8 +415,8 @@ main {
   margin: 0;
   height: 28px;
   padding: 6px 10px;
-  background: var(--color-blue);
-  color: var(--color-white);
+  background: var(--banner-blue);
+  color: var(--banner-text);
   font:
     700 12px/16px Arimo,
     Arial,
@@ -409,11 +424,11 @@ main {
 }
 
 .box.cube h2 {
-  background: var(--sticker-green);
+  background: var(--banner-green);
 }
 
 .box.flat h2 {
-  background: var(--sticker-orange);
+  background: var(--banner-orange);
 }
 
 .box-body {

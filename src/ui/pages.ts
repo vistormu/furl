@@ -259,6 +259,10 @@ export function mountPuzzles(ctx: PageContext): Page {
   }
 }
 
+/** Banner tones that collection category windows cycle through, in order; each is a token of the active palette. */
+export const CATEGORY_TONES = ['green', 'navy', 'burnt', 'blue', 'red'] as const;
+export const categoryTone = (index: number) => CATEGORY_TONES[index % CATEGORY_TONES.length]!;
+
 export function mountCollection(ctx: PageContext): Page {
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') => {
     const e = document.createElement(tag);
@@ -305,9 +309,10 @@ export function mountCollection(ctx: PageContext): Page {
   if (!workspaces.some(w => w.category)) {
     ctx.root.append(windowOf('collection', 'collection', workspaces, true));
   } else {
-    for (const name of existingCategories(workspaces)) ctx.root.append(windowOf(name, 'collection-category', workspaces.filter(w => sameCategory(w.category, name))));
+    const names = existingCategories(workspaces);
+    names.forEach((name, i) => ctx.root.append(windowOf(name, `collection-category tone-${categoryTone(i)}`, workspaces.filter(w => sameCategory(w.category, name)))));
     const rest = workspaces.filter(w => !w.category);
-    if (rest.length) ctx.root.append(windowOf('uncategorized', 'collection-category', rest));
+    if (rest.length) ctx.root.append(windowOf('uncategorized', `collection-category tone-${categoryTone(names.length)}`, rest));
     ctx.root.append(newPuzzle());
   }
 }

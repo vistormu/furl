@@ -76,7 +76,11 @@ export default async function guides(page: Page, url: string, errors: string[], 
   const stickerId = await app.pickCubeSticker();
   await stickerLabel.fill('alpha');
   assert.equal(await stickerLabel.inputValue(), 'α');
-  const storedLabels = () => page.evaluate(id => localStorage.getItem('furl:sticker-labels:' + id), workspaceId);
+  // labels live in the synced workspace record (0065)
+  const storedLabels = async () => {
+    const labels = (await furlOp(server, ['get', 'workspaces', workspaceId])).workspace?.stickerLabels;
+    return labels ? JSON.stringify(labels) : null;
+  };
   await until('label persisted', storedLabels, v => v !== null && JSON.parse(v)[stickerId] === 'α');
   await until('label patch on the net', paperPixels, n => n > bare + 20);
   await deselect();
