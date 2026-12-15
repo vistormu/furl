@@ -1,6 +1,6 @@
 # workspace sticker labels only persist in localStorage
 
-status: open
+status: closed
 category: improve
 
 per-workspace sticker labels ([0046](0046-labels-disappear-after-visiting-guide.md)) are stored only in `localStorage`, so canonical piece/position labels set in a workspace do not appear on other devices.

@@ -1,6 +1,6 @@
 # settings page has no preset sticker color palettes for all cubes
 
-status: open
+status: closed
 category: add
 
 sticker colors can only be customized face by face per workspace, with no app-wide way to switch all cubes to a preferred color palette preset.
