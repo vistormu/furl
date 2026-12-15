@@ -89,7 +89,7 @@ async function homeChangelog(page: Page, url: string) {
     await portal.getByRole('heading', {name: 'what furl does'}).waitFor();
     assert.equal(await portal.getByRole('heading', {name: 'sequence notation'}).count(), 1);
     assert.equal(await changelog.count(), 0);
-    assert.equal(await sidebar.getByRole('button', {name: 'see more'}).getAttribute('aria-expanded'), 'false');
+    assert.equal(await sidebar.getByRole('link', {name: 'see more'}).getAttribute('aria-expanded'), 'false');
   };
   await go(page, url, '');
   const latest = releases[0]!;
@@ -103,8 +103,9 @@ async function homeChangelog(page: Page, url: string) {
     const {left, right, width} = e.getBoundingClientRect();
     return width > 0 && left >= 0 && right <= innerWidth && document.documentElement.scrollWidth <= innerWidth;
   });
-  const seeMore = sidebar.getByRole('button', {name: 'see more'});
+  const seeMore = sidebar.getByRole('link', {name: 'see more'});
   assert.ok(await fitsPhone(seeMore), 'phone: see more fits without horizontal overflow');
+  assert.deepEqual(await seeMore.evaluate(e => { const s = getComputedStyle(e); return [s.color, s.backgroundColor, s.boxShadow]; }), ['rgb(26, 63, 204)', 'rgba(0, 0, 0, 0)', 'none']);
   await seeMore.click();
   await page.waitForURL(/\/#changelog$/);
   await changelog.waitFor();
@@ -118,7 +119,11 @@ async function homeChangelog(page: Page, url: string) {
   for (const name of changelogHeadings) {
     assert.ok(await changelog.getByRole('heading', {name, exact: true, level: 4}).count(), name);
   }
-  assert.equal(await sidebar.getByRole('button', {name: 'back'}).getAttribute('aria-expanded'), 'true');
+  const back = sidebar.getByRole('link', {name: 'back'});
+  assert.equal(await back.getAttribute('aria-expanded'), 'true');
+  assert.equal(await back.evaluate(e => getComputedStyle(e).color), 'rgb(26, 63, 204)');
+  assert.equal(await back.getAttribute('href'), '/');
+  assert.equal(await changelog.locator('header button').count(), 0);
   await page.goBack();
   await showOverview();
   assert.equal(await preview.getAttribute('data-changelog-test'), 'mounted');
@@ -127,13 +132,14 @@ async function homeChangelog(page: Page, url: string) {
   await page.reload(NAV);
   await ready(page);
   await changelog.waitFor();
-  await changelog.getByRole('button', {name: 'back'}).click();
+  assert.equal(await changelog.locator('header button').count(), 0);
+  await sidebar.getByRole('link', {name: 'back'}).click();
   await page.waitForURL(u => !u.hash);
   await showOverview();
 
   await go(page, url, '?from=site#changelog');
   await changelog.waitFor();
-  await sidebar.getByRole('button', {name: 'back'}).click();
+  await sidebar.getByRole('link', {name: 'back'}).click();
   await page.waitForURL(u => u.search === '?from=site' && !u.hash);
   await showOverview();
 }

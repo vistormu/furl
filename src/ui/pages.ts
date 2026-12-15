@@ -49,7 +49,7 @@ function mountHomeChangelog(root: HTMLElement, releases: Release[]): () => void 
     return () => {};
   }
   const main = root.querySelector<HTMLElement>('.portal-main')!;
-  const toggle = root.querySelector<HTMLButtonElement>('.news-toggle')!;
+  const toggle = root.querySelector<HTMLAnchorElement>('.news-toggle')!;
   root.querySelector('.news-title')!.textContent = releaseTitle(latest);
   root.querySelector('.news-summary')!.textContent = latest.summary;
 
@@ -59,7 +59,6 @@ function mountHomeChangelog(root: HTMLElement, releases: Release[]): () => void 
   view.innerHTML = `
     <header class="changelog-header">
       <h2 tabindex="-1">changelog</h2>
-      <button type="button">back</button>
     </header>
     <div class="box-body changelog-releases"></div>`;
   const heading = view.querySelector('h2')!;
@@ -95,6 +94,7 @@ function mountHomeChangelog(root: HTMLElement, releases: Release[]): () => void 
     const hadFocus = main.contains(document.activeElement);
     if (open !== view.isConnected) main.replaceChildren(...(open ? [view] : overview));
     toggle.textContent = open ? 'back' : 'see more';
+    toggle.setAttribute('href', open ? route : route + changelogHash);
     toggle.setAttribute('aria-expanded', String(open));
     if (hadFocus && !open) toggle.focus({preventScroll: true});
   };
@@ -106,7 +106,8 @@ function mountHomeChangelog(root: HTMLElement, releases: Release[]): () => void 
       showCurrentView();
     }
   };
-  toggle.onclick = () => {
+  toggle.onclick = event => {
+    event.preventDefault();
     if (urlShowsChangelog()) {
       close();
     } else {
@@ -115,7 +116,6 @@ function mountHomeChangelog(root: HTMLElement, releases: Release[]): () => void 
       heading.focus();
     }
   };
-  view.querySelector('button')!.onclick = close;
 
   // Handle same-page history before the app's document-wide route renderer.
   const onPopState = (event: PopStateEvent) => {
@@ -186,7 +186,7 @@ export async function mountHome(ctx: PageContext): Promise<Page> {
               <p class="news-summary"></p>
             </div>
           </section>
-          <button type="button" class="news-toggle" aria-controls="home-portal-main">see more</button>
+          <a href="#changelog" class="news-toggle" aria-controls="home-portal-main">see more</a>
         </div>
         <section class="box specs" aria-label="specs">
           <h2>specs</h2>
