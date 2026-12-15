@@ -9,6 +9,7 @@ export {
   type GuideEmbedLibraryEntry, type GuideEmbedWorkspace,
 } from './guide-embeds.ts';
 export {resolveLibrarySlug, slugifyName, type LibrarySlugResult} from './library-slug.ts';
+export {rewriteEntryForView, rewriteGuideEmbedsForView, rewritePrimitivesForView, rewriteSequenceForView} from './view-rewrite.ts';
 export {tokenizeForHighlight, type HighlightKind, type HighlightToken} from './highlight.ts';
 export {
   compileComposerText, compileLibrary, compileSequence, composerSource,

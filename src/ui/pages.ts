@@ -90,10 +90,19 @@ function mountHomeChangelog(root: HTMLElement, releases: Release[]): () => void 
   const overview = [...main.children];
   const route = location.pathname + location.search;
   const urlShowsChangelog = () => location.hash === changelogHash;
+  // scroll position of the overview, kept across the swap so `see more` and `back` never jump the viewport (the shorter changelog would clamp it)
+  let overviewY = 0;
   const showCurrentView = () => {
     const open = urlShowsChangelog();
     const hadFocus = main.contains(document.activeElement);
-    if (open !== view.isConnected) main.replaceChildren(...(open ? [view] : overview));
+    if (open !== view.isConnected) {
+      const y = window.scrollY;
+      if (open) overviewY = y;
+      main.replaceChildren(...(open ? [view] : overview));
+      const target = open ? y : overviewY;
+      window.scrollTo(0, target);
+      requestAnimationFrame(() => window.scrollTo(0, target));
+    }
     toggle.textContent = open ? 'back' : 'see more';
     toggle.setAttribute('href', open ? route : route + changelogHash);
     toggle.setAttribute('aria-expanded', String(open));

@@ -118,6 +118,22 @@ async function homeChangelog(page: Page, url: string) {
   await changelog.waitFor();
   assert.equal(await page.evaluate(() => window.scrollY), beforeChangelog);
   assert.ok(await fitsPhone(changelog), 'phone: changelog fits without horizontal overflow');
+  // `back` (history.back) returns to the overview at the same scroll position instead of jumping to the top
+  assert.equal(await page.evaluate(() => history.scrollRestoration), 'manual');
+  await sidebar.getByRole('link', {name: 'back'}).evaluate((e: HTMLElement) => e.click());
+  await page.waitForURL(u => !u.hash);
+  await showOverview();
+  await page.waitForTimeout(150);
+  assert.equal(await page.evaluate(() => window.scrollY), beforeChangelog, 'back keeps the scroll position');
+  await page.goForward();
+  await changelog.waitFor();
+  await page.goBack();
+  await showOverview();
+  await page.waitForTimeout(150);
+  assert.equal(await page.evaluate(() => window.scrollY), beforeChangelog, 'browser back keeps the scroll position');
+  await sidebar.getByRole('link', {name: 'see more'}).evaluate((e: HTMLElement) => e.click());
+  await page.waitForURL(/\/#changelog$/);
+  await changelog.waitFor();
   await page.setViewportSize(viewport);
   assert.equal(await portal.getByRole('heading', {name: 'what furl does'}).count(), 0);
   assert.equal(await portal.getByRole('heading', {name: 'sequence notation'}).count(), 0);
@@ -907,6 +923,7 @@ export default async function site(page: Page, url: string, errors: string[], se
   await collection(page, url, workspaceName);
   await collectionCategories(page, url, wsPath, workspaceName);
   await settingsPage(page, url, wsPath, workspaceName, server);
+  await defaultViewRewrite(page, url, server);
   await syncedStickerLabels(page, url, wsPath, server);
   await canonicalControls(page, url, wsPath);
   await palettePresets(page, url, wsPath, server);
@@ -1082,4 +1099,67 @@ async function canonicalControls(page: Page, url: string, wsPath: string) {
   const workspaceTrigger = page.getByRole('button', {name: 'workspace', exact: true});
   assert.deepEqual(await controlStyle(workspaceTrigger), trigger);
   await assertRaisedAction(page.getByRole('button', {name: 'new guide', exact: true}));
+}
+
+/** 0066: changing the default view renames every saved move into the new frame; the undo banner restores view and text. */
+async function defaultViewRewrite(page: Page, url: string, server: Server) {
+  const puzzle = D.getPuzzle('pocket-cube')!;
+  const original = "D L' F'";
+  await go(page, url, 'puzzles/pocket-cube/setup');
+  await page.locator('.prim-row').first().waitFor();
+  await page.getByRole('button', {name: 'create workspace »', exact: true}).click();
+  await page.waitForURL(/\/workspace\/[^/]+$/);
+  await ready(page);
+  const workspaceUrl = page.url();
+  const app = new App(page, url);
+  await app.newSequence();
+  const name = 'vr' + suffix();
+  await app.name(name, original);
+  await app.waitExpansion(original);
+  const physical = (text: string, view: string) => {
+    const result = D.compileLibrary([D.composerSource('t', text)], 't', {catalog: D.defaultCatalog(puzzle)});
+    assert.ok(result.ok);
+    return D.resolveWorkspaceMoves(puzzle, puzzle.defaultPrimitives, view, result.moves);
+  };
+  const rewritten = D.rewriteSequenceForView(puzzle, puzzle.defaultPrimitives, puzzle.defaultView, 'iso-ubr', original);
+  assert.notEqual(rewritten, original);
+  assert.deepEqual(physical(rewritten, 'iso-ubr'), physical(original, puzzle.defaultView));
+  const editorText = async () => {
+    await page.goto(workspaceUrl, NAV);
+    await ready(page);
+    await app.editor.waitFor({state: 'visible'});
+    return app.editor.inputValue();
+  };
+  const settings = async () => {
+    await page.locator('.breadcrumb').getByRole('link', {name: 'settings', exact: true}).click();
+    await page.locator('#ws-view').waitFor();
+  };
+  const viewLabel = async () => (await page.locator('#ws-view').textContent())!.replace('▾', '').trim();
+
+  await settings();
+  assert.equal(await viewLabel(), 'UFR');
+  await chooseDropdown(page.locator('#ws-view'), 'iso-ubr');
+  await banner(page).filter({hasText: 'changed default view to UBR'}).waitFor();
+  assert.equal(await viewLabel(), 'UBR');
+  // undo restores the view and the original text
+  await banner(page).getByRole('button', {name: 'undo'}).click();
+  await until('view restored', viewLabel, v => v === 'UFR');
+  // the restore is written in the background: wait until the server has the original view back, then read the text
+  const wsId = new URL(workspaceUrl).pathname.split('/').at(-1);
+  await until('view restored on the server', async () => (await serverWorkspaces(server)).find(w => w.id === wsId)?.workspace?.defaultView, v => v === puzzle.defaultView, 15000);
+  await until('original text restored', editorText, t => t === original);
+
+  // changing the view again rewrites the saved sequence and its open tab
+  await settings();
+  assert.equal(await viewLabel(), 'UFR', 'undo restored the stored view');
+  await chooseDropdown(page.locator('#ws-view'), 'iso-ubr');
+  await banner(page).filter({hasText: 'changed default view to UBR'}).waitFor();
+  assert.equal(await editorText(), rewritten);
+  await app.waitExpansion(rewritten);
+  await app.openLibrary();
+  assert.equal(await app.row(name).locator('.notation').textContent(), rewritten);
+  await page.reload(NAV);
+  await ready(page);
+  await app.openLibrary();
+  assert.equal(await app.row(name).locator('.notation').textContent(), rewritten);
 }

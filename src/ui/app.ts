@@ -84,6 +84,8 @@ function mountAppSettings(ctx: PageContext): Page {
 }
 
 export async function mountApp(root: HTMLElement, storage: StorageClient) {
+  // history navigation never moves the viewport on its own: pages restore their own scroll
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   root.innerHTML = `<div class="shell">
     <div class="site-band"><strong>Welcome to furl!</strong><span class="sep">|</span>v${version}<span class="hide-mobile"><span class="sep">|</span>best viewed in any browser</span></div>
     <div class="page">

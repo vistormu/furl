@@ -4,7 +4,7 @@ import {faceSwatchesHtml, paintFaceSwatches} from './face-swatches.ts';
 import {mountDropdown, positionDropdown} from './dropdown.ts';
 import * as D from '../domain/index.ts';
 import type {CameraStep} from '../renderer/index.ts';
-import {createWorkspace, deleteWorkspace, existingCategories, loadWorkspaces, normalizeCategory, putWorkspace, restoreWorkspace, type Workspace} from '../storage/index.ts';
+import {createWorkspace, deleteWorkspace, existingCategories, loadGuides, loadWorkspaces, normalizeCategory, putWorkspace, restoreWorkspace, workspaceLibraryKey, type Entry, type GuideRecord, type Workspace} from '../storage/index.ts';
 import type {Page, PageContext} from './app.ts';
 import {hexToHsv, hsvToHex, isHex, PRESET_BACKGROUNDS, type Hsv} from './colors.ts';
 
@@ -225,9 +225,59 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
     save();
     openCategories();
   };
+  const showView = () => {
+    viewSelect.value = draft.defaultView;
+    resetPreview();
+    renderer.setCameraView(D.getView(puzzle, draft.defaultView).direction, true);
+  };
+  /** a tab of the workspace page keeps its own copy of the text, so the saved tabs are rewritten with the sequences */
+  type TabCopy = {entry: Entry; text: string};
+  const rewriteTabs = (tabState: unknown, rewrite: (text: string) => string, rewriteEntry: (entry: Entry) => Entry) => {
+    const state = tabState as {tabs?: TabCopy[]} | undefined;
+    if (!state || !Array.isArray(state.tabs)) return tabState;
+    return {...state, tabs: state.tabs.map(t => ({...t, entry: rewriteEntry(t.entry), text: rewrite(t.text)}))};
+  };
+  /** Changing the view renames every saved move into the new frame, so sequences and guides keep their physical moves; undo restores all. */
+  const changeView = async (next: string) => {
+    const previous = {view: draft.defaultView, primitives: structuredClone(draft.primitives), tabState: structuredClone(draft.tabState)};
+    if (next === previous.view) return;
+    draft.defaultView = next;
+    draft.primitives = D.rewritePrimitivesForView(puzzle, previous.primitives, previous.view, next);
+    resetPreview();
+    renderer.setCameraView(D.getView(puzzle, next).direction, true);
+    renderList(false);
+    const rewrite = (text: string) => D.rewriteSequenceForView(puzzle, previous.primitives, previous.view, next, text);
+    const rewriteEntry = (entry: Entry) => D.rewriteEntryForView(puzzle, previous.primitives, previous.view, next, entry);
+    try {
+      const key = workspaceLibraryKey(draft);
+      const entries = (await ctx.storage.view()).library.filter(e => e.puzzle === key);
+      const guides = loadGuides(draft.id);
+      const now = Date.now();
+      const changedEntries = entries.map(e => ({before: e, after: rewriteEntry(e)})).filter(({before, after}) => JSON.stringify(before) !== JSON.stringify(after));
+      const changedGuides = guides.map(g => ({before: g, after: {...g, body: D.rewriteGuideEmbedsForView(puzzle, previous.primitives, previous.view, next, g.body), updatedAt: now}}))
+        .filter(({before, after}) => before.body !== after.body);
+      draft.tabState = rewriteTabs(draft.tabState, rewrite, rewriteEntry);
+      await putWorkspace(draft, undefined, changedGuides.map(g => g.after));
+      for (const {after} of changedEntries) await ctx.storage.saveEntry(after);
+      ctx.undo.show(`changed default view to ${D.getView(puzzle, next).label}`, () => {
+        draft.defaultView = previous.view;
+        draft.primitives = previous.primitives;
+        draft.tabState = previous.tabState;
+        showView();
+        renderList(false);
+        const restoredAt = Date.now();
+        const restoredGuides: GuideRecord[] = changedGuides.map(g => ({...g.before, updatedAt: restoredAt}));
+        void putWorkspace(draft, undefined, restoredGuides)
+          .then(async () => { for (const {before} of changedEntries) await ctx.storage.saveEntry(before); })
+          .catch(() => ctx.undo.error('could not restore the default view'));
+      });
+    } catch {
+      ctx.undo.error('could not rewrite sequences for the new default view');
+    }
+  };
   viewSelect.onchange = () => {
+    if (settings) { void changeView(viewSelect.value); return; }
     draft.defaultView = viewSelect.value;
-    save();
     resetPreview();
     renderer.setCameraView(D.getView(puzzle, draft.defaultView).direction, true);
   };
