@@ -1,4 +1,4 @@
-import {PLAYBACK_SPEEDS, type PuzzleDefinition, type SimplifyMode} from "../domain/index.ts";
+import {PLAYBACK_SPEEDS, mirrorPlanesForView, type PuzzleDefinition, type SimplifyMode} from "../domain/index.ts";
 import {mountDropdown} from "./dropdown.ts";
 
 type Choice<T extends string> = {id: T; label: string};
@@ -13,10 +13,10 @@ export function mountSpeedDropdown(button: HTMLButtonElement) {
   });
 }
 
-export function sequenceActionsHtml(puzzle: PuzzleDefinition): string {
+export function sequenceActionsHtml(puzzle: PuzzleDefinition, viewId = puzzle.defaultView): string {
   return `<div class="actions">
   <button type="button" data-action="invert">invert</button>
-  <div${puzzle.mirrorPlanes.length ? "" : " hidden"}><button type="button" class="mirror-btn" data-action="mirror" aria-label="Mirror sequence"></button></div>
+  <div${mirrorPlanesForView(puzzle, viewId).length ? "" : " hidden"}><button type="button" class="mirror-btn" data-action="mirror" aria-label="Mirror sequence"></button></div>
   <div><button type="button" class="simplify-btn" data-action="simplify"></button></div>
 </div>`;
 }
@@ -47,9 +47,10 @@ export function bindSequenceActions(
   row: HTMLElement,
   puzzle: PuzzleDefinition,
   actions: {invert: () => void; mirror: (plane: string | null) => void; simplify: (mode: SimplifyMode | null) => void},
+  viewId = puzzle.defaultView,
 ) {
   const invert = row.querySelector<HTMLButtonElement>('[data-action="invert"]')!;
-  const mirror = bindDropdown(row, "mirror", puzzle.mirrorPlanes, actions.mirror);
+  const mirror = bindDropdown(row, "mirror", mirrorPlanesForView(puzzle, viewId), actions.mirror);
   const simplify = bindDropdown(row, "simplify", SIMPLIFY_OPTIONS, actions.simplify);
   invert.onclick = actions.invert;
   return {

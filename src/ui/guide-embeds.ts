@@ -210,7 +210,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
         <button type="button" class="speed-btn" aria-label="Playback speed"></button>
         <span class="spacer"></span>
         <div class="embed-tools">
-          ${sequenceActionsHtml(puzzle!)}
+          ${sequenceActionsHtml(puzzle!, workspace.defaultView)}
           <button type="button" class="analytics-toggle" data-action="analytics" aria-pressed="false">analytics</button>
         </div>
       </div>
@@ -268,7 +268,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
       let moves = next.inverse ? D.invertMoves(base.moves) : base.moves;
       if (next.mirror) {
         const relative = moves.map(move => definition.unmapMoveForView(defaultView, move));
-        moves = D.mirrorMoves(definition, next.mirror, relative).map(move => definition.mapMoveForView(defaultView, move));
+        moves = D.mirrorMoves(definition, next.mirror, relative, defaultView).map(move => definition.mapMoveForView(defaultView, move));
       }
       if (!D.validateMoves(definition, moves, sequence.start).ok) {
         notice.textContent = 'a turn is blocked after setup';
@@ -291,7 +291,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
       invert: () => transform({...sequence.transform, inverse: !sequence.transform.inverse}),
       mirror: plane => transform({...sequence.transform, mirror: plane}),
       simplify: mode => transform({...sequence.transform, simplify: mode}, true),
-    });
+    }, workspace.defaultView);
     cleanup.push(actions.dispose);
     well.addEventListener('pointerdown', () => promote(e));
     viewer.querySelectorAll<HTMLElement>('[data-step]').forEach(b => b.addEventListener('click', () => {

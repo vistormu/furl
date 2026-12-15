@@ -71,3 +71,4 @@ export {
   type Bandaged3x3Analysis, type Bandaged3x3Family, type Bandaged3x3Puzzle, type BandagedPiece, type Bandaged3x3Spec, type Bandaged3x3TurnData, type CubeSymmetry,
 } from './bandaged3x3.ts';
 export {BANDAGED_3X3_CATALOG, MONDRIAN_CUBE, POCKET_CUBE} from './bandagedCatalog.ts';
+export {mirrorPlanesForView} from './puzzles.ts';

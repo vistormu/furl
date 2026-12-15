@@ -144,6 +144,7 @@ export type PuzzleDefinition = {
   readonly unmapMoveForView: (viewId: string, move: Move) => Move;
   /** symmetry planes across which sequences can be mirrored (empty for chiral puzzles) */
   readonly mirrorPlanes: readonly MirrorPlane[];
+  readonly mirrorPlanesForView?: (viewId: string) => readonly MirrorPlane[];
   readonly createRenderer: (options: PuzzleRendererOptions) => PuzzleRenderer;
   /** number of real families; catalog values at or above it are half-turn virtual families (see `expandVirtualMoves`) */
   readonly familyCount: number;
@@ -243,11 +244,13 @@ export const getPuzzle = (id: string): PuzzleDefinition | undefined => PUZZLES.f
 export const getView = (puzzle: PuzzleDefinition, id: string): PuzzleView =>
   puzzle.views.find(v => v.id === id) ?? puzzle.views.find(v => v.id === puzzle.defaultView)!;
 export const legalMove = (puzzle: PuzzleDefinition, id: string): LegalMove | undefined => puzzle.legalMoves.find(m => m.id === id);
-export const getMirrorPlane = (puzzle: PuzzleDefinition, id: string): MirrorPlane | undefined => puzzle.mirrorPlanes.find(p => p.id === id);
+export const mirrorPlanesForView = (puzzle: PuzzleDefinition, viewId: string): readonly MirrorPlane[] =>
+  puzzle.mirrorPlanesForView?.(viewId) ?? puzzle.mirrorPlanes;
+export const getMirrorPlane = (puzzle: PuzzleDefinition, id: string, viewId = puzzle.defaultView): MirrorPlane | undefined => mirrorPlanesForView(puzzle, viewId).find(p => p.id === id);
 
-/** Mirrors a list of canonical moves across the puzzle's named symmetry plane. */
-export function mirrorMoves(puzzle: PuzzleDefinition, planeId: string, moves: readonly Move[]): Move[] {
-  const plane = getMirrorPlane(puzzle, planeId);
+/** Mirrors view-relative moves across a plane valid in that view. */
+export function mirrorMoves(puzzle: PuzzleDefinition, planeId: string, moves: readonly Move[], viewId = puzzle.defaultView): Move[] {
+  const plane = getMirrorPlane(puzzle, planeId, viewId);
   if (!plane) throw new RangeError(`unknown mirror plane ${planeId}`);
   return moves.map(m => plane.mirrorMove(m));
 }
@@ -293,7 +296,7 @@ export function resolveWorkspaceMoves(
   moves: readonly Move[],
   mirrorPlaneId?: string | null,
 ): Move[] {
-  const plane = mirrorPlaneId ? getMirrorPlane(puzzle, mirrorPlaneId) : undefined;
+  const plane = mirrorPlaneId ? getMirrorPlane(puzzle, mirrorPlaneId, viewId) : undefined;
   if (mirrorPlaneId && !plane) throw new RangeError(`unknown mirror plane ${mirrorPlaneId}`);
   return moves.map(m => {
     const legal = legalMove(puzzle, primitives[m.family]?.move ?? '');

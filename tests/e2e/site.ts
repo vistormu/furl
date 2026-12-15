@@ -307,9 +307,12 @@ async function puzzlesAndSetup(page: Page, url: string) {
 
   const workspaceName = `wide-${suffix()}`;
   await name.fill(workspaceName);
-  await page.getByRole('button', {name: 'create workspace »', exact: true}).click();
+  await page.evaluate(() => window.scrollTo(0, 100));
+  assert.ok(await page.evaluate(() => window.scrollY) > 0);
+  await page.getByRole('button', {name: 'create workspace »', exact: true}).evaluate((e: HTMLElement) => e.click());
   await page.locator('.sequences').waitFor();
   await ready(page);
+  assert.equal(await page.evaluate(() => window.scrollY), 0, 'programmatic navigation starts at the top');
   const wsPath = new URL(page.url()).pathname;
   assert.match(wsPath, /^\/workspace\/[0-9a-f-]{36}$/);
   assert.equal(await crumbs(page), mobile ? `you are here: collection » ${workspaceName} » library settings` : `you are here: furl » collection » ${workspaceName} » library settings`);

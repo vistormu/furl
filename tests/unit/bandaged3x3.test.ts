@@ -6,6 +6,7 @@ import {
   type CubeState3x3, type Move, type PuzzleState,
 } from '../../src/domain/index.ts';
 import {blockedMoveMessage} from '../../src/domain/puzzles.ts';
+import {mirrorPlanesForView} from '../../src/domain/puzzles.ts';
 import {getPuzzle as getBuiltinPuzzle} from '../../src/domain/builtin.ts';
 import {decodeSyncedWorkspace} from '../../src/storage/workspace-codec.ts';
 import {createBandaged3x3VisualSpec, fusedEdgePositions, fusedStickerGeometry} from '../../src/renderer/bandaged3x3.ts';
@@ -86,6 +87,31 @@ describe('block validation', () => {
 });
 
 describe('move legality', () => {
+  test('every offered view-relative mirror preserves solved block legality', () => {
+    for (const puzzle of [P, MONDRIAN_CUBE.definition]) {
+      for (const view of puzzle.views) {
+        const offered = mirrorPlanesForView(puzzle, view.id);
+        for (const physical of puzzle.legalMoves) {
+          const move = {family: physical.family, amount: physical.amount, reversed: false};
+          const relative = puzzle.unmapMoveForView(view.id, move);
+          for (const plane of offered) {
+            if (!puzzle.checkMove!(SOLVED_3X3, move).ok) continue;
+            const [reflected] = mirrorMoves(puzzle, plane.id, [relative], view.id);
+            const mapped = puzzle.mapMoveForView(view.id, reflected!);
+            expect(puzzle.checkMove!(SOLVED_3X3, mapped).ok).toBe(true);
+            expect(() => puzzle.applyMoves(SOLVED_3X3, [mapped])).not.toThrow();
+          }
+        }
+        for (const plane of puzzle.mirrorPlanes.filter(p => !offered.some(o => o.id === p.id))) {
+          expect(() => resolveWorkspaceMoves(puzzle, puzzle.defaultPrimitives, view.id, [turn('R')], plane.id)).toThrow(RangeError);
+          expect(() => mirrorMoves(puzzle, plane.id, [turn('R')], view.id)).toThrow(RangeError);
+        }
+      }
+    }
+    expect(mirrorPlanesForView(P, 'iso-ufr').map(p => p.id)).toEqual(['rf', 'uf', 'ur']);
+    expect(mirrorPlanesForView(P, 'iso-ubr').map(p => p.id)).toEqual(['uf']);
+    expect(mirrorPlanesForView(MONDRIAN_CUBE.definition, 'iso-ubr')).toEqual([]);
+  });
   test('UBR checks the mapped physical face for both bandaged presets', () => {
     for (const puzzle of [P, MONDRIAN_CUBE.definition]) {
       const mapped = puzzle.mapMoveForView('iso-ubr', turn('R'));

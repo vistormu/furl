@@ -13,7 +13,7 @@ import {applyMove, applyMoves, ORBITS, PIECE_BY_ID, PIECES_3X3, SOLVED_3X3, type
 import {cross, dot, FACE_NORMALS, FACE_UPS, inLayers, rotateVec, turnCount, type Vec3} from './rigid.ts';
 import type {Move} from './sequence-types.ts';
 import {createLegalSimplifier, orbitStatesEqual} from './simplify-legal.ts';
-import {createMirrorPlanes, createViewMapper, ORTHOGONAL_MIRROR_PLANES, type MirrorPlaneCandidate} from './symmetry.ts';
+import {createMirrorPlanes, createViewMapper, frameToWorld, ORTHOGONAL_MIRROR_PLANES, type MirrorPlaneCandidate} from './symmetry.ts';
 
 const FAMILY_COUNT = BANDAGED_3X3_FAMILIES.length;
 const isRotation = (family: Bandaged3x3Family) => family.group === 'rotation';
@@ -376,6 +376,8 @@ export function createBandaged3x3(spec: Bandaged3x3Spec): Bandaged3x3Puzzle {
 
   const symmetries = blockSymmetries(blocks);
   const viewMapper = createViewMapper(BANDAGED_3X3_FAMILIES, 'octahedral');
+  const candidates = mirrorCandidates(symmetries);
+  const mirrorPlanes = createMirrorPlanes(BANDAGED_3X3_FAMILIES, candidates);
 
   let rendererFactory: ((options: PuzzleRendererOptions) => PuzzleRenderer) | undefined;
   const definition: PuzzleDefinition = Object.freeze({
@@ -402,7 +404,11 @@ export function createBandaged3x3(spec: Bandaged3x3Spec): Bandaged3x3Puzzle {
     extraAliases: CUBE_3X3X3.extraAliases,
     mapMoveForView: viewMapper.map,
     unmapMoveForView: viewMapper.unmap,
-    mirrorPlanes: createMirrorPlanes(BANDAGED_3X3_FAMILIES, mirrorCandidates(symmetries)),
+    mirrorPlanes,
+    mirrorPlanesForView: viewId => mirrorPlanes.filter(plane => {
+      const normal = frameToWorld(viewMapper.frameOf(viewId), candidates.find(c => c.id === plane.id)!.normal);
+      return candidates.some(c => Math.abs(Math.abs(dot(normal, c.normal)) - 1) < 1e-9);
+    }),
     createRenderer: options => {
       if (!rendererFactory) throw new Error(`no renderer registered for ${spec.id}`);
       return rendererFactory(options);
