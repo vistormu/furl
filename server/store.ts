@@ -16,6 +16,7 @@ import {decodeOperation,canonical,type Operation,type Receipt,type Snapshot,type
 import type {GuideRow} from '../src/storage/guide-codec';
 import type {GuideAssetRow} from '../src/storage/guide-asset-codec';
 import type {WorkspaceRecord} from '../src/storage/workspace-codec';
+import type {SettingsRow, SettingsSyncOp} from '../src/storage/settings-codec';
 import {decodeSyncOp, revision, toRecordOperation, type GuideAssetSyncOp, type GuideSyncOp, type SyncChange, type SyncResponse, type SyncTable, type WorkspaceSyncOp} from '../src/storage/sync-codec';
 import {decide,replayReceipt} from '../src/storage/domain';
 class InvalidOperation extends Error {
@@ -43,6 +44,7 @@ export class Store{
           CREATE INDEX IF NOT EXISTS guides_workspace ON guides(workspace_id);
           CREATE TABLE IF NOT EXISTS guide_assets(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,deleted INTEGER NOT NULL,guide_id TEXT,data TEXT);
           CREATE INDEX IF NOT EXISTS guide_assets_guide ON guide_assets(guide_id);
+          CREATE TABLE IF NOT EXISTS settings(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,deleted INTEGER NOT NULL,data TEXT);
         `);
         // Databases created before the epoch column keep their rows and get a fresh epoch.
         if (!(this.db.query('PRAGMA table_info(meta)').all() as {name:string}[]).some(c => c.name === 'epoch'))
@@ -55,7 +57,8 @@ export class Store{
               COALESCE((SELECT MAX(revision) FROM records), 0),
               COALESCE((SELECT MAX(revision) FROM workspaces), 0),
               COALESCE((SELECT MAX(revision) FROM guides), 0),
-              COALESCE((SELECT MAX(revision) FROM guide_assets), 0))
+              COALESCE((SELECT MAX(revision) FROM guide_assets), 0),
+              COALESCE((SELECT MAX(revision) FROM settings), 0))
             WHERE id=1
           `);
         } else if (version !== 2) throw new Error('unsupported database version');
@@ -127,12 +130,19 @@ export class Store{
     return rows.map(r => ({id:r.id, revision:r.revision, deleted:!!r.deleted, asset:r.data ? JSON.parse(r.data) : null}));
   }
 
+  private settings(since: number, liveOnly = false): SettingsRow[] {
+    const rows = this.db.query('SELECT * FROM settings WHERE revision>? AND (?=0 OR deleted=0) ORDER BY rowid')
+      .all(since, Number(liveOnly)) as {id:string;revision:number;deleted:number;data:string|null}[];
+    return rows.map(r => ({id:r.id, revision:r.revision, deleted:!!r.deleted, settings:r.data ? JSON.parse(r.data) : null}));
+  }
+
   private changes(since: number, liveOnly = false): SyncChange[] {
     return [
       ...this.records(since, liveOnly).map(({revision, ...row}) => ({table:'records' as const, rev:revision, ...row})),
       ...this.workspaces(since, liveOnly).map(({revision, ...row}) => ({table:'workspaces' as const, rev:revision, ...row})),
       ...this.guides(since, liveOnly).map(({revision, ...row}) => ({table:'guides' as const, rev:revision, ...row})),
       ...this.guideAssets(since, liveOnly).map(({revision, ...row}) => ({table:'guide_assets' as const, rev:revision, ...row})),
+      ...this.settings(since, liveOnly).map(({revision, ...row}) => ({table:'settings' as const, rev:revision, ...row})),
     ];
   }
 
@@ -149,7 +159,7 @@ export class Store{
     return this.db.query('SELECT request,receipt FROM operations WHERE id=?').get(id) as {request:string;receipt:string}|null;
   }
 
-  private applyOperation(operation: Operation | WorkspaceSyncOp | GuideSyncOp | GuideAssetSyncOp): Receipt {
+  private applyOperation(operation: Operation | WorkspaceSyncOp | GuideSyncOp | GuideAssetSyncOp | SettingsSyncOp): Receipt {
     const request = canonical(operation);
     const previous = this.previousOperation(operation.id);
     if (previous) {
@@ -163,7 +173,8 @@ export class Store{
       receipt = this.db.transaction(() => {
         const revision = !('table' in operation) ? this.writeRecord(operation)
           : operation.table === 'guides' ? this.writeGuide(operation)
-          : operation.table === 'guide_assets' ? this.writeGuideAsset(operation) : this.writeWorkspace(operation);
+          : operation.table === 'guide_assets' ? this.writeGuideAsset(operation)
+          : operation.table === 'settings' ? this.writeSettings(operation) : this.writeWorkspace(operation);
         return {version:1 as const, operationId:operation.id, status:'accepted' as const, revision};
       })();
     } catch (error) {
@@ -215,6 +226,18 @@ export class Store{
       const guides = this.db.query('SELECT id FROM guides WHERE workspace_id=? AND deleted=0 ORDER BY rowid').all(op.rowId) as {id:string}[];
       for (const {id} of guides) this.dropGuide(id);
     }
+    return revision;
+  }
+
+  /** Last writer wins: the settings row holds one device-independent value per setting. */
+  private writeSettings(op: SettingsSyncOp): number {
+    if (op.kind === 'del' && !this.db.query('SELECT 1 FROM settings WHERE id=? AND deleted=0').get(op.rowId))
+      return this.revision();
+    const revision = this.advanceRevision();
+    this.db.query(`
+      INSERT INTO settings VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+        revision=excluded.revision, deleted=excluded.deleted, data=excluded.data
+    `).run(op.rowId, revision, Number(op.kind === 'del'), op.kind === 'put' ? canonical(op.fields) : null);
     return revision;
   }
 

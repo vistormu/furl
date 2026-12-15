@@ -1,18 +1,20 @@
 import {decodeEntry, decodeOperation, decodeReceipt, decodeSnapshot, canonical, uuid, puzzleKey, type Entry, type Operation, type Receipt, type Draft, type RecordValue} from './codec';
 import {decide, validate, incomingDraft} from './domain';
 import {asSyncOp, decodeSyncOp, decodeSyncResponse} from './sync-codec';
-import {decodeWorkspaceSnapshot, type SyncedWorkspace, type WorkspaceRecord} from './workspace-codec';
+import {decodeSyncedWorkspace, decodeWorkspaceSnapshot, type SyncedWorkspace, type WorkspaceRecord} from './workspace-codec';
 import {legacyWorkspaceEnvelope, mergeRows, readLegacyWorkspaces, removeLegacyWorkspaceEnvelope, workspaceDelete, workspaceProjection, workspacePut, workspaceSeeds, type WorkspaceOutgoing} from './workspace-state';
 import {publishWorkspaces} from './workspaces';
 import {decodeGuide, decodeGuideDraft, decodeGuideRows, type GuideDraft, type GuideRecord, type GuideRow} from './guide-codec';
 import {guideAssetDelete, guideAssetProjection, guideAssetPut, guideAssetVersions, guideDelete, guideProjection, guidePut, type GuideAssetOutgoing, type GuideOutgoing} from './guide-state';
 import {decodeGuideAsset, decodeGuideAssetRows, type GuideAsset, type GuideAssetRow} from './guide-asset-codec';
 import {publishGuides} from './guides';
+import {decodeAppSettings, decodeSettingsRows, settingsProjection, settingsPut, type AppSettings, type SettingsOutgoing, type SettingsRow} from './settings-codec';
 
 export type Outgoing = {table?:'records'; operation:Operation; status:'pending'|'acknowledged'|'rejected'; receipt?:Receipt; error?:string};
 export type LocalState = {version:1; deviceId:string; revision:number; records:RecordValue[]; outbox:Outgoing[]; draft:Draft|null; activeId:string|null; resetEpoch?:number; serverEpoch?:string};
 type StoredState = Omit<LocalState,'outbox'> & {
-  outbox:(Outgoing | WorkspaceOutgoing | GuideOutgoing | GuideAssetOutgoing)[];
+  outbox:(Outgoing | WorkspaceOutgoing | GuideOutgoing | GuideAssetOutgoing | SettingsOutgoing)[];
+  settings:SettingsRow[];
   workspaces:WorkspaceRecord[];
   guides:GuideRow[];
   guideAssets:GuideAssetRow[];
@@ -29,6 +31,7 @@ const sequenceOps = (outbox: StoredState['outbox']) => outbox.filter((row): row 
 const workspaceOps = (outbox: StoredState['outbox']) => outbox.filter((row): row is WorkspaceOutgoing => row.table === 'workspaces');
 const guideOps = (outbox: StoredState['outbox']) => outbox.filter((row): row is GuideOutgoing => row.table === 'guides');
 const assetOps = (outbox: StoredState['outbox']) => outbox.filter((row): row is GuideAssetOutgoing => row.table === 'guide_assets');
+const settingsOps = (outbox: StoredState['outbox']) => outbox.filter((row): row is SettingsOutgoing => row.table === 'settings');
 const visibleAssets = (state: StoredState) => guideAssetProjection(state.guideAssets, assetOps(state.outbox));
 /** Queues deletes of a guide's visible assets and returns them (data included) for an undo. */
 function deleteAssetsOf(state: StoredState, guideIds: ReadonlySet<string>): GuideAsset[] {
@@ -37,6 +40,24 @@ function deleteAssetsOf(state: StoredState, guideIds: ReadonlySet<string>): Guid
   return doomed;
 }
 const versionKey = (versions: ReadonlyMap<string, string>) => [...versions].map(([id, v]) => `${id}:${v}`).join('|');
+
+/**
+ * How a workspace put treats sticker labels, resolved inside the local transaction against the latest visible row:
+ * `keepLabels` writes every other field and keeps the stored labels, `onlyLabels` writes the labels onto the stored row,
+ * `fillLabels` does the same only while the stored row has no labels.
+ */
+export type WorkspaceMerge = 'keepLabels' | 'onlyLabels' | 'fillLabels';
+
+function mergeWorkspace(workspace: SyncedWorkspace, current: SyncedWorkspace | undefined, merge: WorkspaceMerge): SyncedWorkspace | null {
+  const withLabels = (base: SyncedWorkspace, labels: SyncedWorkspace['stickerLabels']) => {
+    const {stickerLabels: _, ...rest} = base;
+    return decodeSyncedWorkspace(labels ? {...rest, stickerLabels:labels} : rest, false);
+  };
+  if (merge === 'keepLabels') return withLabels(workspace, current?.stickerLabels);
+  if (!current || (merge === 'fillLabels' && current.stickerLabels)) return null;
+  const next = withLabels(current, workspace.stickerLabels);
+  return canonical(next) === canonical(current) ? null : next;
+}
 
 export const SYNC_BATCH_BYTES = 8 * 1024 * 1024;
 /** The longest prefix of `ops` whose JSON fits `budget` bytes, and never less than one op. */
@@ -77,15 +98,17 @@ function validateState(state: StoredState) {
   state.guides ??= [];
   state.guideDrafts ??= [];
   state.guideAssets ??= [];
+  state.settings ??= [];
   decodeSnapshot({version:1, revision:state.revision, records:state.records}, false);
   if (state.workspaces !== undefined)
     decodeWorkspaceSnapshot({version:1, revision:state.revision, records:state.workspaces});
   decodeGuideRows(state.guides, state.revision);
   decodeGuideAssetRows(state.guideAssets, state.revision);
+  decodeSettingsRows(state.settings, state.revision);
   if (!Array.isArray(state.guideDrafts)) throw new Error('invalid guide drafts');
   state.guideDrafts.forEach(decodeGuideDraft);
   for (const row of state.outbox) {
-    if (row.table === 'workspaces' || row.table === 'guides' || row.table === 'guide_assets') decodeSyncOp(row.operation, false, false);
+    if (row.table === 'workspaces' || row.table === 'guides' || row.table === 'guide_assets' || row.table === 'settings') decodeSyncOp(row.operation, false, false);
     else decodeOperation(row.operation, false);
     if (!['pending','acknowledged','rejected'].includes(row.status)) throw new Error('invalid outbox state');
     if (row.receipt) decodeReceipt(row.receipt, row.operation.id);
@@ -123,6 +146,7 @@ function reconcile(state: StoredState, response: ReturnType<typeof decodeSyncRes
   }
   state.guides = replace ? response.guides : mergeRows(state.guides, response.guides);
   state.guideAssets = replace ? response.assets : mergeRows(state.guideAssets, response.assets);
+  state.settings = replace ? response.settings : mergeRows(state.settings, response.settings);
   state.records = records;
   state.workspaces = replace ? response.workspaces : mergeRows(state.workspaces, response.workspaces);
   state.revision = response.rev;
@@ -163,6 +187,9 @@ export class StorageClient {
   onQueued?: () => void;
   onSynced?: () => void;
   onWorkspaceWriteFailed?: (error: unknown) => void;
+  /** runs when the synced app settings change: a local write, another tab or a sync */
+  onSettingsChanged?: () => void;
+  settingsSnapshot: AppSettings | null = null;
   workspaceSnapshot: readonly SyncedWorkspace[] = [];
   guideSnapshot: readonly GuideRecord[] = [];
   guideDraftSnapshot: readonly GuideDraft[] = [];
@@ -260,7 +287,11 @@ export class StorageClient {
     this.guideDraftSnapshot = state.guideDrafts;
     this.guideAssetSnapshot = assets;
     if (guidesChanged && notify) publishGuides(this);
-    return changed || guidesChanged;
+    const settings = settingsProjection(state.settings, settingsOps(state.outbox));
+    const settingsChanged = canonical(this.settingsSnapshot) !== canonical(settings);
+    this.settingsSnapshot = settings;
+    if (settingsChanged) this.onSettingsChanged?.();
+    return changed || guidesChanged || settingsChanged;
   }
 
   private change<T>(update: (state: StoredState) => T, notify = false): Promise<T> {
@@ -273,7 +304,7 @@ export class StorageClient {
         try {
           state = request.result ? validateState(request.result) : {
             version:1, deviceId:crypto.randomUUID(), revision:0, records:[], outbox:[], draft:null, activeId:null,
-            workspaces:[], workspaceOrder:[], legacyWorkspaces:[], guides:[], guideDrafts:[], guideAssets:[],
+            workspaces:[], workspaceOrder:[], legacyWorkspaces:[], guides:[], guideDrafts:[], guideAssets:[], settings:[],
           };
           result = update(state);
           store.put(state, 'state');
@@ -369,8 +400,8 @@ export class StorageClient {
   }
 
   async writeWorkspace(id: string, workspace?: SyncedWorkspace, index?: number, migrateBareKey = false, restoreGuides: readonly GuideRecord[] = [],
-      deletedGuides?: GuideRecord[], restoreAssets: readonly GuideAsset[] = [], deletedAssets?: GuideAsset[]) {
-    const outgoing = workspace ? workspacePut(workspace) : workspaceDelete(id);
+      deletedGuides?: GuideRecord[], restoreAssets: readonly GuideAsset[] = [], deletedAssets?: GuideAsset[], merge?: WorkspaceMerge) {
+    let outgoing = workspace ? workspacePut(workspace) : workspaceDelete(id);
     decodeSyncOp(outgoing.operation);
     const restored = restoreGuides.map(g => decodeGuide(g));
     if (restored.some(g => g.workspaceId !== id)) throw new Error('guide belongs to another workspace');
@@ -378,6 +409,11 @@ export class StorageClient {
     if (restoredAssets.some(a => !restored.some(g => g.id === a.guideId))) throw new Error('asset belongs to another guide');
     return this.queued(state => {
       const visible = workspaceProjection(state, workspaceOps(state.outbox));
+      if (workspace && merge) {
+        const merged = mergeWorkspace(workspace, visible.find(w => w.id === id), merge);
+        if (!merged) return false;
+        outgoing = workspacePut(merged);
+      }
       if (migrateBareKey && workspace && (state.migratedPuzzleKeys?.includes(workspace.puzzleId)
           || visible.some(w => w.libraryKey === workspace.puzzleId))) return false;
       const order = visible.map(w => w.id);
@@ -404,6 +440,11 @@ export class StorageClient {
       }
       return true;
     }, !workspace || restored.length > 0);
+  }
+
+  /** The server-confirmed row of a workspace, without pending local operations. */
+  async confirmedWorkspace(id: string) {
+    return (await this.readState()).workspaces.find(row => row.id === id)?.workspace ?? null;
   }
 
   /** Confirmed live guides with pending operations applied, plus device-local drafts. */
@@ -489,6 +530,17 @@ export class StorageClient {
     await this.change(state => { state.guideDrafts = state.guideDrafts.filter(d => d.id !== id); }, true);
   }
 
+  /** Queues the synced app settings (the global palette preset). */
+  async saveSettings(settings: AppSettings) {
+    const decoded = decodeAppSettings(settings);
+    return this.queued(state => {
+      if (canonical(settingsProjection(state.settings, settingsOps(state.outbox))) === canonical(decoded)) return false;
+      const outgoing = settingsPut(decoded);
+      state.outbox.push(outgoing);
+      return outgoing.operation.id;
+    });
+  }
+
   sync(): Promise<SyncStatus> {
     if (this.flight) {
       this.again = true;
@@ -511,7 +563,7 @@ export class StorageClient {
       const before = await this.readState();
       const since = before.needsBaseline ? 0 : before.revision;
       const pending = before.outbox.filter(row => row.status === 'pending')
-        .map(row => row.table === 'workspaces' || row.table === 'guides' || row.table === 'guide_assets' ? row.operation : asSyncOp(row.operation));
+        .map(row => row.table === 'workspaces' || row.table === 'guides' || row.table === 'guide_assets' || row.table === 'settings' ? row.operation : asSyncOp(row.operation));
       // ordered, byte-bounded batches: a large backlog of uploads goes over several requests, each applied on its own
       const ops = syncBatch(pending, this.maxBatchBytes);
       const more = ops.length < pending.length;

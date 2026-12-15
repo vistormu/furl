@@ -9,6 +9,7 @@ import {itemsToSvg, projector} from './overlay.ts';
 import {centerUp, clampProgress, computePiecePoses, normalOf, slotLabel, slotPosition, type TurnPose} from './poses.ts';
 import {parseSticker, stickerId, type StickerId} from './stickers.ts';
 import {paintStickerColors} from './sticker-colors.ts';
+import {onPaletteChanged} from '../domain/palette.ts';
 
 /** Sticker colors: yellow up, blue front, red right, white down, green back, orange left. */
 export const STICKER_COLORS = CUBOID_STICKER_COLORS;
@@ -102,6 +103,9 @@ export class CubeRenderer {
   private height = 1;
   private frame = 0;
   private disposed = false;
+  /** this renderer's workspace overrides; a new global palette preset repaints every other face live */
+  private stickerOverrides?: StickerColors;
+  private readonly stopPalette = onPaletteChanged(() => this.setStickerColors(this.stickerOverrides));
   private animation: {start: number; duration: number; move: Move; from: CubeState3x3; done: (completed: boolean) => void} | null = null;
   private pointer: {id: number; x: number; y: number; lastX: number; lastY: number; dragged: boolean} | null = null;
   private readonly cleanup: (() => void)[] = [];
@@ -159,7 +163,9 @@ export class CubeRenderer {
       this.scene.add(group);
       this.pieces.set(info.id, {id: info.id, group, body, outline, materials, stickers, patches: []});
     }
-    if (options.stickerColors) paintStickerColors(this.pieces.values(), STICKER_COLORS, BODY_COLOR, options.stickerColors);
+    // always paint: the active palette preset can recolor faces the workspace did not customize
+    this.stickerOverrides = options.stickerColors;
+    paintStickerColors(this.pieces.values(), STICKER_COLORS, BODY_COLOR, options.stickerColors);
     this.solvedOutline = new THREE.LineSegments(outlineEdges, this.track(new THREE.LineBasicMaterial({color: 0x19c3e6})));
     this.solvedOutline.visible = false;
     this.scene.add(this.solvedOutline);
@@ -232,6 +238,8 @@ export class CubeRenderer {
   setPlaying(playing: boolean): void { this.playing = playing; this.invalidate(); }
   /** Display labels per sticker, shown as paper patches fixed at the dead center of that sticker in 3D. */
   setStickerColors(colors?: StickerColors): void {
+    if (this.disposed) return;
+    this.stickerOverrides = colors;
     paintStickerColors(this.pieces.values(), STICKER_COLORS, BODY_COLOR, colors);
     this.invalidate();
   }
@@ -620,6 +628,7 @@ export class CubeRenderer {
     if (this.disposed) return;
     this.endAnimation(false);
     this.disposed = true;
+    this.stopPalette();
     if (this.frame) cancelAnimationFrame(this.frame);
     this.flatListener = null;
     this.resizeObserver?.disconnect();

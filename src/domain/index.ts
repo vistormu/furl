@@ -21,6 +21,10 @@ export {
   type PieceId, type PieceInfo, type PieceKind,
 } from './puzzle3x3.ts';
 export {simplifyMoves} from './simplify.ts';
+export {
+  activePalette, BANNER_TONES, contrastRatio, DEFAULT_PALETTE, isPaletteId, onPaletteChanged, PALETTE_IDS, paletteCss, paletteFaceColor, paletteHue, PALETTES,
+  setActivePalette, type BannerTone, type Palette, type PaletteId,
+} from './palette.ts';
 export {hexColor, normalizeStickerColors, resolveStickerColor, STICKER_FACES, type StickerColors, type StickerFace} from './cuboid.ts';
 export {CUBE_3X3_MIRROR_PLANES, mapCubeMove, unmapCubeMove} from './orientation.ts';
 export {

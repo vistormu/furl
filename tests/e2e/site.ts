@@ -415,6 +415,10 @@ async function collectionCategories(page: Page, url: string, wsPath: string, wor
   assert.equal(await category().inputValue(), 'alpha');
   await go(page, url, 'collection');
   assert.deepEqual(await heads(), ['Alpha', 'uncategorized'], 'groups merge case-insensitively with the first-seen casing');
+  // 0064: neighbouring category windows wear different banner tones of the active palette
+  const tones = await page.locator('.box.collection-category').evaluateAll(els => els.map(e => [e.className, getComputedStyle(e.querySelector('h2')!).backgroundColor]));
+  assert.deepEqual(tones.map(([c]) => c!.match(/tone-(\w+)/)?.[1]), ['green', 'navy']);
+  assert.notEqual(tones[0]![1], tones[1]![1], 'category banners differ');
   assert.equal(await section('Alpha').locator('.tile').count(), 2);
   assert.equal(await page.locator('.box.collection-category .grid-actions').count(), 0);
   assert.equal(await page.locator('.grid-actions').getByRole('link', {name: '+ new puzzle', exact: true}).count(), 1);
@@ -870,5 +874,113 @@ export default async function site(page: Page, url: string, errors: string[], se
   await collection(page, url, workspaceName);
   await collectionCategories(page, url, wsPath, workspaceName);
   await settingsPage(page, url, wsPath, workspaceName, server);
+  await syncedStickerLabels(page, url, wsPath, server);
+  await palettePresets(page, url, wsPath, server);
   assert.deepEqual(errors, []);
+}
+
+/** 0065: labels live in the synced record; legacy localStorage labels fill an empty record after sync and never overwrite one. */
+async function syncedStickerLabels(page: Page, url: string, wsPath: string, server: Server) {
+  const id = wsPath.split('/').filter(Boolean).at(-1)!;
+  const app = new App(page, url);
+  const legacyKey = 'furl:sticker-labels:' + id;
+  const record = async () => (await serverWorkspaces(server)).find(w => w.id === id)!.workspace;
+  const synced = async () => (await record()).stickerLabels ?? null;
+  const putLabels = async (labels?: Record<string, string>) => {
+    const {stickerLabels: _, ...rest} = await record();
+    await furlOp(server, ['put', 'workspaces', id, '-'], JSON.stringify(labels ? {...rest, stickerLabels: labels} : rest));
+  };
+  const legacy = () => page.evaluate(key => localStorage.getItem(key), legacyKey);
+  const label = page.getByRole('textbox', {name: 'Sticker label', exact: true});
+  const reload = async (legacyLabels?: Record<string, string>) => {
+    if (legacyLabels) await page.evaluate(([key, value]) => localStorage.setItem(key!, value!), [legacyKey, JSON.stringify(legacyLabels)]);
+    await page.reload(NAV);
+    await ready(page);
+  };
+  /** the label the loaded workspace shows for `sticker` */
+  const shown = async (sticker: string, expected: string, what: string) => {
+    await until(what, async () => {
+      assert.equal(await app.pickCubeSticker(), sticker);
+      return label.inputValue();
+    }, v => v === expected);
+  };
+  const nudge = () => page.evaluate(() => dispatchEvent(new Event('focus')));
+  await putLabels();
+  await go(page, url, wsPath.slice(1));
+  const sticker = await app.pickCubeSticker();
+
+  // an empty record takes the legacy labels once synced; the legacy key goes after the server confirms them
+  await reload({[sticker]: 'legacy'});
+  await until('legacy labels synced', synced, labels => labels?.[sticker] === 'legacy', 15000);
+  await until('legacy key removed once confirmed', async () => { await nudge(); return legacy(); }, v => v === null, 15000);
+  await reload();
+  await shown(sticker, 'legacy', 'migrated label shown after reload');
+
+  // a stale legacy copy never overwrites a label the server already has
+  await putLabels({[sticker]: 'remote'});
+  await reload({[sticker]: 'stale'});
+  await shown(sticker, 'remote', 'server label shown over the stale legacy copy');
+  await until('stale legacy key dropped', async () => { await nudge(); return legacy(); }, v => v === null, 15000);
+  assert.deepEqual(await synced(), {[sticker]: 'remote'});
+
+  // a label set on another device appears in the open workspace after sync
+  await putLabels({[sticker]: 'other'});
+  await nudge();
+  await until('remote edit reaches the open workspace', async () => { await nudge(); return label.inputValue(); }, v => v === 'other', 15000);
+
+  // an edit survives an immediate reload, then syncs; clearing it drops the field
+  await label.fill('typed');
+  await reload();
+  await shown(sticker, 'typed', 'edit kept across an immediate reload');
+  await until('edit synced', synced, labels => labels?.[sticker] === 'typed', 15000);
+  await label.fill('');
+  await until('labels cleared', synced, labels => labels === null, 15000);
+}
+
+/** 0063: the palette preset in /settings recolours the sticker strip, banners and cubes, persists and syncs. */
+async function palettePresets(page: Page, url: string, wsPath: string, server: Server) {
+  const styleOf = (selector: string, prop: 'backgroundColor' | 'color') => page.locator(selector).first().evaluate((e, p) => getComputedStyle(e)[p], prop);
+  const synced = async () => (await furlOp(server, ['list', 'settings']))[0]?.settings?.palette ?? null;
+  await go(page, url, 'settings');
+  const box = page.getByRole('region', {name: 'cube palette'});
+  assert.equal(await box.locator('h2').textContent(), 'cube palette');
+  const trigger = page.locator('#palette-select');
+  assert.match((await trigger.textContent())!, /classic/);
+  assert.equal(await styleOf('.stickers i:nth-child(1)', 'backgroundColor'), rgb(D.PALETTES.classic.faces.R));
+  for (const id of D.PALETTE_IDS) {
+    await chooseDropdown(trigger, id);
+    const p = D.PALETTES[id];
+    assert.match((await trigger.textContent())!, new RegExp(p.label));
+    assert.deepEqual(await box.locator('.palette-swatch').evaluateAll(els => els.map(e => getComputedStyle(e).backgroundColor)), D.STICKER_FACES.map(f => rgb(p.faces[f])));
+    assert.equal(await styleOf('.stickers i:nth-child(3)', 'backgroundColor'), rgb(D.paletteHue(p, 'yellow')));
+    assert.equal(await styleOf('.palette-box h2', 'backgroundColor'), rgb(p.banners.green));
+    assert.equal(await styleOf('.palette-box h2', 'color'), rgb(p.bannerText));
+  }
+  await chooseDropdown(trigger, 'pastel');
+  await until('palette synced', synced, v => v === 'pastel', 15000);
+  await page.reload(NAV);
+  await ready(page);
+  assert.match((await page.locator('#palette-select').textContent())!, /pastel/, 'the preset survives a reload');
+  assert.equal(await styleOf('.stickers i:nth-child(1)', 'backgroundColor'), rgb(D.PALETTES.pastel.faces.R));
+  // the workspace cube, flat view and banners follow the preset wherever the workspace has no override
+  const id = wsPath.split('/').filter(Boolean).at(-1)!;
+  const overrides = (await serverWorkspaces(server)).find(w => w.id === id)?.workspace?.stickerColors ?? {};
+  await go(page, url, wsPath.slice(1));
+  assert.equal(await styleOf('.box.cube h2', 'backgroundColor'), rgb(D.PALETTES.pastel.banners.green));
+  const face = D.STICKER_FACES.find(f => !overrides[f])!;
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(D.PALETTES.pastel.faces[face].slice(i, i + 2), 16));
+  const flatHas = () => page.locator('.flat-well canvas').evaluate((element, [r, g, b]) => {
+    const source = element as HTMLCanvasElement, copy = document.createElement('canvas');
+    copy.width = source.width; copy.height = source.height;
+    const ctx = copy.getContext('2d')!;
+    ctx.drawImage(source, 0, 0);
+    const {data} = ctx.getImageData(0, 0, copy.width, copy.height);
+    for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i]! - r!) <= 1 && Math.abs(data[i + 1]! - g!) <= 1 && Math.abs(data[i + 2]! - b!) <= 1 && data[i + 3] === 255) return true;
+    return false;
+  }, [r, g, b]);
+  await until(`flat view wears the pastel ${face}`, flatHas, Boolean);
+  // a preset chosen on another device arrives with the next sync
+  await furlOp(server, ['put', 'settings', '00000000-0000-4000-8000-000000000001', '-'], JSON.stringify({id: '00000000-0000-4000-8000-000000000001', palette: 'classic'}));
+  await page.evaluate(() => dispatchEvent(new Event('focus')));
+  await until('remote preset applied', () => styleOf('.stickers i:nth-child(1)', 'backgroundColor'), c => c === rgb(D.PALETTES.classic.faces.R));
 }

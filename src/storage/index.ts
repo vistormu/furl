@@ -9,3 +9,4 @@ export * from './svg-sanitize.ts';
 export * from './guide-state.ts';
 export * from './guides.ts';
 export * from './sync-codec.ts';
+export * from './settings-codec.ts';

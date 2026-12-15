@@ -1,6 +1,7 @@
 // Shared helpers for orthogonal cuboid puzzles (3×3×3, 3×3×2, 2×2×2, 4×4×4, ...):
 // face colors, canonical views, sticker metadata, and generic orbit cycle/orientation analysis.
 import type {OrbitState} from './puzzle3x3.ts';
+import {paletteFaceColor} from './palette.ts';
 import type {PuzzleAnalysis, PuzzleCycle, PuzzlePieceEffect, PuzzleState, PuzzleView, StickerMeta} from './puzzles.ts';
 
 /** Standard sticker colors: yellow up, blue front, red right, white down, green back, orange left. */
@@ -18,8 +19,9 @@ export function isStickerFace(face: string): face is StickerFace {
   return STICKER_FACES.some(key => key === face);
 }
 
+/** A workspace override wins, then the active global palette preset, then the puzzle's own colour. */
 export function resolveStickerColor(face: string, fallback: string, overrides?: StickerColors): string {
-  return isStickerFace(face) ? overrides?.[face] ?? fallback : fallback;
+  return isStickerFace(face) ? overrides?.[face] ?? paletteFaceColor(face) ?? fallback : fallback;
 }
 
 /** Keep only overridden faces, in a stable order and spelling. */

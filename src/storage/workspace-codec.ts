@@ -9,6 +9,8 @@ export type SyncedWorkspace = {
   name: string;
   background: string;
   stickerColors?: StickerColors;
+  /** sticker id to label; omitted when the workspace has none */
+  stickerLabels?: Record<string, string>;
   category?: string;
   defaultView: string;
   primitives: Primitive[];
@@ -33,6 +35,27 @@ export type WorkspaceSnapshot = {
 };
 
 const HEX = /^#[0-9a-f]{6}$/i;
+export const MAX_STICKER_LABELS = 512;
+export const MAX_STICKER_LABEL_LENGTH = 256;
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+/** `<piece id>/<face>`: no whitespace, one slash */
+const STICKER_ID = /^[^\s/]{1,60}\/[^\s/]{1,3}$/;
+
+/** Sticker labels in a stable key order with empty labels dropped; undefined when none remain. Reads own data properties only. */
+export function normalizeStickerLabels(raw: unknown): Record<string, string> | undefined {
+  const source = object(raw);
+  const ids = Object.keys(source);
+  if (ids.length > MAX_STICKER_LABELS) throw new Error('too many sticker labels');
+  const labels: Record<string, string> = {};
+  for (const id of ids.sort()) {
+    const property = Object.getOwnPropertyDescriptor(source, id);
+    const label: unknown = property && 'value' in property ? property.value : undefined;
+    if (FORBIDDEN_KEYS.has(id) || !STICKER_ID.test(id) || typeof label !== 'string' || label.length > MAX_STICKER_LABEL_LENGTH)
+      throw new Error('invalid sticker label');
+    if (label) labels[id] = label;
+  }
+  return Object.keys(labels).length ? labels : undefined;
+}
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype)
@@ -53,6 +76,7 @@ export function decodeSyncedWorkspace(raw: unknown, known = true): SyncedWorkspa
   const keys = ['id', 'puzzleId', 'name', 'background', 'defaultView', 'primitives', 'libraryKey'];
   if (Object.hasOwn(w, 'stickerColors')) keys.push('stickerColors');
   if (Object.hasOwn(w, 'category')) keys.push('category');
+  if (Object.hasOwn(w, 'stickerLabels')) keys.push('stickerLabels');
   fields(w, keys);
   uuid(w.id);
   if (typeof w.puzzleId !== 'string') throw new Error('unsupported puzzle');
@@ -72,6 +96,7 @@ export function decodeSyncedWorkspace(raw: unknown, known = true): SyncedWorkspa
   if (Object.hasOwn(w, 'category') && (typeof w.category !== 'string' || w.category !== w.category.trim() || !w.category.length || w.category.length > 60))
     throw new Error('invalid workspace category');
   const category = Object.hasOwn(w, 'category') ? (w.category as string) : undefined;
+  const stickerLabels = Object.hasOwn(w, 'stickerLabels') ? normalizeStickerLabels(w.stickerLabels) : undefined;
   if (typeof w.defaultView !== 'string' || !w.defaultView.length || w.defaultView.length > 64) throw new Error('invalid workspace view');
   if (!Array.isArray(w.primitives) || w.primitives.length > 100) throw new Error('invalid workspace primitives');
   const primitives: Primitive[] = [];
@@ -91,6 +116,7 @@ export function decodeSyncedWorkspace(raw: unknown, known = true): SyncedWorkspa
     name: w.name,
     background: w.background,
     ...(stickerColors && {stickerColors}),
+    ...(stickerLabels && {stickerLabels}),
     ...(category !== undefined && {category}),
     defaultView: w.defaultView,
     primitives,

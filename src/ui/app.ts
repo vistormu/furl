@@ -2,7 +2,7 @@ import {mountAgentsPanel} from '../agent/panel.ts';
 import {startAgentBridge} from '../agent/bridge.ts';
 import furlCubeSvg from '../assets/furl-cube.svg?raw';
 import furlWordmarkSvg from '../assets/furl-wordmark.svg?raw';
-import {StorageClient, bindWorkspaces, bindGuides, ensureLegacyWorkspaces, getWorkspace, getGuide, onGuidesChanged, onWorkspacesChanged} from '../storage/index.ts';
+import {StorageClient, bindWorkspaces, bindGuides, ensureLegacyWorkspaces, migrateLegacyStickerLabels, getWorkspace, getGuide, onGuidesChanged, onWorkspacesChanged} from '../storage/index.ts';
 import * as D from '../domain/index.ts';
 import {NAV_ICONS} from './icons.ts';
 import {version} from '../../package.json';
@@ -10,6 +10,7 @@ import {GITHUB_URL} from './links.ts';
 import {mountHome, mountPuzzles, mountCollection, mountGuides, mountNotFound} from './pages.ts';
 import {mountGuide} from './guides.ts';
 import {mountSettings} from './settings.ts';
+import {bindPalette, mountPaletteBox} from './palette.ts';
 import {createBanner, type NoticeBanner} from './undo.ts';
 import {mountWorkspace} from './workspace.ts';
 
@@ -77,7 +78,9 @@ function routeExists(route: Route): boolean {
 const esc = (text: string) => text.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!);
 
 function mountAppSettings(ctx: PageContext): Page {
-  return mountAgentsPanel(ctx.root);
+  const palette = mountPaletteBox(ctx.root, ctx.storage);
+  const agents = mountAgentsPanel(ctx.root);
+  return () => { palette(); agents(); };
 }
 
 export async function mountApp(root: HTMLElement, storage: StorageClient) {
@@ -280,6 +283,12 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     else if (route.name === 'guide' && !!getGuide(route.id) !== !!main.querySelector('.guide-page')) void render();
   });
   storage.onWorkspaceWriteFailed = () => banner.error('local workspace save failed');
+  bindPalette(storage);
+  // thumbnail pages redraw in the new preset; a mounted workspace repaints itself, other pages pick it up on the next visit
+  D.onPaletteChanged(() => {
+    const route = parseRoute(location.pathname).name;
+    if (route === 'home' || route === 'puzzles' || route === 'collection' || route === 'guides') void render();
+  });
   window.addEventListener('focus', () => void storage.sync());
   onWorkspacesChanged(() => {
     forgetMissing();
@@ -293,6 +302,8 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
   });
   storage.onSynced = () => {
     void ensureLegacyWorkspaces(storage).catch(() => banner.error('local workspace save failed'));
+    // only after a sync: the authoritative record decides whether legacy localStorage labels may fill it
+    void migrateLegacyStickerLabels(storage).catch(() => banner.error('local workspace save failed'));
   };
   await ensureLegacyWorkspaces(storage);
   await startAgentBridge(storage);
