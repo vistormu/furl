@@ -1,6 +1,6 @@
 # primitives editor uses an explicit edit button and has a misaligned layout
 
-status: open
+status: closed
 category: change
 
 the `primitives` editor in setup and workspace settings uses a per-row `edit` button and an explicit save step, unlike the rest of the app where edits apply directly. the primitives list height does not match the cube viewer height, and the input row is not aligned with the play button.
