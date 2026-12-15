@@ -56,7 +56,7 @@ export function mountAgentsPanel(root:HTMLElement) {
       const vendor=isVendor(connection.label)?connection.label:undefined;
       const icon=document.createElement('span');icon.className='agent-icon';icon.innerHTML=VENDOR_ICONS[vendor??'other'];
       const label=document.createElement('span');label.className='grow';label.textContent=`${vendor?VENDOR_NAMES[vendor]:connection.label??VENDOR_NAMES.other} · ${ACCESS_NAMES[connection.access]} · created ${new Date(connection.created_at).toLocaleDateString()} · ${usage(connection.last_used_at)}`;
-      const revoke=document.createElement('button');revoke.type='button';revoke.textContent=confirms.has(connection.connection_id)?'confirm revoke':'revoke';revoke.disabled=!state?.connected;
+      const revoke=document.createElement('button');revoke.type='button';revoke.className='agent-revoke';revoke.classList.toggle('is-confirming',confirms.has(connection.connection_id));revoke.textContent=confirms.has(connection.connection_id)?'confirm revoke':'revoke';revoke.disabled=!state?.connected;
       revoke.onclick=()=>{const id=connection.connection_id;if(confirms.has(id)){clearTimeout(confirms.get(id));confirms.delete(id);bridge?.revokeConnection(id);}else confirms.set(id,setTimeout(()=>{confirms.delete(id);render();},5000));render();};
       row.append(icon,label,revoke);list.append(row);
     }

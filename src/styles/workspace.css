@@ -1446,3 +1446,10 @@ textarea {
   .nav-bar { display: flex; height: 33px; }
   .nav-item { height: 33px; padding: 0 5px; gap: 3px; font-size: 11px; }
 }
+
+.library-row .row-delete,
+.library-row .row-delete:active:not(:disabled) {
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+}
