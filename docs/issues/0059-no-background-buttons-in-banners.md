@@ -1,6 +1,6 @@
 # window banners allow buttons with backgrounds
 
-status: open
+status: closed
 category: change
 
 buttons with a background fill appear inside window header banners (for example, the `back` button in the `changelog` header).

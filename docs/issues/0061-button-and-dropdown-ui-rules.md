@@ -1,6 +1,6 @@
 # buttons and dropdowns lack consistent ui rules
 
-status: open
+status: closed
 category: improve
 
 buttons and dropdowns are styled inconsistently across views because there is no documented taxonomy of canonical button styles and where each belongs (see [0059](0059-no-background-buttons-in-banners.md) and [0060](0060-news-see-more-link-and-changelog-back.md)).
