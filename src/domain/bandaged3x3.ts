@@ -2,8 +2,8 @@
 //
 // A preset lists its multi-cubie blocks; every other cubie is a 1×1×1 singleton. State and turns are the exact 3×3×3 ones
 // (`puzzle3x3.ts`, run in bend); bandaging adds legality: a turn is legal when no block has cubies both inside and outside the
-// turned layers, judged from where each block's cubies sit now. Analytics count physical pieces (each block, each remaining cubie), not cubies. Whole-cube rotations are always legal. View-relative moves and mirror
-// planes conjugate only through the cube symmetries that map the block partition onto itself. Pure domain code: no Three.js; the
+// turned layers, judged from where each block's cubies sit now. Analytics count physical pieces (each block, each remaining cubie), not cubies. Whole-cube rotations are always legal. Mirror
+// planes use block-preserving symmetries; view-relative moves use all cube rotations. Pure domain code: no Three.js; the
 // renderer attaches with `registerBandaged3x3Renderer` from `src/renderer/bandaged3x3.ts`.
 import {CUBE_3X3X3, registerPuzzle, type LegalMove, type MoveCheck, type Primitive, type PuzzleAnalysis, type PuzzleCategory, type PuzzleCycle, type PuzzleDefinition, type PuzzlePieceEffect, type PuzzleRenderer, type PuzzleRendererOptions, type PuzzleState, type PuzzleView} from './puzzles.ts';
 import {CUBE_AXES as AXES, CUBE_3X3_GEOMETRY as BANDAGED_3X3_FAMILIES, type Cube3x3Family as Bandaged3x3Family} from './cube3x3-geometry.ts';
@@ -13,7 +13,7 @@ import {applyMove, applyMoves, ORBITS, PIECE_BY_ID, PIECES_3X3, SOLVED_3X3, type
 import {cross, dot, FACE_NORMALS, FACE_UPS, inLayers, rotateVec, turnCount, type Vec3} from './rigid.ts';
 import type {Move} from './sequence-types.ts';
 import {createLegalSimplifier, orbitStatesEqual} from './simplify-legal.ts';
-import {createMirrorPlanes, createViewMapper, ORTHOGONAL_MIRROR_PLANES, type Frame, type MirrorPlaneCandidate} from './symmetry.ts';
+import {createMirrorPlanes, createViewMapper, ORTHOGONAL_MIRROR_PLANES, type MirrorPlaneCandidate} from './symmetry.ts';
 
 const FAMILY_COUNT = BANDAGED_3X3_FAMILIES.length;
 const isRotation = (family: Bandaged3x3Family) => family.group === 'rotation';
@@ -323,8 +323,8 @@ const DEFAULT_PRIMITIVES: readonly Primitive[] = Object.freeze(BANDAGED_3X3_FAMI
 
 /** Views of a bandaged preset whose `front` looks at a corner: the face-on front view is kept as `front-face`. */
 export const cornerFrontViews = (corner: string, direction: Vec3): readonly PuzzleView[] => Object.freeze([
-  {id: 'front', label: `front (${corner} corner)`, direction},
-  {id: 'front-face', label: 'front face', direction: [0, 0, 1]},
+  {id: 'front', label: corner, direction},
+  {id: 'front-face', label: 'F', direction: [0, 0, 1]},
   ...CUBOID_VIEWS.filter(v => v.id !== 'front' && !sameVec(v.direction as Vec3, direction)),
 ]);
 
@@ -375,9 +375,7 @@ export function createBandaged3x3(spec: Bandaged3x3Spec): Bandaged3x3Puzzle {
   });
 
   const symmetries = blockSymmetries(blocks);
-  const rotations = symmetries.filter(m => m.det === 1);
-  const isBlockSymmetry = (frame: Frame) => rotations.some(m => sameVec(m.columns[0], frame.right) && sameVec(m.columns[1], frame.up) && sameVec(m.columns[2], frame.front));
-  const viewMapper = createViewMapper(BANDAGED_3X3_FAMILIES, 'auto', isBlockSymmetry);
+  const viewMapper = createViewMapper(BANDAGED_3X3_FAMILIES, 'octahedral');
 
   let rendererFactory: ((options: PuzzleRendererOptions) => PuzzleRenderer) | undefined;
   const definition: PuzzleDefinition = Object.freeze({

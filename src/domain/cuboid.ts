@@ -36,20 +36,20 @@ export function normalizeStickerColors(overrides: StickerColors | undefined, def
 }
 
 export const CUBOID_VIEWS: readonly PuzzleView[] = Object.freeze([
-  {id: 'iso-ufr', label: 'isometric (UFR)', direction: [1, 1, 1]},
-  {id: 'iso-ufl', label: 'isometric (UFL)', direction: [-1, 1, 1]},
-  {id: 'iso-ubr', label: 'isometric (UBR)', direction: [1, 1, -1]},
-  {id: 'iso-ubl', label: 'isometric (UBL)', direction: [-1, 1, -1]},
-  {id: 'iso-dfr', label: 'isometric (DFR)', direction: [1, -1, 1]},
-  {id: 'iso-dfl', label: 'isometric (DFL)', direction: [-1, -1, 1]},
-  {id: 'iso-dbr', label: 'isometric (DBR)', direction: [1, -1, -1]},
-  {id: 'iso-dbl', label: 'isometric (DBL)', direction: [-1, -1, -1]},
-  {id: 'front', label: 'front face', direction: [0, 0, 1]},
-  {id: 'back', label: 'back face', direction: [0, 0, -1]},
-  {id: 'right', label: 'right face', direction: [1, 0, 0]},
-  {id: 'left', label: 'left face', direction: [-1, 0, 0]},
-  {id: 'top', label: 'top face', direction: [0, 1, 0]},
-  {id: 'bottom', label: 'bottom face', direction: [0, -1, 0]},
+  {id: 'iso-ufr', label: 'UFR', direction: [1, 1, 1]},
+  {id: 'iso-ufl', label: 'UFL', direction: [-1, 1, 1]},
+  {id: 'iso-ubr', label: 'UBR', direction: [1, 1, -1]},
+  {id: 'iso-ubl', label: 'UBL', direction: [-1, 1, -1]},
+  {id: 'iso-dfr', label: 'DFR', direction: [1, -1, 1]},
+  {id: 'iso-dfl', label: 'DFL', direction: [-1, -1, 1]},
+  {id: 'iso-dbr', label: 'DBR', direction: [1, -1, -1]},
+  {id: 'iso-dbl', label: 'DBL', direction: [-1, -1, -1]},
+  {id: 'front', label: 'F', direction: [0, 0, 1]},
+  {id: 'back', label: 'B', direction: [0, 0, -1]},
+  {id: 'right', label: 'R', direction: [1, 0, 0]},
+  {id: 'left', label: 'L', direction: [-1, 0, 0]},
+  {id: 'top', label: 'U', direction: [0, 1, 0]},
+  {id: 'bottom', label: 'D', direction: [0, -1, 0]},
 ]);
 
 export type GenericPieceInfo = {

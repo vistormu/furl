@@ -110,9 +110,13 @@ async function homeChangelog(page: Page, url: string) {
   assert.deepEqual(await controlStyle(seeMore.locator('..')), await controlStyle(supportLink.locator('..')));
   assert.equal(await news.locator('.box-body .support a').count(), 1);
   assert.deepEqual(await seeMore.evaluate(e => { const s = getComputedStyle(e); return [s.color, s.backgroundColor, s.boxShadow]; }), ['rgb(26, 63, 204)', 'rgba(0, 0, 0, 0)', 'none']);
-  await seeMore.click();
+  await page.evaluate(() => window.scrollTo(0, 100));
+  const beforeChangelog = await page.evaluate(() => window.scrollY);
+  assert.ok(beforeChangelog > 0);
+  await seeMore.evaluate((e: HTMLElement) => e.click());
   await page.waitForURL(/\/#changelog$/);
   await changelog.waitFor();
+  assert.equal(await page.evaluate(() => window.scrollY), beforeChangelog);
   assert.ok(await fitsPhone(changelog), 'phone: changelog fits without horizontal overflow');
   await page.setViewportSize(viewport);
   assert.equal(await portal.getByRole('heading', {name: 'what furl does'}).count(), 0);
@@ -149,6 +153,16 @@ async function homeChangelog(page: Page, url: string) {
 }
 
 async function visitors(page: Page, url: string) {
+  const viewport = page.viewportSize()!;
+  await go(page, url, '');
+  await page.setViewportSize({width: 390, height: 600});
+  await page.evaluate(() => window.scrollTo(0, 100));
+  assert.ok(await page.evaluate(() => window.scrollY) > 0);
+  await nav(page).getByRole('link', {name: 'puzzles', exact: true}).evaluate((e: HTMLElement) => e.click());
+  await page.waitForURL(/\/puzzles$/);
+  await ready(page);
+  assert.ok(await page.evaluate(() => window.scrollY) > 0, 'navbar preserves nonzero scroll');
+  await page.setViewportSize(viewport);
   const browser = page.context().browser() as Browser;
   const count = async (p: Page) => ((await (await p.request.get(new URL('api/visitors', url).href)).json()) as {count: number}).count;
   const read = async (p: Page) => Number(await p.getByTestId('visitor-count').textContent());
@@ -205,7 +219,11 @@ async function puzzlesAndSetup(page: Page, url: string) {
   const name = page.getByLabel('name', {exact: true});
   assert.equal(await name.inputValue(), 'my 3×3×3');
   assert.equal(await page.locator('#ws-view').evaluate(e => (e as HTMLButtonElement).value), 'iso-ufr');
-  assert.equal(await page.locator('#ws-view').locator('span').first().textContent(), 'isometric (UFR)');
+  assert.equal(await page.locator('#ws-view').locator('span').first().textContent(), 'UFR');
+  await page.locator('#ws-view').click();
+  assert.deepEqual(await page.locator(`#${await page.locator('#ws-view').getAttribute('aria-controls')}`).getByRole('option').allTextContents(),
+    ['UFR', 'UFL', 'UBR', 'UBL', 'DFR', 'DFL', 'DBR', 'DBL', 'F', 'B', 'R', 'L', 'U', 'D']);
+  await page.keyboard.press('Escape');
   assert.equal(await page.getByTestId('color-trigger').locator('.swatch').evaluate(e => getComputedStyle(e).backgroundColor), rgb('#e7f0fb'));
   assert.equal(await page.getByRole('button', {name: 'create workspace »', exact: true}).count(), 1);
   assert.equal(await page.getByRole('button', {name: 'reset defaults', exact: true}).count(), 0, 'setup has no destructive actions');

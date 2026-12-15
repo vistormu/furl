@@ -259,7 +259,8 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     if (parseRoute(url.pathname).name === 'agents') path = '/settings' + url.search + url.hash; // canonical before the same-URL check
     if (path === location.pathname + location.search) return;
     history.pushState(null, '', path);
-    void render().then(() => window.scrollTo(0, 0));
+    const {scrollX, scrollY} = window;
+    void render().then(() => window.scrollTo(scrollX, scrollY));
   }
 
   root.addEventListener('click', event => {

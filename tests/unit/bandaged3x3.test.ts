@@ -86,6 +86,24 @@ describe('block validation', () => {
 });
 
 describe('move legality', () => {
+  test('UBR checks the mapped physical face for both bandaged presets', () => {
+    for (const puzzle of [P, MONDRIAN_CUBE.definition]) {
+      const mapped = puzzle.mapMoveForView('iso-ubr', turn('R'));
+      expect(mapped).toEqual(turn('B'));
+      expect(puzzle.unmapMoveForView('iso-ubr', mapped)).toEqual(turn('R'));
+      expect(puzzle.mapMoveForView('iso-ubr', turn('F'))).toEqual(turn('R'));
+      const resolved = resolveWorkspaceMoves(puzzle, puzzle.defaultPrimitives, 'iso-ubr', [turn('R')]);
+      expect(resolved).toEqual([mapped]);
+      const legal = puzzle === P;
+      expect(puzzle.checkMove!(SOLVED_3X3, resolved[0]!).ok).toBe(legal);
+      expect(validateMoves(puzzle, resolved).ok).toBe(legal);
+      if (legal) expect(puzzle.applyMoves(SOLVED_3X3, resolved)).toEqual(applyMove(SOLVED_3X3, turn('B')));
+      else expect(() => puzzle.applyMoves(SOLVED_3X3, resolved)).toThrow(IllegalBandagedMoveError);
+    }
+    const mapped = P.mapMoveForView('iso-ubr', turn('R'));
+    expect(P.checkMove!(play('D'), mapped).ok).toBe(false);
+    expect(() => P.applyMoves(play('D'), [mapped])).toThrow(IllegalBandagedMoveError);
+  });
   test('from solved only D, L, B, their wide complements and rotations turn', () => {
     expect(legalFaces(SOLVED_3X3)).toEqual(['D', 'L', 'B', 'Uw', 'Rw', 'Fw', 'x', 'y', 'z']);
     for (const name of ['U', 'F', 'R', 'M', 'E', 'S', 'Dw', 'Bw', 'Lw']) {
@@ -189,16 +207,15 @@ describe('symmetry', () => {
     }
   });
 
-  test('view mapping round-trips and only conjugates through block symmetries', () => {
+  test('view mapping round-trips through all cube rotations', () => {
     const moves = CUBE_3X3_FAMILIES.flatMap((_, family) => [1, 2].flatMap(amount => [false, true].map(reversed => ({family, amount, reversed}))));
     for (const view of P.views)
       for (const move of moves) expect(P.unmapMoveForView(view.id, P.mapMoveForView(view.id, move))).toEqual(move);
-    // no face view is a symmetry of the pocket cube's blocks, so every view names moves physically
-    for (const view of ['front', 'right', 'back', 'top', 'iso-dbl']) expect(P.mapMoveForView(view, turn('F'))).toEqual(turn('F'));
+    expect(P.mapMoveForView('iso-ubr', turn('R'))).toEqual(turn('B'));
     // a symmetric preset does conjugate: a bar along the top middle is symmetric under a half turn about y
     const bar = createBandaged3x3({id: 'bar', name: 'bar', thumbnailSequence: '', heroSequence: '', blocks: [['UF', 'U', 'UB']]}).definition;
     expect(bar.mapMoveForView('back', turn('F'))).toEqual(turn('B'));
-    expect(bar.mapMoveForView('right', turn('F'))).toEqual(turn('F'));
+    expect(bar.mapMoveForView('right', turn('F'))).toEqual(turn('R'));
     expect(bar.mirrorPlanes.map(p => p.id)).toEqual(['lr', 'fb']);
     for (const move of moves) expect(bar.unmapMoveForView('back', bar.mapMoveForView('back', move))).toEqual(move);
   });
