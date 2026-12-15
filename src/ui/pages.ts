@@ -1,3 +1,4 @@
+import {actionIcon} from './action-icon.ts';
 import {mountDropdown} from './dropdown.ts';
 import * as D from '../domain/index.ts';
 import {existingCategories, sameCategory, loadWorkspaces, loadGuides, type Workspace, loadGuideDrafts, createGuide, guideTitleFromBody} from '../storage/index.ts';
@@ -45,7 +46,7 @@ if (typeof window !== 'undefined') {
 function mountHomeChangelog(root: HTMLElement, releases: Release[]): () => void {
   const latest = releases[0];
   if (!latest) {
-    root.querySelector('.portal-news')?.remove();
+    root.querySelector('.news')?.remove();
     return () => {};
   }
   const main = root.querySelector<HTMLElement>('.portal-main')!;
@@ -164,42 +165,40 @@ export async function mountHome(ctx: PageContext): Promise<Page> {
         <section class="box notation" aria-label="sequence notation">
           <h2>sequence notation</h2>
           <div class="box-body">
-            <table class="sunken-table">
-              <thead><tr><th>syntax</th><th>meaning</th></tr></thead>
+            <div class="table-well"><table class="sunken-table">
+              <thead><tr class="table-head"><th scope="col">syntax</th><th scope="col">meaning</th></tr></thead>
               <tbody>
-                <tr><td><code>(R U)3</code></td><td>repeat a group of turns a fixed number of times</td></tr>
-                <tr><td><code>[R, U]</code></td><td>commutator: expands to R U R' U'</td></tr>
-                <tr><td><code>[F: R U]</code></td><td>conjugate: expands to F R U F'</td></tr>
-                <tr><td><code class="local">$a = R U</code></td><td>define a local variable inside a sequence</td></tr>
-                <tr><td><code class="linked">$sune</code></td><td>reference a saved sequence from your library</td></tr>
+                <tr class="table-row"><td><code>(R U)3</code></td><td>repeat a group of turns a fixed number of times</td></tr>
+                <tr class="table-row"><td><code>[R, U]</code></td><td>commutator: expands to R U R' U'</td></tr>
+                <tr class="table-row"><td><code>[F: R U]</code></td><td>conjugate: expands to F R U F'</td></tr>
+                <tr class="table-row"><td><code class="local">$a = R U</code></td><td>define a local variable inside a sequence</td></tr>
+                <tr class="table-row"><td><code class="linked">$sune</code></td><td>reference a saved sequence from your library</td></tr>
               </tbody>
-            </table>
+            </table></div>
           </div>
         </section>
       </div>
       <aside class="portal-side">
-        <div class="portal-news">
-          <section class="box news" aria-label="news">
-            <h2>news</h2>
-            <div class="box-body">
-              <p class="news-title"></p>
-              <p class="news-summary"></p>
-            </div>
-          </section>
-          <a href="#changelog" class="news-toggle" aria-controls="home-portal-main">see more</a>
-        </div>
+        <section class="box news" aria-label="news">
+          <h2>news</h2>
+          <div class="box-body">
+            <p class="news-title"></p>
+            <p class="news-summary"></p>
+            <p class="support"><a href="#changelog" class="news-toggle" aria-controls="home-portal-main">see more</a></p>
+          </div>
+        </section>
         <section class="box specs" aria-label="specs">
           <h2>specs</h2>
           <div class="box-body">
-            <table class="sunken-table spec-table">
+            <div class="table-well"><table class="sunken-table spec-table">
               <tbody>
-                <tr><th scope="row">version</th><td>v${version}</td></tr>
-                <tr><th scope="row">engine</th><td>Bend + Three.js</td></tr>
-                <tr><th scope="row">offline</th><td>pwa</td></tr>
-                <tr><th scope="row">ads</th><td>none</td></tr>
-                <tr><th scope="row">source</th><td><a href="${GITHUB_URL}" target="_blank" rel="noopener noreferrer">GitHub</a></td></tr>
+                <tr class="table-row"><th class="table-heading" scope="row">version</th><td>v${version}</td></tr>
+                <tr class="table-row"><th class="table-heading" scope="row">engine</th><td>Bend + Three.js</td></tr>
+                <tr class="table-row"><th class="table-heading" scope="row">offline</th><td>pwa</td></tr>
+                <tr class="table-row"><th class="table-heading" scope="row">ads</th><td>none</td></tr>
+                <tr class="table-row"><th class="table-heading" scope="row">source</th><td><a href="${GITHUB_URL}" target="_blank" rel="noopener noreferrer">GitHub</a></td></tr>
               </tbody>
-            </table>
+            </table></div>
           </div>
         </section>
         <section class="box visitors" aria-label="visitors">
@@ -286,7 +285,8 @@ export function mountCollection(ctx: PageContext): Page {
 
   const newPuzzle = () => {
     const actions = el('div', 'grid-actions');
-    const link = el('a', 'btn', '+ new puzzle');
+    const link = el('a', 'btn');
+    link.innerHTML = `${actionIcon('add')}new puzzle`;
     link.href = '/puzzles';
     link.dataset.link = '';
     actions.append(link);
@@ -348,7 +348,7 @@ export function mountGuides(ctx: PageContext): Page {
   const select = mountDropdown(trigger, workspaces.map(w => ({value:w.id, label:w.name})));
   if (workspaces.some(workspace => workspace.id === selectedGuideWorkspace)) select.value = selectedGuideWorkspace;
   select.onchange = () => { selectedGuideWorkspace = select.value; };
-  const button = document.createElement('button'); button.className = 'btn primary'; button.textContent = '+ new guide';
+  const button = document.createElement('button'); button.className = 'btn primary'; button.innerHTML = `${actionIcon('add')}new guide`;
   button.addEventListener('click', () => { button.disabled = true; void createGuide(select.value, '# untitled\n\n').then(guide => ctx.navigate(`/guides/${guide.id}?edit=1`)).catch(() => { button.disabled = false; ctx.banner.error('local guide save failed'); }); });
   actions.append(button);
   return () => select.dispose();

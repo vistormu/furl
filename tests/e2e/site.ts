@@ -1,4 +1,4 @@
-import {chooseDropdown} from './dropdown.mts';
+import {assertRaisedAction, chooseDropdown, controlStyle} from './dropdown.mts';
 // Site shell, issue 0008 (kebab-case names), 0009 (home portal) and 0010 (puzzles, setup, collection, workspace settings).
 import {strict as assert} from 'node:assert';
 import type {Browser, Locator, Page} from 'playwright';
@@ -103,9 +103,12 @@ async function homeChangelog(page: Page, url: string) {
     const {left, right, width} = e.getBoundingClientRect();
     return width > 0 && left >= 0 && right <= innerWidth && document.documentElement.scrollWidth <= innerWidth;
   });
-  const seeMore = sidebar.getByRole('link', {name: 'see more'});
+  const seeMore = news.locator('.box-body').getByRole('link', {name: 'see more'});
   assert.ok(await fitsPhone(seeMore), 'phone: see more fits without horizontal overflow');
-  assert.equal(await seeMore.evaluate(e => Math.abs(e.getBoundingClientRect().left - document.querySelector('.news h2')!.getBoundingClientRect().left) < 1), true, 'news link aligns with the window header');
+  const supportLink = page.locator('.visitors .support a');
+  assert.deepEqual(await controlStyle(seeMore), await controlStyle(supportLink));
+  assert.deepEqual(await controlStyle(seeMore.locator('..')), await controlStyle(supportLink.locator('..')));
+  assert.equal(await news.locator('.box-body .support a').count(), 1);
   assert.deepEqual(await seeMore.evaluate(e => { const s = getComputedStyle(e); return [s.color, s.backgroundColor, s.boxShadow]; }), ['rgb(26, 63, 204)', 'rgba(0, 0, 0, 0)', 'none']);
   await seeMore.click();
   await page.waitForURL(/\/#changelog$/);
@@ -134,7 +137,7 @@ async function homeChangelog(page: Page, url: string) {
   await ready(page);
   await changelog.waitFor();
   assert.equal(await changelog.locator('header button').count(), 0);
-  await sidebar.getByRole('link', {name: 'back'}).click();
+  await news.locator('.box-body .support').getByRole('link', {name: 'back'}).click();
   await page.waitForURL(u => !u.hash);
   await showOverview();
 
@@ -222,7 +225,7 @@ async function puzzlesAndSetup(page: Page, url: string) {
   assert.equal(await page.getByRole('button', {name: 'save', exact: true}).count(), 0);
 
   // custom primitives use a separate add mode and inline validation
-  const add = page.getByRole('button', {name: mobile ? '+ add primitive' : '+ add', exact: true});
+  const add = page.getByRole('button', {name: mobile ? 'add primitive' : 'add', exact: true});
   const problem = page.locator('.prim-error');
   const symbol = page.getByRole('textbox', {name: 'Primitive symbol', exact: true});
   const legal = page.getByRole('button', {name: 'Legal move', exact: true});
@@ -362,8 +365,8 @@ async function collection(page: Page, url: string, workspaceName: string) {
   assert.ok((await page.locator('.tile .thumb-well').evaluateAll(els => els.map(e => getComputedStyle(e).backgroundColor))).includes(rgb('#e7f0fb')), 'the second workspace keeps the default background');
   assert.ok((await page.locator('.tile').count()) >= 2);
   assert.equal(await columns(page, '.collection .grid'), mobile ? 2 : 3);
-  assert.equal(await page.getByRole('link', {name: '+ new puzzle', exact: true}).getAttribute('href'), '/puzzles');
-  await page.getByRole('link', {name: '+ new puzzle', exact: true}).click();
+  assert.equal(await page.getByRole('link', {name: 'new puzzle', exact: true}).getAttribute('href'), '/puzzles');
+  await page.getByRole('link', {name: 'new puzzle', exact: true}).click();
   await page.waitForURL(/\/puzzles$/);
   await nav(page).getByRole('link', {name: 'collection'}).click();
   await tile.click();
@@ -378,7 +381,7 @@ async function collectionCategories(page: Page, url: string, wsPath: string, wor
   await go(page, url, 'collection');
   assert.deepEqual(await heads(), ['collection'], 'no categories keeps the single window');
   assert.equal(await page.locator('.categories-box').count(), 0, 'there is no categories box');
-  assert.equal(await page.locator('.box.collection .grid-actions').getByRole('link', {name: '+ new puzzle', exact: true}).count(), 1);
+  assert.equal(await page.locator('.box.collection .grid-actions').getByRole('link', {name: 'new puzzle', exact: true}).count(), 1);
   // workspace settings: free text, saved on input
   await go(page, url, `${wsPath.slice(1)}/settings`);
   await category().focus();
@@ -392,13 +395,15 @@ async function collectionCategories(page: Page, url: string, wsPath: string, wor
   await category().focus();
   const menu = page.locator('#ws-categories');
   assert.deepEqual(await menu.locator('[role=option]').allTextContents(), ['Alpha']);
-  const anchored = await page.evaluate(() => { const i = document.querySelector('#ws-category')!.getBoundingClientRect(), m = document.querySelector('#ws-categories')!.getBoundingClientRect(); return Math.abs(m.top - i.bottom) <= 1 && Math.abs(m.left - i.left) <= 1 && Math.abs(m.width - i.width) <= 1; });
-  assert.equal(anchored, true, 'the menu sits flush under the input');
+  const input = (await category().boundingBox())!;
+  const popup = (await menu.locator('..').boundingBox())!;
+  assert.ok(Math.abs(popup.x - input.x) <= 1 && Math.abs(popup.width - input.width) <= 1);
+  assert.ok(Math.abs(popup.y - input.y - input.height - 4) <= 1 || Math.abs(popup.y + popup.height - input.y + 4) <= 1);
   await page.keyboard.press('Escape');
   assert.equal(await menu.isVisible(), false);
   await category().fill('zzz');
   assert.equal(await menu.isVisible(), false, 'no matches hides the menu');
-  await category().fill('');
+  await page.getByRole('button', {name: 'Show categories'}).click();
   await menu.locator('[role=option]', {hasText: 'Alpha'}).click();
   assert.equal(await category().inputValue(), 'Alpha', 'clicking a suggestion selects it');
   assert.equal(await menu.isVisible(), false);
@@ -421,7 +426,7 @@ async function collectionCategories(page: Page, url: string, wsPath: string, wor
   assert.notEqual(tones[0]![1], tones[1]![1], 'category banners differ');
   assert.equal(await section('Alpha').locator('.tile').count(), 2);
   assert.equal(await page.locator('.box.collection-category .grid-actions').count(), 0);
-  assert.equal(await page.locator('.grid-actions').getByRole('link', {name: '+ new puzzle', exact: true}).count(), 1);
+  assert.equal(await page.locator('.grid-actions').getByRole('link', {name: 'new puzzle', exact: true}).count(), 1);
   // a 60-character name wraps without horizontal overflow
   const long = 'm'.repeat(60);
   await go(page, url, `${wsPath.slice(1)}/settings`);
@@ -530,7 +535,7 @@ async function settingsPage(page: Page, url: string, wsPath: string, workspaceNa
 async function phoneInputs(page: Page, url: string) {
   if (!isMobile(page)) return;
   await go(page, url, 'puzzles/3x3x3/setup');
-  const sizes = await page.evaluate(() => ['#ws-name', '#ws-view', '.symbol-input', '.prim-add .legal-move'].map(sel => ({sel, size: parseFloat(getComputedStyle(document.querySelector(sel)!).fontSize)})));
+  const sizes = await page.evaluate(() => ['#ws-name', '#ws-view', '#ws-category', '.symbol-input', '.prim-add .legal-move'].map(sel => ({sel, size: parseFloat(getComputedStyle(document.querySelector(sel)!).fontSize)})));
   for (const {sel, size} of sizes) assert.ok(size >= 16, `mobile ${sel} font-size >= 16px to prevent zoom-on-focus (got ${size}px)`);
   for (const path of ['', 'puzzles', 'puzzles/3x3x3/setup', 'collection']) {
     await go(page, url, path);
@@ -651,7 +656,7 @@ async function primitivePreviewAndEditing(page: Page, url: string) {
   await chooseDropdown(legal, 'U2');
   assert.equal(await page.locator('.prim-row[data-symbol="up"] .mv').textContent(), 'top face, 180°');
 
-  const add = page.getByRole('button', {name: isMobile(page) ? '+ add primitive' : '+ add', exact: true});
+  const add = page.getByRole('button', {name: isMobile(page) ? 'add primitive' : 'add', exact: true});
   await add.click();
   assert.equal(await page.locator('.prim-row.is-selected').count(), 0);
   assert.equal(await page.locator('.prim-row[aria-selected="true"]').count(), 0);
@@ -685,10 +690,10 @@ async function workspaceNotationAndLibraries(page: Page, url: string, server: Se
   await go(page, url, 'puzzles/3x3x3/setup');
   await page.locator('.prim-row').first().waitFor();
   await chooseDropdown(viewSelect(page), 'right');
-  await page.getByRole('button', {name: isMobile(page) ? '+ add primitive' : '+ add', exact: true}).click();
+  await page.getByRole('button', {name: isMobile(page) ? 'add primitive' : 'add', exact: true}).click();
   await page.getByRole('textbox', {name: 'Primitive symbol', exact: true}).fill('r');
   await chooseDropdown(page.getByRole('button', {name: 'Legal move', exact: true}), 'R2');
-  await page.getByRole('button', {name: isMobile(page) ? '+ add primitive' : '+ add', exact: true}).click();
+  await page.getByRole('button', {name: isMobile(page) ? 'add primitive' : 'add', exact: true}).click();
   await page.getByLabel('name', {exact: true}).fill(`commutators-${suffix()}`);
   await page.getByRole('button', {name: 'create workspace »', exact: true}).click();
   await page.locator('.sequences').waitFor();
@@ -762,8 +767,15 @@ async function workspaceNotationAndLibraries(page: Page, url: string, server: Se
   assert.equal(await app.row(kept).count(), 1);
   assert.equal(await app.row(other).count(), 0, 'and neither the other way round');
 
-  // deleting a sequence is immediate and undoable
-  await app.row(kept).getByRole('button', {name: `Delete ${kept}`, exact: true}).click();
+  // the library delete affordance uses the same flat icon as primitive removal
+  const remove = app.row(kept).getByRole('button', {name: `delete ${kept}`, exact: true});
+  assert.equal(await remove.textContent(), '×');
+  const removeStyle = await controlStyle(remove);
+  assert.equal(removeStyle.height, '24px');
+  assert.equal(removeStyle.backgroundColor, 'rgba(0, 0, 0, 0)');
+  assert.equal(removeStyle.boxShadow, 'none');
+  await assertRaisedAction(page.getByRole('button', {name: 'new sequence', exact: true}));
+  await remove.click();
   await until('deleted', () => app.row(kept).count(), n => n === 0);
   assert.equal(await banner(page).locator('span').textContent(), `sequence "${kept}" deleted`);
   await undoButtonIsReadable(page);
@@ -875,6 +887,7 @@ export default async function site(page: Page, url: string, errors: string[], se
   await collectionCategories(page, url, wsPath, workspaceName);
   await settingsPage(page, url, wsPath, workspaceName, server);
   await syncedStickerLabels(page, url, wsPath, server);
+  await canonicalControls(page, url, wsPath);
   await palettePresets(page, url, wsPath, server);
   assert.deepEqual(errors, []);
 }
@@ -951,7 +964,7 @@ async function palettePresets(page: Page, url: string, wsPath: string, server: S
     await chooseDropdown(trigger, id);
     const p = D.PALETTES[id];
     assert.match((await trigger.textContent())!, new RegExp(p.label));
-    assert.deepEqual(await box.locator('.palette-swatch').evaluateAll(els => els.map(e => getComputedStyle(e).backgroundColor)), D.STICKER_FACES.map(f => rgb(p.faces[f])));
+    assert.deepEqual(await box.locator('.face-swatch .swatch').evaluateAll(els => els.map(e => getComputedStyle(e).backgroundColor)), D.STICKER_FACES.map(f => rgb(p.faces[f])));
     assert.equal(await styleOf('.stickers i:nth-child(3)', 'backgroundColor'), rgb(D.paletteHue(p, 'yellow')));
     assert.equal(await styleOf('.palette-box h2', 'backgroundColor'), rgb(p.banners.green));
     assert.equal(await styleOf('.palette-box h2', 'color'), rgb(p.bannerText));
@@ -983,4 +996,69 @@ async function palettePresets(page: Page, url: string, wsPath: string, server: S
   await furlOp(server, ['put', 'settings', '00000000-0000-4000-8000-000000000001', '-'], JSON.stringify({id: '00000000-0000-4000-8000-000000000001', palette: 'classic'}));
   await page.evaluate(() => dispatchEvent(new Event('focus')));
   await until('remote preset applied', () => styleOf('.stickers i:nth-child(1)', 'backgroundColor'), c => c === rgb(D.PALETTES.classic.faces.R));
+}
+async function canonicalControls(page: Page, url: string, wsPath: string) {
+  const app = new App(page, url);
+  const style = (selector: string) => controlStyle(page.locator(selector).first());
+  await go(page, url, wsPath.slice(1));
+  await app.openLibrary().catch(() => {});
+  const libraryCell = await style('.library-head span');
+  const libraryWell = await style('.list-well');
+  await app.newSequence();
+  const mirror = page.locator('.mirror-btn');
+  const trigger = await controlStyle(mirror);
+  assert.equal(trigger.height, '28px');
+  assert.equal(await mirror.locator('.dropdown-caret').textContent(), '▾');
+  for (const selector of ['.simplify-btn', '.speed-btn']) assert.deepEqual(await style(selector), trigger);
+  await mirror.click();
+  const menu = await style('.mirror-menu .dropdown-list');
+  const item = await style('.mirror-menu [role="option"]:nth-child(2)');
+  await page.keyboard.press('Escape');
+  await go(page, url, '');
+  for (const selector of ['.sunken-table thead th', '.spec-table th']) {
+    const header = await style(selector);
+    assert.deepEqual([header.fontFamily, header.fontSize, header.fontWeight, header.backgroundColor, header.boxShadow, header.padding],
+      [libraryCell.fontFamily, libraryCell.fontSize, libraryCell.fontWeight, libraryCell.backgroundColor, libraryCell.boxShadow, libraryCell.padding]);
+  }
+  assert.equal((await style('.notation .table-well')).boxShadow, libraryWell.boxShadow);
+  const stripes = await page.locator('.notation tbody tr').evaluateAll(rows => rows.map(row => getComputedStyle(row).backgroundColor));
+  assert.notEqual(stripes[0], stripes[1]);
+  assert.equal(stripes[0], stripes[2]);
+
+  await go(page, url, `${wsPath.slice(1)}/settings`);
+  assert.deepEqual(await style('.prim-head span'), libraryCell);
+  assert.equal((await style('.prim-tablewell')).height, (await style('.prim-well')).height);
+  if (!isMobile(page)) assert.equal((await page.locator('.prim-add').boundingBox())!.y, (await page.locator('.prim-play').boundingBox())!.y);
+  for (const selector of ['#ws-view', '.legal-move', '#ws-category']) {
+    const actual = await style(selector);
+    assert.deepEqual([actual.height, actual.fontFamily, actual.fontWeight], [trigger.height, trigger.fontFamily, trigger.fontWeight]);
+    const shell = selector === '#ws-category' ? await style('.combo') : actual;
+    assert.equal(shell.backgroundColor, trigger.backgroundColor);
+    assert.equal(shell.boxShadow, trigger.boxShadow);
+    assert.equal(await page.locator(selector).locator('..').locator('.dropdown-caret').textContent(), '▾');
+  }
+  for (const selector of ['.add-btn', '.action-row button:first-child', '.action-row button:last-child'])
+    await assertRaisedAction(page.locator(selector));
+  await page.locator('.legal-move').click();
+  assert.equal((await style('.legal-move + .dropdown-menu .dropdown-list')).boxShadow, menu.boxShadow);
+  assert.deepEqual(await style('.legal-move + .dropdown-menu [role="option"]:nth-child(2)'), item);
+  await page.keyboard.press('Escape');
+  const swatches = () => page.locator('.face-swatch').evaluateAll(els => els.map(e => {
+    const s = getComputedStyle(e);
+    return [s.width, s.height, s.font, s.boxShadow, e.textContent];
+  }));
+  const workspaceSwatches = await swatches();
+  assert.equal(workspaceSwatches.length, 6);
+  await go(page, url, 'settings');
+  assert.deepEqual(await swatches(), workspaceSwatches);
+  for (const selector of ['#palette-select', '#agent-access', '#agent-vendor']) assert.deepEqual(await style(selector), trigger);
+  await assertRaisedAction(page.getByRole('button', {name: 'create', exact: true}));
+  assert.equal(await page.locator('button.face-swatch').count(), 0);
+
+  await go(page, url, 'collection');
+  await assertRaisedAction(page.getByRole('link', {name: 'new puzzle', exact: true}));
+  await go(page, url, 'guides');
+  const workspaceTrigger = page.getByRole('button', {name: 'workspace', exact: true});
+  assert.deepEqual(await controlStyle(workspaceTrigger), trigger);
+  await assertRaisedAction(page.getByRole('button', {name: 'new guide', exact: true}));
 }

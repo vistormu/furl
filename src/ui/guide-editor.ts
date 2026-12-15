@@ -1,3 +1,4 @@
+import {actionIcon} from './action-icon.ts';
 // The guide `edit` tab: a Cousine markdown editor with a highlight backdrop (the composer's overlay pattern), a
 // mandatory `# Title` check and debounced auto-save. Helpers above `mountGuideEditor` are pure, for unit tests.
 import * as D from '../domain/index.ts';
@@ -251,7 +252,7 @@ export function mountGuideEditor(options: GuideEditorOptions): GuideEditor {
 
   const controls = document.createElement('span');
   controls.className = 'guide-upload';
-  controls.innerHTML = `<button type="button" data-action="upload-image">upload image</button>
+  controls.innerHTML = `<button type="button" data-action="upload-image">${actionIcon('upload')}upload image</button>
     <input type="file" accept="${GUIDE_IMAGE_ACCEPT}" multiple hidden aria-label="Image file" data-testid="guide-image-input">`;
   const picker = controls.querySelector('input')!;
   // inserts at the selection the files arrived at, as one block of image lines

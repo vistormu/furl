@@ -1,4 +1,4 @@
-import {chooseDropdown} from './dropdown.mts';
+import {assertRaisedAction, chooseDropdown, controlStyle} from './dropdown.mts';
 import {strict as assert} from 'node:assert';
 import type {Locator, Page} from 'playwright';
 import {App, chooseSimplify, furlOp, NAV, serverEntry, settledPose, type Server, until} from './kit.mts';
@@ -100,7 +100,9 @@ export default async function guides(page: Page, url: string, errors: string[], 
   const guidesLink = nav.getByRole('link', {name: 'guides', exact: true});
   await guidesLink.click();
   await chooseDropdown(page.getByRole('button', {name: 'workspace', exact: true}), workspaceId);
-  await app.button('+ new guide').click();
+  await app.button('new guide').click();
+  await assertRaisedAction(page.getByRole('button', {name: 'delete guide', exact: true}));
+  await assertRaisedAction(page.getByRole('button', {name: 'upload image', exact: true}));
   const editor = page.getByRole('textbox', {name: 'Guide markdown'});
   await editor.fill('# Draft\n\n```player\n');
   await editor.press('$');
@@ -293,6 +295,7 @@ export default async function guides(page: Page, url: string, errors: string[], 
     const inverseEnd = await cube.getAttribute('data-cube');
     assert.notEqual(inverseEnd, baseEnd);
     const mirror = actions.locator('.mirror-btn');
+    assert.deepEqual(await controlStyle(embed.locator('.speed-btn')), await controlStyle(mirror));
     const menu = actions.locator('.mirror-menu');
     await mirror.click();
     assert.equal(await mirror.getAttribute('aria-expanded'), 'true');

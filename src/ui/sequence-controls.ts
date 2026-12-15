@@ -1,5 +1,5 @@
-import {type PuzzleDefinition, type SimplifyMode} from "../domain/index.ts";
-import {escapeHtml as esc} from "./helpers.ts";
+import {PLAYBACK_SPEEDS, type PuzzleDefinition, type SimplifyMode} from "../domain/index.ts";
+import {mountDropdown} from "./dropdown.ts";
 
 type Choice<T extends string> = {id: T; label: string};
 const SIMPLIFY_OPTIONS: readonly Choice<SimplifyMode>[] = [
@@ -7,75 +7,39 @@ const SIMPLIFY_OPTIONS: readonly Choice<SimplifyMode>[] = [
   {id: "drop-rotations", label: "drop rotations"},
 ];
 
-function dropdownHtml(kind: "mirror" | "simplify", label: string, choices: readonly Choice<string>[]) {
-  return `<div class="${kind}-control"${choices.length ? "" : " hidden"}>
-    <button type="button" class="${kind}-btn" data-action="${kind}" aria-haspopup="listbox" aria-expanded="false" aria-pressed="false"${kind === "mirror" ? ' aria-label="Mirror sequence"' : ""}><span class="${kind}-val">${kind}</span><span aria-hidden="true"> ▾</span></button>
-    <div class="${kind}-menu" role="listbox" aria-label="${label}" hidden>
-      <div class="${kind}-menu-list">
-        <button type="button" role="option" data-option="" aria-selected="true">off</button>
-        ${choices.map(({id, label}) => `<button type="button" role="option" data-option="${esc(id)}" aria-selected="false">${esc(label)}</button>`).join("")}
-      </div>
-    </div>
-  </div>`;
+export function mountSpeedDropdown(button: HTMLButtonElement) {
+  return mountDropdown(button, PLAYBACK_SPEEDS.map((speed, index) => ({value: String(index), label: `${speed}×`})), {
+    menuClass: "speed-menu", menuLabel: "Playback speed options",
+  });
 }
 
 export function sequenceActionsHtml(puzzle: PuzzleDefinition): string {
   return `<div class="actions">
   <button type="button" data-action="invert">invert</button>
-  ${dropdownHtml("mirror", "Mirror plane options", puzzle.mirrorPlanes)}
-  ${dropdownHtml("simplify", "Simplify mode options", SIMPLIFY_OPTIONS)}
+  <div${puzzle.mirrorPlanes.length ? "" : " hidden"}><button type="button" class="mirror-btn" data-action="mirror" aria-label="Mirror sequence"></button></div>
+  <div><button type="button" class="simplify-btn" data-action="simplify"></button></div>
 </div>`;
 }
 
 function bindDropdown<T extends string>(
   row: HTMLElement, kind: "mirror" | "simplify", choices: readonly Choice<T>[], select: (id: T | null) => void,
 ) {
-  const control = row.querySelector<HTMLElement>(`.${kind}-control`)!;
-  const button = control.querySelector<HTMLButtonElement>(`.${kind}-btn`)!;
-  const value = button.querySelector<HTMLElement>(`.${kind}-val`)!;
-  const menu = control.querySelector<HTMLElement>(`.${kind}-menu`)!;
-  const options = menu.querySelectorAll<HTMLButtonElement>("[data-option]");
-  const showMenu = (open: boolean) => {
-    menu.hidden = !open;
-    button.setAttribute("aria-expanded", String(open));
-  };
-  button.onclick = () => showMenu(Boolean(menu.hidden));
-  options.forEach(option => {
-    option.onclick = () => {
-      showMenu(false);
-      button.focus();
-      select(choices.find(choice => choice.id === option.dataset.option)?.id ?? null);
-    };
+  const button = row.querySelector<HTMLButtonElement>(`.${kind}-btn`)!;
+  const dropdown = mountDropdown(button, [{value: "", label: "off"}, ...choices.map(({id, label}) => ({value: id, label}))], {
+    menuClass: `${kind}-menu`,
+    menuLabel: kind === "mirror" ? "Mirror plane options" : "Simplify mode options",
+    alignEnd: true,
+    triggerLabel: choice => choice.value ? `${kind}: ${choice.label}` : kind,
   });
-
-  const outside = (event: MouseEvent) => {
-    if (!menu.hidden && !control.contains(event.target as Node)) showMenu(false);
-  };
-  const escape = (event: KeyboardEvent) => {
-    if (event.key === "Escape" && !menu.hidden) {
-      showMenu(false);
-      button.focus();
-    }
-  };
-  document.addEventListener("click", outside);
-  document.addEventListener("keydown", escape);
-
+  dropdown.onchange = () => select(choices.find(choice => choice.id === dropdown.value)?.id ?? null);
   return {
     paint(id: T | null, disabled: boolean) {
-      const choice = choices.find(choice => choice.id === id);
-      value.textContent = choice ? `${kind}: ${choice.label}` : kind;
-      if (kind === "simplify") button.setAttribute("aria-label", value.textContent);
+      dropdown.value = id ?? "";
+      dropdown.disabled = disabled;
+      if (kind === "simplify") button.setAttribute("aria-label", button.querySelector(".dropdown-value")!.textContent!);
       button.setAttribute("aria-pressed", String(id !== null));
-      button.disabled = disabled;
-      if (disabled) showMenu(false);
-      options.forEach(option => {
-        option.setAttribute("aria-selected", String((option.dataset.option || null) === id));
-      });
     },
-    dispose() {
-      document.removeEventListener("click", outside);
-      document.removeEventListener("keydown", escape);
-    },
+    dispose: dropdown.dispose,
   };
 }
 

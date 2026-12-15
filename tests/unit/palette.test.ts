@@ -14,7 +14,7 @@ import {bindWorkspaces, getWorkspace, migrateLegacyStickerLabels, putStickerLabe
 
 afterEach(() => { D.setActivePalette('classic'); });
 
-const HEX = /^#[0-9a-f]{6}$/;
+const HEX = /^#[0-9a-f]{6}$/i;
 
 test('six presets ship, each with six distinct hex face colours', () => {
   expect([...D.PALETTE_IDS]).toEqual(['classic', 'furl', 'pastel', 'high-contrast', 'japanese', 'retro']);
@@ -30,8 +30,8 @@ test('six presets ship, each with six distinct hex face colours', () => {
 
 test('classic is the current default and japanese rearranges its colours', () => {
   const classic = D.PALETTES.classic.faces;
-  expect(classic).toEqual({U: '#f2c200', D: '#f4f4f4', F: '#2457d6', B: '#1e9e4a', R: '#d8342c', L: '#f08a00'});
-  for (const face of D.STICKER_FACES) expect(classic[face]).toBe(D.hexColor(D.CUBE_3X3X3.defaultStickerColors[face]!));
+  expect(classic).toEqual({U: '#F2C200', D: '#F4F4F4', F: '#2457D6', B: '#1E9E4A', R: '#D8342C', L: '#F08A00'});
+  for (const face of D.STICKER_FACES) expect(classic[face].toLowerCase()).toBe(D.hexColor(D.CUBE_3X3X3.defaultStickerColors[face]!));
   const japanese = D.PALETTES.japanese.faces;
   expect(japanese).toEqual({U: classic.D, D: classic.F, F: classic.R, B: classic.L, R: classic.B, L: classic.U});
 });
@@ -59,6 +59,25 @@ test('switching presets notifies listeners once; unknown ids fall back to classi
   stop();
   D.setActivePalette('retro');
   expect(seen).toEqual(['pastel', 'classic']);
+});
+
+test('preset face and banner hex values match the approved palette', () => {
+  const traditional = ['#1b2a5c', '#2457d6', '#1e9e4a', '#f08a00', '#e0701a', '#b35400', '#c22e27'];
+  const expected = {
+    classic: ['#F2C200 #F4F4F4 #2457D6 #1E9E4A #D8342C #F08A00', traditional],
+    japanese: ['#F4F4F4 #2457D6 #D8342C #F08A00 #1E9E4A #F2C200', traditional],
+    furl: ['#E9B143 #F9F4EE #81A7D4 #609A63 #B64545 #E7894E', '#3F5D82 #5479A2 #4B7D4E #B3602D #B3602D #9E5428 #963535'.split(' ')],
+    pastel: ['#FFE652 #FFFFFF #4BA3E3 #4CD080 #FF5E99 #FF9642', '#2F6FA3 #337BB5 #27874E #BC5A0F #BC5A0F #AD5515 #C4356B'.split(' ')],
+    retro: ['#E6B800 #F5F5F0 #003B8E #007A3D #A6121F #D35400', '#00265E #003B8E #007A3D #B34700 #B34700 #993D00 #A6121F'.split(' ')],
+    'high-contrast': ['#FFEE00 #FFFFFF #0055FF #00D632 #D90429 #FF6A00', '#002E99 #0047D6 #008A20 #C75000 #C75000 #AD4600 #B80322'.split(' ')],
+  } as const;
+  const faces = ['U', 'D', 'F', 'B', 'R', 'L'] as const;
+  for (const id of D.PALETTE_IDS) {
+    const palette = D.PALETTES[id];
+    expect(faces.map(face => palette.faces[face]).join(' ')).toBe(expected[id][0]);
+    expect(D.BANNER_TONES.map(tone => palette.banners[tone])).toEqual([...expected[id][1]]);
+    expect(palette.bannerText).toBe('#ffffff');
+  }
 });
 
 test('banner text stays readable on every banner tone', () => {
