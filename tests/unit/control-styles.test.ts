@@ -5,7 +5,7 @@ test('icon actions in banners and rows stay transparent while pressed', async ()
   const browser = await chromium.launch({headless: true});
   try {
     const page = await browser.newPage();
-    await page.setContent('<div class="picker-head"><button class="picker-close">×</button></div><div class="agent-row"><button class="agent-revoke">revoke</button></div><div class="library-row is-selected"><button class="row-delete">delete</button></div><div class="prim-row"><button class="row-edit">edit</button><button class="row-remove">remove</button></div><div class="embed-header"><button class="embed-toggle">expand</button></div>');
+    await page.setContent('<div class="picker-head"><button class="picker-close">×</button></div><div class="agent-row"><button class="agent-revoke">revoke</button></div><div class="library-row is-selected"><button class="row-delete">delete</button></div><div class="prim-row"><button class="row-remove">remove</button></div><div class="embed-header"><button class="embed-toggle">expand</button></div>');
     await page.addStyleTag({content: await Bun.file('src/styles/workspace.css').text()});
     await page.addStyleTag({content: await Bun.file('src/styles/pages.css').text()});
     for (const button of await page.locator('button').all()) {

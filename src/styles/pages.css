@@ -537,13 +537,14 @@ button.danger {
 }
 
 .prim-body {
+  --prim-well-h: 260px;
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);
   column-gap: 14px;
   align-items: start;
 }
 .prim-well {
-  height: 260px;
+  height: var(--prim-well-h);
 }
 .prim-well .dpad {
   right: 4px;
@@ -581,6 +582,9 @@ button.danger {
   white-space: nowrap;
 }
 .prim-tablewell {
+  height: var(--prim-well-h);
+  display: flex;
+  flex-direction: column;
   background: var(--color-white);
   box-shadow: var(--sunken);
 }
@@ -595,7 +599,8 @@ button.danger {
   font-weight: 700;
 }
 .prim-list {
-  max-height: 189px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
 }
 .prim-row {
@@ -627,7 +632,6 @@ button.danger {
   display: flex;
   gap: 2px;
 }
-.row-edit,
 .row-remove {
   width: 24px;
   height: 24px;
@@ -638,10 +642,20 @@ button.danger {
   font-size: 14px;
 }
 .prim-add {
+  position: relative;
   display: grid;
   grid-template-columns: 76px minmax(0, 1fr) auto auto;
   gap: 6px;
   margin-top: 8px;
+}
+.prim-error {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  color: #a51e18;
+}
+.prim-table {
+  padding-bottom: 20px;
 }
 .prim-add [hidden] {
   display: none;
@@ -832,6 +846,9 @@ button.danger {
     gap: 10px;
   }
   .prim-preview {
+    width: 100%;
+  }
+  .prim-table {
     width: 100%;
   }
   .prim-well {
@@ -1090,7 +1107,7 @@ button.danger {
 .picker-head .picker-close:active:not(:disabled),
 .agent-row .agent-revoke,
 .agent-row .agent-revoke:active:not(:disabled),
-.prim-row :is(.row-edit, .row-remove):active:not(:disabled) {
+.prim-row .row-remove:active:not(:disabled) {
   background: transparent;
   box-shadow: none;
   color: inherit;
