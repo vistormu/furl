@@ -78,10 +78,11 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
             <div class="prim-list" role="listbox" aria-label="Primitives"></div>
           </div>
           <div class="prim-add">
-            <input class="symbol-input" aria-label="Primitive symbol" placeholder="symbol" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="8" />
+            <input class="symbol-input" aria-label="Primitive symbol" aria-describedby="prim-error" placeholder="symbol" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="8" />
             <button class="select legal-move" aria-label="Legal move"></button>
             <button type="button" class="add-btn"><span class="long">+ add</span><span class="short">+ add primitive</span></button>
             <button type="button" class="cancel-btn" hidden>cancel</button>
+            <span id="prim-error" class="prim-error" role="status" aria-live="polite"></span>
           </div>
         </div>
       </div>
@@ -254,8 +255,19 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
 
   // ---- primitives table -------------------------------------------------
   const list = q('.prim-list');
-  function renderList() {
+  const symbolInput = q<HTMLInputElement>('.symbol-input'), moveSelect = mountDropdown(q<HTMLButtonElement>('.legal-move'), [{value: '', label: 'select legal move'}, ...puzzle.legalMoves.map(m => ({value: m.id, label: `${m.id}: ${m.description}`}))]);
+  const addBtn = q<HTMLButtonElement>('.add-btn'), cancelBtn = q<HTMLButtonElement>('.cancel-btn');
+  const error = q<HTMLElement>('.prim-error');
+  let adding = false;
+  function renderList(syncFields = true) {
     if (!draft.primitives.some(p => p.symbol === selected)) selected = draft.primitives[0]?.symbol ?? '';
+    if (syncFields && !adding) {
+      const current = draft.primitives.find(p => p.symbol === selected);
+      symbolInput.value = current?.symbol ?? '';
+      moveSelect.value = current?.move ?? '';
+      error.textContent = '';
+      symbolInput.removeAttribute('aria-invalid');
+    }
     list.replaceChildren();
     for (const p of draft.primitives) {
       const legal = D.legalMove(puzzle, p.move);
@@ -266,7 +278,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
       row.dataset.symbol = p.symbol;
       row.setAttribute('aria-selected', String(p.symbol === selected));
       row.innerHTML = `<span class="sym">${esc(p.symbol)}</span><span class="mv">${esc(legal?.description ?? p.move)}</span>`;
-      const pick = () => { if (selected !== p.symbol) resetPreview(); selected = p.symbol; renderList(); (list.querySelector<HTMLElement>(`[data-symbol="${CSS.escape(p.symbol)}"]`))?.focus(); };
+      const pick = () => { if (selected !== p.symbol) resetPreview(); adding = false; cancelBtn.hidden = true; selected = p.symbol; renderList(); (list.querySelector<HTMLElement>(`[data-symbol="${CSS.escape(p.symbol)}"]`))?.focus(); };
       row.onclick = pick;
       row.onkeydown = e => {
         if (e.target !== row) return;
@@ -277,18 +289,13 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
           const next = draft.primitives[Math.max(0, Math.min(draft.primitives.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]!;
           if (selected !== next.symbol) resetPreview();
           selected = next.symbol;
+          adding = false; cancelBtn.hidden = true;
           renderList();
           list.querySelector<HTMLElement>(`[data-symbol="${CSS.escape(next.symbol)}"]`)?.focus();
         }
       };
       const actions = document.createElement('span');
       actions.className = 'row-actions';
-      const edit = document.createElement('button');
-      edit.type = 'button';
-      edit.className = 'row-edit';
-      edit.textContent = '✎';
-      edit.ariaLabel = `Edit primitive ${p.symbol}`;
-      edit.onclick = e => { e.stopPropagation(); startEdit(p); };
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.className = 'row-remove';
@@ -298,10 +305,11 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
         e.stopPropagation();
         const index = draft.primitives.indexOf(p);
         draft.primitives.splice(index, 1);
-        if (editing === p.symbol) stopEdit();
+        adding = false; cancelBtn.hidden = true;
         if (selected === p.symbol) resetPreview();
         save();
         renderList();
+        list.querySelector<HTMLElement>('.prim-row.is-selected')?.focus();
         ctx.undo.show(`primitive "${p.symbol}" removed`, () => {
           if (draft.primitives.some(x => x.symbol === p.symbol)) return;
           draft.primitives.splice(Math.min(index, draft.primitives.length), 0, p);
@@ -310,7 +318,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
           renderList();
         });
       };
-      actions.append(edit, remove);
+      actions.append(remove);
       row.append(actions);
       list.append(row);
     }
@@ -318,61 +326,45 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
     readout.textContent = legal ? `${selected}: ${legal.description}` : '';
     playBtn.disabled = !legal;
   }
-  renderList();
-
-  const symbolInput = q<HTMLInputElement>('.symbol-input'), moveSelect = mountDropdown(q<HTMLButtonElement>('.legal-move'), [{value: '', label: 'select legal move'}, ...puzzle.legalMoves.map(m => ({value: m.id, label: `${m.id}: ${m.description}`}))]);
-  const addBtn = q<HTMLButtonElement>('.add-btn'), cancelBtn = q<HTMLButtonElement>('.cancel-btn');
-  /** the symbol of the primitive loaded into the bottom bar, or null while the bar adds a new one */
-  let editing: string | null = null;
-  const stopEdit = () => {
-    editing = null;
-    symbolInput.value = '';
-    moveSelect.value = '';
-    ctx.banner.clearNotices();
-    addBtn.innerHTML = '<span class="long">+ add</span><span class="short">+ add primitive</span>';
-    cancelBtn.hidden = true;
-  };
-  function startEdit(p: D.Primitive) {
-    editing = p.symbol;
-    symbolInput.value = p.symbol;
-    moveSelect.value = p.move;
-    ctx.banner.clearNotices();
-    addBtn.textContent = 'save';
-    cancelBtn.hidden = false;
-    symbolInput.focus();
-  }
-  const add = () => {
+  const validate = () => {
     const symbol = symbolInput.value.trim();
     const problem = !D.isPrimitiveSymbol(symbol) ? 'a symbol is letters only'
-      : draft.primitives.some(p => p.symbol === symbol && p.symbol !== editing) ? `${symbol} is already a primitive`
+      : draft.primitives.some(p => p.symbol === symbol && (adding || p.symbol !== selected)) ? `${symbol} is already a primitive`
       : !moveSelect.value ? 'select a legal move'
-      : editing === null && draft.primitives.length >= MAX_PRIMITIVES ? `at most ${MAX_PRIMITIVES} primitives`
+      : adding && draft.primitives.length >= MAX_PRIMITIVES ? `at most ${MAX_PRIMITIVES} primitives`
       : '';
-    if (problem) {
-      ctx.banner.error(problem);
-      return;
-    }
-    ctx.banner.clearNotices();
-    const at = editing === null ? -1 : draft.primitives.findIndex(p => p.symbol === editing);
-    if (at >= 0) draft.primitives[at] = {symbol, move: moveSelect.value};
-    else draft.primitives.push({symbol, move: moveSelect.value});
+    error.textContent = problem;
+    symbolInput.setAttribute('aria-invalid', String(!!problem));
+    return !problem;
+  };
+  const update = () => {
+    if (!validate() || adding) return;
+    const at = draft.primitives.findIndex(p => p.symbol === selected);
+    if (at < 0) return;
+    const symbol = symbolInput.value.trim();
+    draft.primitives[at] = {symbol, move: moveSelect.value};
     resetPreview();
     selected = symbol;
-    stopEdit();
     save();
-    renderList();
+    renderList(false);
   };
-  addBtn.onclick = add;
-  cancelBtn.onclick = stopEdit;
-  const onBarKey = (e: KeyboardEvent) => {
-    if (e.key === 'Enter' && e.target === symbolInput) { e.preventDefault(); add(); }
-    else if (e.key === 'Escape' && editing !== null) { e.preventDefault(); stopEdit(); }
+  symbolInput.oninput = update;
+  moveSelect.onchange = update;
+  addBtn.onclick = () => {
+    if (!adding) {
+      adding = true; symbolInput.value = ''; moveSelect.value = '';
+      error.textContent = ''; symbolInput.removeAttribute('aria-invalid');
+      cancelBtn.hidden = false; symbolInput.focus(); return;
+    }
+    if (!validate()) return;
+    const symbol = symbolInput.value.trim();
+    draft.primitives.push({symbol, move: moveSelect.value});
+    selected = symbol; adding = false; cancelBtn.hidden = true;
+    resetPreview(); save(); renderList();
   };
-  symbolInput.onkeydown = onBarKey;
-  q<HTMLButtonElement>('.legal-move').onkeydown = event => {
-    if (event.key === 'Escape' && event.currentTarget instanceof HTMLButtonElement && event.currentTarget.getAttribute('aria-expanded') === 'true') return;
-    onBarKey(event);
-  };
+  cancelBtn.onclick = () => { adding = false; cancelBtn.hidden = true; renderList(); symbolInput.focus(); };
+  symbolInput.onkeydown = e => { if (e.key === 'Enter' && adding) { e.preventDefault(); addBtn.click(); } else if (e.key === 'Escape' && adding) { e.preventDefault(); cancelBtn.click(); } };
+  renderList();
 
   // ---- colour picker ----------------------------------------------------
   const sv = q('.sv'), hue = q('.hue'), swatch = q('.picker-swatch');

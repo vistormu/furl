@@ -218,27 +218,26 @@ async function puzzlesAndSetup(page: Page, url: string) {
   await page.getByRole('button', {name: 'Play primitive', exact: true}).click();
   await page.getByRole('button', {name: 'Rotate view right', exact: true}).click();
   assert.equal(await page.locator('.prim-row .row-remove').count(), await page.locator('.prim-row').count(), 'every primitive, defaults included, can be removed');
-  assert.equal(await page.locator('.prim-row .row-edit').count(), await page.locator('.prim-row').count(), 'every primitive can be edited');
+  assert.equal(await page.locator('.prim-row .row-edit').count(), 0);
+  assert.equal(await page.getByRole('button', {name: 'save', exact: true}).count(), 0);
 
-  // custom primitives: validation errors appear in the generic error banner, stay until dismissed or fixed
+  // custom primitives use a separate add mode and inline validation
   const add = page.getByRole('button', {name: mobile ? '+ add primitive' : '+ add', exact: true});
-  const problem = errorBanner(page).locator('.notice-text');
+  const problem = page.locator('.prim-error');
   const symbol = page.getByRole('textbox', {name: 'Primitive symbol', exact: true});
   const legal = page.getByRole('button', {name: 'Legal move', exact: true});
   await add.click();
-  assert.match((await problem.textContent())!, /^■ /);
-  await errorBanner(page).getByRole('button', {name: 'Dismiss error', exact: true}).click();
-  assert.equal(await errorBanner(page).count(), 0, 'error banner dismisses on click');
   await symbol.fill('u2');
   await chooseDropdown(legal, 'Uw2');
   await add.click();
-  assert.equal(await problem.textContent(), '■ a symbol is letters only');
+  assert.equal(await problem.textContent(), 'a symbol is letters only');
   await symbol.fill('R');
   await add.click();
-  assert.equal(await problem.textContent(), '■ R is already a primitive');
+  assert.equal(await problem.textContent(), 'R is already a primitive');
   await symbol.fill('flip');
   await add.click();
   assert.equal(await errorBanner(page).count(), 0);
+  await add.click();
   await symbol.fill('top');
   await chooseDropdown(legal, 'U');
   await add.click();
@@ -619,35 +618,20 @@ async function primitivePreviewAndEditing(page: Page, url: string) {
   await banner(page).getByRole('button', {name: 'undo', exact: true}).click();
   assert.deepEqual(await symbols(), original, 'undo restores the default primitive at its index');
 
-  // any primitive can be edited: symbol and legal move, saved in place
+  // any primitive can be edited directly
   const symbol = page.getByRole('textbox', {name: 'Primitive symbol', exact: true});
   const legal = page.getByRole('button', {name: 'Legal move', exact: true});
-  const save = page.getByRole('button', {name: 'save', exact: true});
-  await page.getByRole('button', {name: 'Edit primitive U', exact: true}).click();
+  await page.locator('.prim-row[data-symbol="U"]').click();
   assert.equal(await symbol.inputValue(), 'U');
   assert.equal(await legal.evaluate(e => (e as HTMLButtonElement).value), 'U');
-  assert.equal(await save.count(), 1, 'the add button becomes save');
   await legal.click();
   await page.keyboard.press('Escape');
   assert.equal(await legal.getAttribute('aria-expanded'), 'false');
-  assert.equal(await save.count(), 1, 'escape closes the menu and keeps editing');
-  await legal.press('Escape');
-  assert.equal(await save.count(), 0, 'escape on the closed legal move trigger cancels editing');
-  await page.getByRole('button', {name: 'Edit primitive U', exact: true}).click();
   await symbol.fill('R');
-  await save.click();
-  assert.equal(await errorBanner(page).locator('.notice-text').textContent(), '■ R is already a primitive', 'duplicates are refused in the error banner');
-  await symbol.press('Escape');
-  assert.equal(await save.count(), 0, 'escape cancels the edit');
-  assert.equal(await symbol.inputValue(), '');
+  assert.equal(await page.locator('.prim-error').textContent(), 'R is already a primitive');
   assert.deepEqual(await symbols(), original);
-  await page.getByRole('button', {name: 'Edit primitive U', exact: true}).click();
-  await page.getByRole('button', {name: 'cancel', exact: true}).click();
-  assert.equal(await save.count(), 0);
-  await page.getByRole('button', {name: 'Edit primitive U', exact: true}).click();
   await symbol.fill('up');
   await chooseDropdown(legal, 'R2');
-  await save.click();
   assert.equal(await errorBanner(page).count(), 0);
   assert.equal((await symbols())[0], 'up', 'edited in place');
   assert.equal(await page.locator('.prim-row[data-symbol="up"] .mv').textContent(), 'right face, 180°');
@@ -661,6 +645,7 @@ async function workspaceNotationAndLibraries(page: Page, url: string, server: Se
   await go(page, url, 'puzzles/3x3x3/setup');
   await page.locator('.prim-row').first().waitFor();
   await chooseDropdown(viewSelect(page), 'right');
+  await page.getByRole('button', {name: isMobile(page) ? '+ add primitive' : '+ add', exact: true}).click();
   await page.getByRole('textbox', {name: 'Primitive symbol', exact: true}).fill('r');
   await chooseDropdown(page.getByRole('button', {name: 'Legal move', exact: true}), 'R2');
   await page.getByRole('button', {name: isMobile(page) ? '+ add primitive' : '+ add', exact: true}).click();
