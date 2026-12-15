@@ -1,6 +1,6 @@
 # changing default view does not rewrite saved sequences
 
-status: open
+status: closed
 category: improve
 
 changing a workspace's `default view` (for example, from `UFR` to `UBR`) changes the view-relative move frame without updating existing saved sequences, silently turning them into different physical moves (and breaking legal sequences on bandaged cubes).
