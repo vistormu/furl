@@ -628,8 +628,12 @@ async function primitivePreviewAndEditing(page: Page, url: string) {
   await page.keyboard.press('Escape');
   assert.equal(await legal.getAttribute('aria-expanded'), 'false');
   await symbol.fill('R');
+  assert.deepEqual(await symbols(), original, 'typing does not commit an intermediate symbol');
+  await symbol.press('Enter');
   assert.equal(await page.locator('.prim-error').textContent(), 'R is already a primitive');
   assert.deepEqual(await symbols(), original);
+  await legal.focus();
+  assert.equal(await symbol.inputValue(), 'U', 'invalid text is restored on blur');
   await symbol.fill('up');
   await chooseDropdown(legal, 'R2');
   assert.equal(await errorBanner(page).count(), 0);
@@ -638,6 +642,38 @@ async function primitivePreviewAndEditing(page: Page, url: string) {
   assert.equal(await page.locator('.prim-row[data-symbol="U"]').count(), 0);
   await page.getByRole('button', {name: 'Play primitive', exact: true}).click();
   await until('edited primitive plays its new move', () => cubeOf(preview), s => JSON.stringify(s) === JSON.stringify(after(turn('R', 2))));
+
+  // A move can be changed without touching the symbol.
+  await chooseDropdown(legal, 'U2');
+  assert.equal(await page.locator('.prim-row[data-symbol="up"] .mv').textContent(), 'top face, 180°');
+
+  const add = page.getByRole('button', {name: isMobile(page) ? '+ add primitive' : '+ add', exact: true});
+  await add.click();
+  assert.equal(await page.locator('.prim-row.is-selected').count(), 0);
+  assert.equal(await page.locator('.prim-row[aria-selected="true"]').count(), 0);
+  await symbol.fill('draft');
+  await page.getByRole('button', {name: 'cancel', exact: true}).click();
+  assert.equal(await symbol.inputValue(), 'up');
+  await add.click();
+  await symbol.fill('draft');
+  await symbol.press('Escape');
+  assert.equal(await symbol.inputValue(), 'up');
+  await add.click();
+  await symbol.fill('new');
+  assert.equal(await page.locator('.prim-error').textContent(), '');
+  await chooseDropdown(legal, 'U');
+  await page.getByRole('button', {name: 'Remove primitive F', exact: true}).click();
+  assert.equal(await symbol.inputValue(), 'new', 'removal preserves the add draft');
+  await symbol.press('Enter');
+  assert.equal(await page.locator('.prim-row[data-symbol="new"]').count(), 1);
+
+  // Removing the final row enters add mode without requiring an extra click.
+  while (await page.locator('.prim-row').count()) await page.locator('.prim-row .row-remove').first().click();
+  assert.equal(await page.getByRole('button', {name: 'cancel', exact: true}).isHidden(), true);
+  await symbol.fill('fresh');
+  await chooseDropdown(legal, 'R');
+  await add.click();
+  assert.equal(await page.locator('.prim-row[data-symbol="fresh"]').count(), 1);
 }
 
 /** Fixes: workspace primitives drive notation and view-relative turns, libraries are per workspace, and deleting a sequence is undoable. */

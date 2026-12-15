@@ -258,9 +258,13 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   const symbolInput = q<HTMLInputElement>('.symbol-input'), moveSelect = mountDropdown(q<HTMLButtonElement>('.legal-move'), [{value: '', label: 'select legal move'}, ...puzzle.legalMoves.map(m => ({value: m.id, label: `${m.id}: ${m.description}`}))]);
   const addBtn = q<HTMLButtonElement>('.add-btn'), cancelBtn = q<HTMLButtonElement>('.cancel-btn');
   const error = q<HTMLElement>('.prim-error');
-  let adding = false;
+  let adding = draft.primitives.length === 0;
   function renderList(syncFields = true) {
     if (!draft.primitives.some(p => p.symbol === selected)) selected = draft.primitives[0]?.symbol ?? '';
+    if (!draft.primitives.length) {
+      if (!adding) { symbolInput.value = ''; moveSelect.value = ''; error.textContent = ''; symbolInput.removeAttribute('aria-invalid'); }
+      adding = true; cancelBtn.hidden = true;
+    }
     if (syncFields && !adding) {
       const current = draft.primitives.find(p => p.symbol === selected);
       symbolInput.value = current?.symbol ?? '';
@@ -272,11 +276,11 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
     for (const p of draft.primitives) {
       const legal = D.legalMove(puzzle, p.move);
       const row = document.createElement('div');
-      row.className = 'prim-row' + (p.symbol === selected ? ' is-selected' : '') + (isCustom(p) ? ' is-custom' : '');
+      row.className = 'prim-row' + (!adding && p.symbol === selected ? ' is-selected' : '') + (isCustom(p) ? ' is-custom' : '');
       row.role = 'option';
       row.tabIndex = 0;
       row.dataset.symbol = p.symbol;
-      row.setAttribute('aria-selected', String(p.symbol === selected));
+      row.setAttribute('aria-selected', String(!adding && p.symbol === selected));
       row.innerHTML = `<span class="sym">${esc(p.symbol)}</span><span class="mv">${esc(legal?.description ?? p.move)}</span>`;
       const pick = () => { if (selected !== p.symbol) resetPreview(); adding = false; cancelBtn.hidden = true; selected = p.symbol; renderList(); (list.querySelector<HTMLElement>(`[data-symbol="${CSS.escape(p.symbol)}"]`))?.focus(); };
       row.onclick = pick;
@@ -305,15 +309,15 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
         e.stopPropagation();
         const index = draft.primitives.indexOf(p);
         draft.primitives.splice(index, 1);
-        adding = false; cancelBtn.hidden = true;
         if (selected === p.symbol) resetPreview();
         save();
         renderList();
-        list.querySelector<HTMLElement>('.prim-row.is-selected')?.focus();
+        if (!adding) list.querySelector<HTMLElement>('.prim-row.is-selected')?.focus();
         ctx.undo.show(`primitive "${p.symbol}" removed`, () => {
           if (draft.primitives.some(x => x.symbol === p.symbol)) return;
           draft.primitives.splice(Math.min(index, draft.primitives.length), 0, p);
           selected = p.symbol;
+          if (adding) cancelBtn.hidden = false;
           save();
           renderList();
         });
@@ -342,19 +346,27 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
     const at = draft.primitives.findIndex(p => p.symbol === selected);
     if (at < 0) return;
     const symbol = symbolInput.value.trim();
+    if (draft.primitives[at]!.symbol === symbol && draft.primitives[at]!.move === moveSelect.value) return;
     draft.primitives[at] = {symbol, move: moveSelect.value};
     resetPreview();
     selected = symbol;
     save();
     renderList(false);
   };
-  symbolInput.oninput = update;
-  moveSelect.onchange = update;
+  symbolInput.oninput = () => { error.textContent = ''; symbolInput.removeAttribute('aria-invalid'); };
+  symbolInput.onchange = () => { if (!adding) update(); };
+  symbolInput.onblur = () => {
+    if (!adding && symbolInput.getAttribute('aria-invalid') === 'true') {
+      symbolInput.value = draft.primitives.find(p => p.symbol === selected)?.symbol ?? '';
+    }
+  };
+  moveSelect.onchange = () => { if (adding) { error.textContent = ''; symbolInput.removeAttribute('aria-invalid'); } else update(); };
   addBtn.onclick = () => {
     if (!adding) {
+      if (draft.primitives.length >= MAX_PRIMITIVES) { error.textContent = `at most ${MAX_PRIMITIVES} primitives`; return; }
       adding = true; symbolInput.value = ''; moveSelect.value = '';
       error.textContent = ''; symbolInput.removeAttribute('aria-invalid');
-      cancelBtn.hidden = false; symbolInput.focus(); return;
+      cancelBtn.hidden = false; renderList(false); symbolInput.focus(); return;
     }
     if (!validate()) return;
     const symbol = symbolInput.value.trim();
@@ -363,7 +375,10 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
     resetPreview(); save(); renderList();
   };
   cancelBtn.onclick = () => { adding = false; cancelBtn.hidden = true; renderList(); symbolInput.focus(); };
-  symbolInput.onkeydown = e => { if (e.key === 'Enter' && adding) { e.preventDefault(); addBtn.click(); } else if (e.key === 'Escape' && adding) { e.preventDefault(); cancelBtn.click(); } };
+  symbolInput.onkeydown = e => {
+    if (e.key === 'Enter') { e.preventDefault(); if (adding) addBtn.click(); else update(); }
+    else if (e.key === 'Escape' && adding && !cancelBtn.hidden) { e.preventDefault(); cancelBtn.click(); }
+  };
   renderList();
 
   // ---- colour picker ----------------------------------------------------
