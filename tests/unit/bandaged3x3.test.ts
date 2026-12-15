@@ -615,7 +615,6 @@ describe('mondrian cube', () => {
 });
 
 describe('bandaged catalog and ore cubes', () => {
-  const ORE_BASE = ['DBL', 'DL', 'BL', 'L', 'DB', 'D', 'B'].map(f => resolveCubie(f).id as string).sort();
   const ores = BANDAGED_3X3_CATALOG.filter(p => p.definition.id.startsWith('ore-'));
 
   test('all 20 presets are registered in the bandaged category', () => {
@@ -640,16 +639,38 @@ describe('bandaged catalog and ore cubes', () => {
     }
   });
 
-  test('every ore cube has the 2×2×2 DBL block, a connected block list and its own partition', () => {
-    const partitions = new Set<string>();
+  const BASE = ['DBL', 'DL', 'BL', 'L', 'DB', 'D', 'B'];
+  const TOP = ['U', 'UB', 'UBL', 'UL'];
+  const EXPECTED: Record<string, string[][]> = {
+    'ore-coal': [],
+    'ore-opal': [['DFR', 'FR', 'UFR']],
+    'ore-obsidian': [['BR', 'DBR', 'UBR'], ['DFL', 'FL', 'UFL']],
+    'ore-quartz': [TOP, ['DFR', 'FR', 'UFR']],
+    'ore-diamond': [['DFR', 'FR'], ['UBR', 'UR'], ['UF', 'UFL']],
+    'ore-topaz': [TOP, ['DFR', 'FR'], ['UBR', 'UR'], ['UF', 'UFL']],
+    'ore-amethyst': [['DFR', 'FR', 'UFR'], ['DBR', 'DR'], ['DF', 'DFL'], ['UBR', 'UR'], ['UF', 'UFL']],
+    'ore-sapphire': [['DFR', 'FR', 'UFR'], ['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DR', 'R']],
+    'ore-ruby': [['DFR', 'FR', 'UFR'], ['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DR', 'R'], ['U', 'UB']],
+    'ore-emerald': [['DFR', 'FR', 'UFR'], ['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DR', 'R'], ['U', 'UB'], ['UBL', 'UL']],
+    'ore-copper': [['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DR', 'R'], ['UBR', 'UR'], ['UF', 'UFL']],
+    'ore-iron': [['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DFR', 'FR'], ['DR', 'R']],
+    'ore-cobalt': [['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DFR', 'FR'], ['DR', 'R'], ['U', 'UB']],
+    'ore-nickel': [['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DFR', 'FR'], ['DR', 'R'], ['U', 'UB'], ['UBL', 'UL']],
+    'ore-silver': [['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DFR', 'FR'], ['DR', 'R'], ['UBR', 'UR'], ['UF', 'UFL']],
+    'ore-gold': [['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DFR', 'FR'], ['DR', 'R'], ['U', 'UB'], ['UBL', 'UL'], ['UBR', 'UR']],
+    'ore-platinum': [TOP, ['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DFR', 'FR'], ['DR', 'R']],
+    'ore-tin': [['BR', 'DBR'], ['DF', 'F'], ['DFL', 'FL'], ['DFR', 'FR'], ['DR', 'R'], ['U', 'UF'], ['UB', 'UBL'], ['UBR', 'UR'], ['UFL', 'UL']],
+  };
+  const partition = (blocks: readonly (readonly string[])[]) => blocks.map(b => b.map(f => resolveCubie(f).id as string).sort().join()).sort();
+
+  test('every ore cube has its exact block partition, the DBL base block and the shared background', () => {
+    expect(ores.map(p => p.definition.id).sort()).toEqual(Object.keys(EXPECTED).sort());
     for (const p of ores) {
-      const lists = p.blocks.map(b => b.map(m => m.id as string));
-      expect(lists.some(l => l.length === 7 && [...l].sort().join() === ORE_BASE.join()), p.definition.id).toBe(true);
-      expect(p.definition.name).toBe(p.definition.id.replace('-', ' '));
+      const id = p.definition.id;
+      expect(p.blocks.map(b => b.map(m => m.id as string).sort().join()).sort(), id).toEqual(partition([BASE, ...EXPECTED[id]!]));
+      expect(p.definition.defaultBackground, id).toBe('#fdf6e3');
+      expect(p.definition.name).toBe(id.replace('-', ' '));
       expect(p.definition.defaultWorkspaceName).toBe(`my ${p.definition.name}`);
-      expect(new Set(lists.flat()).size).toBe(lists.flat().length);
-      partitions.add(lists.map(l => [...l].sort().join()).sort().join('|'));
     }
-    expect(partitions.size).toBe(18);
   });
 });

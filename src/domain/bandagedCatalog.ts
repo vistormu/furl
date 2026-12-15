@@ -86,8 +86,8 @@ export const ORE_OBSIDIAN = createBandaged3x3({
   category: 'bandaged',
   defaultWorkspaceName: 'my ore obsidian',
   background: '#fdf6e3',
-  thumbnailSequence: "F' Bw U",
-  heroSequence: "F Bw' D Uw D'",
+  thumbnailSequence: 'R2 F U',
+  heroSequence: 'R2 F U2 F2 U',
   blocks: [ORE_BASE_BLOCK, ['BR', 'DBR', 'UBR'], ['DFL', 'FL', 'UFL']],
 });
 
