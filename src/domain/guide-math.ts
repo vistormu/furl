@@ -4,8 +4,9 @@ import type {MarkedExtension, TokenizerAndRendererExtension, Tokens} from 'marke
 export type GuideMathToken = Tokens.Generic & {type: 'mathBlock' | 'mathInline'; raw: string; tex: string; display: boolean};
 
 const BLANK_LINE = /\n[ \t]*\n/;
-// `$$ ... $$` alone on its own lines (or one line): never across a blank line, so a stray `$$` cannot swallow the guide
-const BLOCK = /^ {0,3}\$\$((?:(?!\n[ \t]*\n)[\s\S])+?)\$\$[ \t]*(?:\n+|$)/;
+// `$$ ... $$` on one or several lines; blank lines are fine inside, a fence or `::scratchpad` line is not (checked in the tokenizer)
+const BLOCK = /^ {0,3}\$\$([\s\S]+?)\$\$[ \t]*(?:\n+|$)/;
+const BARRIER_LINE = /^(?:[ \t]*(?:>|[-*+]|\d+[.)]))*[ \t]*(?:`{3,}|~{3,}|::scratchpad[ \t]*$)/m;
 const BLOCK_AFTER_NEWLINE = /\n {0,3}\$\$/;
 // `$x$`: the opening `$` is not followed by a space, the closing one is not preceded by one or followed by a digit
 const INLINE_DISPLAY = /^\$\$(?![\s$])((?:\\[\s\S]|[^\\$`])+?)(?<!\s)\$\$/;
@@ -26,7 +27,7 @@ export function mathMarked(render?: (tex: string, display: boolean) => string): 
     },
     tokenizer(src: string) {
       const m = BLOCK.exec(src);
-      if (!m || !m[1]!.trim()) return undefined;
+      if (!m || !m[1]!.trim() || BARRIER_LINE.test(m[1]!)) return undefined;
       return {type: 'mathBlock', raw: m[0], tex: m[1]!.trim(), display: true};
     },
     ...renderer,
@@ -39,6 +40,9 @@ export function mathMarked(render?: (tex: string, display: boolean) => string): 
       return i < 0 ? undefined : i;
     },
     tokenizer(src: string) {
+      // `\$$x$$`: the escaped dollar and the run after it are literal text, never an opening delimiter
+      const escaped = /^\\\$\$+/.exec(src);
+      if (escaped) return {type: 'escape', raw: escaped[0], text: escaped[0].slice(1)};
       const display = INLINE_DISPLAY.exec(src);
       const m = display ?? INLINE.exec(src);
       if (!m || BLANK_LINE.test(m[1]!)) return undefined;

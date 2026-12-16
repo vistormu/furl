@@ -192,6 +192,15 @@ function rewriteGuide(body: string, sequence: (source: string) => {ok: true; tex
   // blocks nested in a list or quote, in document order within the container's lines
   const nested = (children: readonly Token[], cursor: {line: number}, last: number) => {
     for (const token of children) {
+      // display math is opaque: a fence-looking line inside it is not a block, so step past the whole span
+      if (token.type === 'mathBlock') {
+        const first = token.raw.trim().split('\n')[0]!.trim();
+        let open = cursor.line;
+        while (open <= last && open < lines.length && !lines[open]!.replace(/\r$/, '').trimEnd().endsWith(first)) open++;
+        if (open > last || open >= lines.length) { failure ??= {ok: false, reason: 'a guide embed could not be located'}; continue; }
+        cursor.line = open + token.raw.trimEnd().split('\n').length;
+        continue;
+      }
       if (token.type === 'code') {
         const code = token as Tokens.Code;
         if (code.codeBlockStyle === 'indented') continue;

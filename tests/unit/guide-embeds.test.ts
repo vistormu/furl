@@ -210,8 +210,22 @@ describe('live WebGL pool', () => {
 
 describe('math blocks', () => {
   test('a display math block hides scratchpad and fence-like lines from embed extraction', () => {
-    const body = '# T\n\n$$\n::scratchpad\n```player\nR U\n```\n$$\n\n```result\nU\n```\n\ntext $x$ and $$y$$\n';
+    const body = '# T\n\n$$\n\\text{::scratchpad} \\text{```player}\n\nx\n$$\n\n```result\nU\n```\n\ntext $x$ and $$y$$\n';
     expect(extractGuideEmbeds(body)).toEqual([{index: 0, kind: 'result', source: 'U'}]);
+  });
+
+  test('an unmatched $$ never closes on a $$ inside a fence or past a scratchpad line', () => {
+    const body = '$$\nx\n\n```player\nR\n$$\n```\n\n$$\ny\n::scratchpad\n$$\n\n```result\nU\n```\n';
+    expect(extractGuideEmbeds(body)).toEqual([
+      {index: 0, kind: 'player', source: 'R\n$$'},
+      {index: 1, kind: 'scratchpad', source: ''},
+      {index: 2, kind: 'result', source: 'U'},
+    ]);
+  });
+
+  test('a matched multi-line $$ block may contain blank lines', () => {
+    const body = '$$\na\n\nb\n$$\n\n```player\nR\n```\n';
+    expect(extractGuideEmbeds(body)).toEqual([{index: 0, kind: 'player', source: 'R'}]);
   });
 
   test('currency and escaped dollars never open math that swallows embeds', () => {

@@ -257,3 +257,15 @@ test('math output has no links, scripts or event handlers', () => {
     assert.doesNotMatch(out, /<script|<img|<a[ >]|<[^>]*\s(?:href|onerror)=|\sid="a"|style="color:red/, tex);
   }
 });
+
+test('an escaped dollar followed by dollars never opens math', async () => {
+  for (const body of ['\\$$x$$', 'a \\$$x$ b']) assert.equal(mathCount((await mathHtml(body)).html), 0, body);
+  assert.equal(mathCount((await mathHtml('\\\\$x$')).html), 1);
+});
+
+test('display math allows blank lines but never reaches into a fence', async () => {
+  assert.equal(mathCount((await mathHtml('$$\na\n\nb\n$$')).html), 1);
+  const {html, embeds} = await mathHtml('$$\nx\n\n```player\nR\n$$\n```\n');
+  assert.equal(mathCount(html), 0);
+  assert.deepEqual(embeds, ['R\n$$']);
+});

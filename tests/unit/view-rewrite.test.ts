@@ -177,6 +177,20 @@ describe('rewriteGuideEmbedsForView', () => {
     expect(rewriteGuideEmbedsForView(CUBE, CUBE.defaultPrimitives, UBR, UFR, build('F U'))).toBe(build('R U'));
   });
 
+  test('a fence line cannot hide inside display math, so a duplicate body never steals the match', () => {
+    const f = '```';
+    for (const q of ['', '> ']) {
+      const build = (move: string) => ['# T', '', `${q}$$`, `${q}${f}player`, `${q}${move}`, `${q}${f}`, `${q}$$`, '', `${q}${f}player`, `${q}${move}`, `${q}${f}`, ''].join('\n');
+      // the unclosed-looking `$$` is plain text, so both identical blocks are real embeds and both are renamed
+      expect(rewriteGuideEmbedsForView(CUBE, CUBE.defaultPrimitives, UFR, UBR, build('R U'))).toBe(build('F U'));
+    }
+  });
+
+  test('a matched display math block with a blank line inside leaves the embed after it findable', () => {
+    const body = ['$$', 'a', '', 'b', '$$', '', '```player', 'R U', '```', ''].join('\n');
+    expect(rewriteGuideEmbedsForView(CUBE, CUBE.defaultPrimitives, UFR, UBR, body)).toBe(['$$', 'a', '', 'b', '$$', '', '```player', 'F U', '```', ''].join('\n'));
+  });
+
   test('keeps CRLF line endings and an unchanged view', () => {
     const crlf = "# T\r\n\r\n```player\r\nR U\r\n```\r\n";
     expect(rewriteGuideEmbedsForView(CUBE, CUBE.defaultPrimitives, UFR, UBR, crlf)).toBe("# T\r\n\r\n```player\r\nF U\r\n```\r\n");
