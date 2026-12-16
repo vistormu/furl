@@ -6,6 +6,7 @@ import type {Page, PageContext} from './app.ts';
 import {GITHUB_URL} from './links.ts';
 import {version} from '../../package.json';
 import {previewState, thumbnailWell} from './thumbs.ts';
+import {makeCollapsible, windowKey} from './collapsed-windows.ts';
 import {changelogHeadings, loadChangelog, type Release} from '../domain/changelog.ts';
 
 const VISITED_KEY = 'furl.visited.v1';
@@ -246,9 +247,9 @@ export function mountPuzzles(ctx: PageContext): Page {
     group.className = `box puzzle-category category-${category.replace(/\W+/g, '-')}`;
     group.setAttribute('aria-label', category);
     const heading = document.createElement('h2');
-    heading.textContent = category;
     const grid = document.createElement('div');
     grid.className = 'grid box-body';
+    makeCollapsible(heading, grid, windowKey('puzzles', 'category', category), category);
     group.append(heading, grid);
     ctx.root.append(group);
     for (const puzzle of puzzles) {
@@ -302,7 +303,7 @@ export function mountCollection(ctx: PageContext): Page {
     return actions;
   };
 
-  const windowOf = (title: string, className: string, list: Workspace[], withActions = false) => {
+  const windowOf = (title: string, className: string, key: string, list: Workspace[], withActions = false) => {
     const section = el('section', `box ${className}`);
     section.setAttribute('aria-label', title);
     const body = el('div', 'box-body');
@@ -310,18 +311,20 @@ export function mountCollection(ctx: PageContext): Page {
     for (const w of list) grid.append(tile(w));
     body.append(grid);
     if (withActions) body.append(newPuzzle());
-    section.append(el('h2', '', title), body);
+    const heading = el('h2');
+    makeCollapsible(heading, body, key, title);
+    section.append(heading, body);
     return section;
   };
 
   const workspaces = loadWorkspaces();
   if (!workspaces.some(w => w.category)) {
-    ctx.root.append(windowOf('collection', 'collection', workspaces, true));
+    ctx.root.append(windowOf('collection', 'collection', windowKey('collection', 'single'), workspaces, true));
   } else {
     const names = existingCategories(workspaces);
-    names.forEach((name, i) => ctx.root.append(windowOf(name, `collection-category tone-${categoryTone(i)}`, workspaces.filter(w => sameCategory(w.category, name)))));
+    names.forEach((name, i) => ctx.root.append(windowOf(name, `collection-category tone-${categoryTone(i)}`, windowKey('collection', 'category', name), workspaces.filter(w => sameCategory(w.category, name)))));
     const rest = workspaces.filter(w => !w.category);
-    if (rest.length) ctx.root.append(windowOf('uncategorized', `collection-category tone-${categoryTone(names.length)}`, rest));
+    if (rest.length) ctx.root.append(windowOf('uncategorized', `collection-category tone-${categoryTone(names.length)}`, windowKey('collection', 'uncategorized'), rest));
     ctx.root.append(newPuzzle());
   }
 }

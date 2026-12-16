@@ -215,11 +215,40 @@ async function visitors(page: Page, url: string) {
   assert.equal(refused.status(), 403);
 }
 
+/** 0069: a window collapses through its flat header chevron, stays collapsed across reload and navigation, and expands again. */
+async function collapsibleWindow(page: Page, url: string, route: string, name: string, content: string) {
+  const window = () => page.getByRole('region', {name, exact: true});
+  const toggle = () => window().getByRole('button', {name: `Collapse ${name}`, exact: true});
+  const expand = () => window().getByRole('button', {name: `Expand ${name}`, exact: true});
+  const body = () => window().locator('.box-body');
+  assert.equal(await window().locator('h2').count(), 1);
+  assert.equal(await toggle().getAttribute('aria-expanded'), 'true', 'windows start expanded');
+  assert.equal(await toggle().getAttribute('aria-controls'), await body().getAttribute('id'));
+  assert.equal(await toggle().evaluate(e => getComputedStyle(e).backgroundColor), 'rgba(0, 0, 0, 0)', 'the banner toggle has no fill');
+  assert.equal(await toggle().evaluate(e => getComputedStyle(e).boxShadow), 'none');
+  assert.ok(await window().locator(content).first().isVisible());
+  await toggle().click();
+  assert.equal(await expand().getAttribute('aria-expanded'), 'false');
+  assert.equal(await body().isVisible(), false, 'a collapsed window hides its body');
+  assert.equal(await window().locator(content).first().isVisible(), false);
+  await go(page, url, route);
+  assert.equal(await body().isVisible(), false, 'collapsed windows persist across reload');
+  await page.locator('nav a[href="/"]').first().evaluate((e: HTMLElement) => e.click());
+  await go(page, url, route);
+  assert.equal(await body().isVisible(), false, 'collapsed windows persist across navigation');
+  await expand().click();
+  assert.equal(await toggle().getAttribute('aria-expanded'), 'true');
+  assert.ok(await window().locator(content).first().isVisible(), 'expanding restores the window');
+  await go(page, url, route);
+  assert.ok(await window().locator(content).first().isVisible(), 'expanded stays expanded');
+}
+
 async function puzzlesAndSetup(page: Page, url: string) {
   const mobile = isMobile(page);
   await go(page, url, 'puzzles');
   assert.equal(await crumbs(page), 'you are here: furl » puzzles');
   const tiles = page.locator('.tile');
+  await collapsibleWindow(page, url, 'puzzles', 'cuboids', '.tile');
   assert.deepEqual(await page.locator('.puzzle-category h2').allInnerTexts(), ['nxnxn', 'cuboids', '3x3x3 modifications', 'bandaged']);
   const named = async (category: string) => (await page.getByRole('region', {name: category}).locator('.tile').allInnerTexts()).map(t => t.trim());
   assert.deepEqual(await named('nxnxn'), ['2×2×2', '3×3×3', '4×4×4', '5×5×5', '6×6×6', '7×7×7', '8×8×8', '9×9×9'], 'each puzzle tile shows only its name');
@@ -430,6 +459,7 @@ async function collectionCategories(page: Page, url: string, wsPath: string, wor
   await go(page, url, 'collection');
   assert.deepEqual(await heads(), ['collection'], 'no categories keeps the single window');
   assert.equal(await page.locator('.categories-box').count(), 0, 'there is no categories box');
+  await collapsibleWindow(page, url, 'collection', 'collection', '.tile');
   assert.equal(await page.locator('.box.collection .grid-actions').getByRole('link', {name: 'new puzzle', exact: true}).count(), 1);
   // workspace settings: free text, saved on input
   await go(page, url, `${wsPath.slice(1)}/settings`);
@@ -474,6 +504,8 @@ async function collectionCategories(page: Page, url: string, wsPath: string, wor
   assert.deepEqual(tones.map(([c]) => c!.match(/tone-(\w+)/)?.[1]), ['green', 'navy']);
   assert.notEqual(tones[0]![1], tones[1]![1], 'category banners differ');
   assert.equal(await section('Alpha').locator('.tile').count(), 2);
+  await collapsibleWindow(page, url, 'collection', 'Alpha', '.tile');
+  await collapsibleWindow(page, url, 'collection', 'uncategorized', '.tile');
   assert.equal(await page.locator('.box.collection-category .grid-actions').count(), 0);
   assert.equal(await page.locator('.grid-actions').getByRole('link', {name: 'new puzzle', exact: true}).count(), 1);
   // a 60-character name wraps without horizontal overflow

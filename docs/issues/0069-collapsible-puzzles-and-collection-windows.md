@@ -1,6 +1,6 @@
 # collapsible windows in puzzles and collection
 
-status: open
+status: done
 category: improve
 
 the category windows on `/puzzles` and `/collection` always stay expanded, so pages with many puzzles or saved workspaces require scrolling past categories the user is not browsing.
