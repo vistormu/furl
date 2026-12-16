@@ -2,6 +2,7 @@
 // (and the literal moves of guide embeds) so every sequence keeps performing the same physical moves. DOM-free.
 import {Marked, type Token, type Tokens} from 'marked';
 import {guideEmbedKind, scratchpadMarked} from './guide-embeds.ts';
+import {mathMarked} from './guide-math.ts';
 import {tokenizeForHighlight} from './highlight.ts';
 import {buildCatalog, expandVirtualMoves, getView, legalMove, type Primitive, type PuzzleDefinition} from './puzzles.ts';
 
@@ -159,7 +160,7 @@ const FENCE_OPEN = /^(?:[ \t]*(?:>|[-*+]|\d+[.)]))*[ \t]*(`{3,}|~{3,})[ \t]*(\S*
  */
 function rewriteGuide(body: string, sequence: (source: string) => {ok: true; text: string} | RewriteFailure): {ok: true; body: string} | RewriteFailure {
   const lines = body.split('\n');
-  const tokens = new Marked({gfm: true}).use(scratchpadMarked()).lexer(body);
+  const tokens = new Marked({gfm: true}).use(scratchpadMarked()).use(mathMarked()).lexer(body);
   const lineCount = (text: string) => text.split('\n').length - 1;
   let failure: RewriteFailure | undefined;
 

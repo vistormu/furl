@@ -1046,3 +1046,8 @@ button.danger {
 
 .agent-row .agent-revoke { color: #a51e18; text-decoration: underline; font-weight: 400; }
 .agent-row .agent-revoke.is-confirming { font-weight: 700; }
+
+/* guide math: wide equations scroll inside their own box instead of widening the page */
+.guide-doc .katex-display { margin: 0; overflow-x: auto; overflow-y: hidden; max-width: 100%; padding: 2px 0; }
+.guide-doc .katex { font-size: 1.1em; overflow-wrap: normal; }
+.guide-doc .katex-display > .katex { white-space: nowrap; }

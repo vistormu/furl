@@ -1,5 +1,6 @@
 import { StorageClient } from "./storage/index.ts";
 import { mountApp } from "./ui/app.ts";
+import "katex/dist/katex.min.css";
 import "./styles/fonts.css";
 import "./styles/workspace.css";
 import "./styles/pages.css";

@@ -1,6 +1,6 @@
 # render latex on the guides
 
-status: open
+status: done
 category: add
 
 guides render markdown, cube embeds, and images, but math written in LaTeX (`$...$` and `$$...$$`) shows up as literal text instead of typeset equations.

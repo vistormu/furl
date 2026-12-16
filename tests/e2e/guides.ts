@@ -458,6 +458,26 @@ export default async function guides(page: Page, url: string, errors: string[], 
   assert.equal(await scratchStep.textContent(), '03/03');
   await until('scratchpad end is solved', () => scratchCube.getAttribute('data-cube'), state => state === solved);
 
+  // latex: inline and display math typeset offline; hostile html and forged slots stay inert; a wide equation scrolls inside itself
+  await app.tab('edit').click();
+  const wide = Array.from({length: 40}, (_, i) => `x_{${i}}`).join(' + ');
+  await editor.fill([
+    '# Math guide', '', 'inline $E = mc^2$ and costs $5 and $10 and \\$x\\$ and `$code$`.', '',
+    '$$\\int_0^1 x\\,dx = \\frac{1}{2}$$', '', `$$${wide}$$`, '',
+    '<span data-math-slot="0" class="katex">forged</span> $\\href{javascript:alert(1)}{bad}$', '',
+    '```player', '$sune', '```', '',
+  ].join('\n'));
+  await app.tab('read').click();
+  const doc = page.locator('.guide-doc');
+  await until('latex renders', () => doc.locator('.katex').count(), count => count >= 4);
+  assert.equal(await doc.locator('.katex-display').count(), 2);
+  assert.ok((await doc.locator('p').first().textContent())!.includes('costs $5 and $10 and $x$'));
+  assert.equal(await doc.locator('a[href^="javascript:"]').count(), 0);
+  assert.equal(await doc.locator('span.katex[data-math-slot]').count(), 0, 'forged slot is not a rendered slot');
+  assert.equal(await doc.locator('.guide-embed').count(), 1);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'wide math fits the viewport');
+  assert.ok(await doc.locator('.katex-display').last().evaluate(node => node.scrollWidth > node.clientWidth && getComputedStyle(node).overflowX === 'auto'), 'wide display math scrolls inside its box');
+
   await app.tab('edit').click();
   const blocks = Array.from({length: 18}, (_, i) => `\n## Example ${i + 1}\n\n\`\`\`${i % 2 ? 'result' : 'player'}\n$sune\n\`\`\`\n`).join('');
   await editor.fill('# Long guide\n' + blocks);

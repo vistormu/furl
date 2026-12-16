@@ -2,6 +2,7 @@
 // against the linked workspace.
 // DOM-free, so the browser view and the hosted MCP guide tools share one definition. See docs/language.md.
 import {Marked, type MarkedExtension, type Token, type TokenizerExtension, type Tokens} from 'marked';
+import {mathMarked} from './guide-math.ts';
 import {parseComposerText} from './composer.ts';
 import {tokenizeForHighlight} from './highlight.ts';
 import {resolveLibrarySlug} from './library-slug.ts';
@@ -113,7 +114,7 @@ export function extractGuideEmbeds(body: string): GuideEmbedBlock[] {
       else if (t.tokens) visit(t.tokens);
     }
   };
-  visit(new Marked({gfm: true}).use(scratchpadMarked()).lexer(body));
+  visit(new Marked({gfm: true}).use(scratchpadMarked()).use(mathMarked()).lexer(body));
   return out;
 }
 

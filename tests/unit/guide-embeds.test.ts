@@ -207,3 +207,15 @@ describe('live WebGL pool', () => {
     expect(() => createLivePool(0)).toThrow();
   });
 });
+
+describe('math blocks', () => {
+  test('a display math block hides scratchpad and fence-like lines from embed extraction', () => {
+    const body = '# T\n\n$$\n::scratchpad\n```player\nR U\n```\n$$\n\n```result\nU\n```\n\ntext $x$ and $$y$$\n';
+    expect(extractGuideEmbeds(body)).toEqual([{index: 0, kind: 'result', source: 'U'}]);
+  });
+
+  test('currency and escaped dollars never open math that swallows embeds', () => {
+    const body = 'costs $5 and $10\n\n\\$$\n\n::scratchpad\n\n```player\nR\n```\n';
+    expect(extractGuideEmbeds(body).map(b => b.kind)).toEqual(['scratchpad', 'player']);
+  });
+});

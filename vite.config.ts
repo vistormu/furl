@@ -27,7 +27,7 @@ function serviceWorker(): Plugin {
         publicDir ? filePaths(publicDir, publicDir) : [],
         filePaths(join(dist, 'assets'), dist),
       ]);
-      const files = [...new Set([...publicFiles, ...assets])].filter(file => !file.endsWith('.woff')).sort();
+      const files = [...new Set([...publicFiles, ...assets])].filter(file => !file.endsWith('.woff') && !file.endsWith('.ttf')).sort();
       const precache = ['/', ...files.map(file => '/' + file.split('/').map(encodeURIComponent).join('/'))];
       const hash = createHash('sha256').update(await readFile(worker));
       for (const file of ['index.html', ...files]) {

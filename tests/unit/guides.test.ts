@@ -11,6 +11,7 @@ import {StorageClient} from '../../src/storage/client';
 import {onGuidesChanged, bindWorkspaces, createWorkspace, decodeGuide, deleteWorkspace, getGuide, guideTitleFromBody, loadGuides, restoreWorkspace, createGuide, loadWorkspaces} from '../../src/storage/index';
 import type {SyncOp, SyncResponse} from '../../src/storage/sync-codec';
 import {storageFixture} from './storage-fixture';
+import {renderMath} from '../../src/ui/guides';
 
 const uid = () => crypto.randomUUID();
 const workspace = (id = uid()) => ({
@@ -208,4 +209,51 @@ test('local guide writes notify subscribers and the settings undo restores linke
     await assert.rejects(client.saveGuide({...g, workspaceId:w.id}), /immutable/);
     client.close();
   } finally { fixture.restore(); }
+});
+
+// math lexing and KaTeX output need no DOM; sanitizing and slot forgery are covered in the browser e2e
+const mathHtml = async (body: string) => {
+  const {Marked} = await import('marked');
+  const {mathMarked, scratchpadMarked} = await import('../../src/domain/index');
+  const {renderMath} = await import('../../src/ui/guides');
+  const embeds: string[] = [];
+  const md = new Marked({gfm: true}).use(scratchpadMarked(() => (embeds.push('scratchpad'), ''))).use(mathMarked(renderMath)).use({
+    renderer: {code: (token: {lang?: string; text: string}) => /^(player|result)\b/.test(token.lang ?? '') ? (embeds.push(token.text), '') : false},
+  });
+  return {html: md.parse(body, {async: false}) as string, embeds};
+};
+const mathCount = (html: string) => (html.match(/class="katex"/g) ?? []).length;
+
+test('guides render inline and display latex math', async () => {
+  const inline = (await mathHtml('# T\n\nenergy $E = mc^2$ here')).html;
+  assert.equal(mathCount(inline), 1);
+  assert.doesNotMatch(inline, /katex-display/);
+  const display = (await mathHtml('# T\n\n$$\\int_0^1 x\\,dx$$\n\n$$\na^2 + b^2\n= c^2\n$$\n\nmid-line $$y$$ too')).html;
+  assert.equal((display.match(/katex-display/g) ?? []).length, 3);
+  assert.match(display, /<math/);
+});
+
+test('invalid latex renders an error span instead of throwing', async () => {
+  assert.match((await mathHtml('$\\frac{1$ and $\\notacommand$')).html, /katex-error/);
+});
+
+test('escaped dollars, prose dollars and currency stay literal', async () => {
+  for (const body of ['cost \\$5 and \\$10', 'costs $5 and $10 total', 'a lone $ sign', 'price $ 5 $ here', '$a\n\nb$']) {
+    assert.equal(mathCount((await mathHtml(body)).html), 0, body);
+  }
+  assert.match((await mathHtml('cost \\$5 and \\$10')).html, /\$5 and \$10/);
+});
+
+test('math is not parsed inside code, embed fences or scratchpad lines', async () => {
+  const body = ['# T', '', 'use `$a + $b$` inline', '', '```', '$x$ and $$y$$', '```', '', '```player', '$sune$ $macro$', '```', '', '```result', '$$', '$macro', '$$', '```', '', '::scratchpad', '', '    $$indented$$'].join('\n');
+  const {html, embeds} = await mathHtml(body);
+  assert.equal(mathCount(html), 0);
+  assert.deepEqual(embeds, ['$sune$ $macro$', '$$\n$macro\n$$', 'scratchpad']);
+});
+
+test('math output has no links, scripts or event handlers', () => {
+  for (const tex of ['\\href{javascript:alert(1)}{click}', '\\url{javascript:alert(1)}', '<script>alert(1)</script>', '<img src=x onerror=alert(1)>', '\\includegraphics{x.png}', '\\htmlId{a}{b}\\htmlStyle{color:red}{c}']) {
+    const out = renderMath(tex, false);
+    assert.doesNotMatch(out, /<script|<img|<a[ >]|<[^>]*\s(?:href|onerror)=|\sid="a"|style="color:red/, tex);
+  }
 });

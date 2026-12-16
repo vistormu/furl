@@ -125,9 +125,12 @@ test('production build self-hosts fonts and precaches every shell file', async (
         for (const weight of [400, 700])
           for (const style of family === 'gelasio' ? ['normal', 'italic'] : ['normal'])
             expectedFonts.push(`/assets/${family}-${subset}-${weight}-${style}`);
-    const fonts = paths.filter(path => path.endsWith('.woff2'));
+    const fonts = paths.filter(path => path.endsWith('.woff2') && !path.includes('/KaTeX_'));
+    // KaTeX ships woff2, woff and ttf of each face: only the woff2 is precached
+    expect(paths.filter(path => path.includes('/KaTeX_')).every(path => path.endsWith('.woff2'))).toBe(true);
+    expect(paths.filter(path => path.includes('/KaTeX_')).length).toBeGreaterThan(10);
     expect(fonts.map(path => path.replace(/-(normal|italic)-[^.]+\.woff2$/, '-$1')).sort()).toEqual(expectedFonts.sort());
-    expect(paths.sort()).toEqual(['/', ...publicFiles, ...assets].filter(path => !path.endsWith('.woff')).sort());
+    expect(paths.sort()).toEqual(['/', ...publicFiles, ...assets].filter(path => !path.endsWith('.woff') && !path.endsWith('.ttf')).sort());
   } finally {
     await rm(dist, {recursive: true, force: true});
   }

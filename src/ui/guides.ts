@@ -1,6 +1,7 @@
 import {actionIcon} from './action-icon.ts';
 // `/guides/<id>`: one guide rendered straight on the page with `read` and `edit` folder tabs (no enclosing window).
 import DOMPurify from 'dompurify';
+import katex from 'katex';
 import {Marked, type Tokens} from 'marked';
 import * as D from '../domain/index.ts';
 import {
@@ -58,6 +59,10 @@ export function paintGuideAssets(root: ParentNode, find: (id: string) => GuideAs
   return () => urls.forEach(url => URL.revokeObjectURL(url));
 }
 
+/** KaTeX html for `tex`: invalid input renders as a red error, and `trust: false` keeps links, html and other risky commands inert. */
+export const renderMath = (tex: string, display: boolean) =>
+  katex.renderToString(tex, {displayMode: display, throwOnError: false, trust: false, strict: 'ignore'});
+
 /** Guide markdown as sanitized HTML; each embed fence and `::scratchpad` line becomes an empty `[data-embed-slot]` placeholder. */
 export function renderGuideMarkdown(body: string): {html: string; blocks: D.GuideEmbedBlock[]} {
   const blocks: D.GuideEmbedBlock[] = [];
@@ -69,7 +74,14 @@ export function renderGuideMarkdown(body: string): {html: string; blocks: D.Guid
     blocks.push({index: blocks.length, kind, source});
     return `<div class="embed-slot" data-embed-nonce="${nonce}:${blocks.length - 1}"></div>\n`;
   };
-  const md = new Marked({gfm: true}).use(D.scratchpadMarked(() => slot('scratchpad', ''))).use({
+  const maths: {tex: string; display: boolean}[] = [];
+  // math becomes a nonce placeholder here and typeset KaTeX html only after sanitizing, so author html never reaches KaTeX's output
+  const mathSlot = (tex: string, display: boolean) => {
+    maths.push({tex, display});
+    const attrs = `data-math-nonce="${nonce}:${maths.length - 1}"`;
+    return display ? `<div ${attrs}></div>\n` : `<span ${attrs}></span>`;
+  };
+  const md = new Marked({gfm: true}).use(D.scratchpadMarked(() => slot('scratchpad', ''))).use(D.mathMarked(mathSlot)).use({
     renderer: {
       code(token: Tokens.Code) {
         const kind = token.codeBlockStyle === 'indented' ? null : D.guideEmbedKind(token.lang);
@@ -85,11 +97,19 @@ export function renderGuideMarkdown(body: string): {html: string; blocks: D.Guid
   });
   const template = document.createElement('template');
   // author html can neither forge an asset placeholder nor wrap one in a `<picture>` whose sources outrank its src
-  template.innerHTML = DOMPurify.sanitize(md.parse(body, {async: false}) as string, {FORBID_ATTR: ['data-embed-slot', 'data-asset-id'], FORBID_TAGS: ['picture']});
+  template.innerHTML = DOMPurify.sanitize(md.parse(body, {async: false}) as string, {FORBID_ATTR: ['data-embed-slot', 'data-asset-id', 'data-math-slot'], FORBID_TAGS: ['picture']});
   for (const el of template.content.querySelectorAll<HTMLElement>('[data-embed-nonce]')) {
     const [token, index] = (el.dataset.embedNonce ?? '').split(':');
     el.removeAttribute('data-embed-nonce');
     if (token === nonce && index && !el.hasAttribute('data-embed-slot')) el.dataset.embedSlot = index;
+  }
+  for (const el of template.content.querySelectorAll<HTMLElement>('[data-math-nonce]')) {
+    const [token, index] = (el.dataset.mathNonce ?? '').split(':');
+    const math = token === nonce && index ? maths[Number(index)] : undefined;
+    el.removeAttribute('data-math-nonce');
+    if (!math || el.hasAttribute('data-math-slot')) continue;
+    el.dataset.mathSlot = index;
+    el.innerHTML = renderMath(math.tex, math.display);
   }
   for (const el of template.content.querySelectorAll<HTMLElement>('[data-asset-nonce]')) {
     const [token, index] = (el.dataset.assetNonce ?? '').split(':');

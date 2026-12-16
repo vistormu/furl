@@ -8,6 +8,7 @@ export {
   type CompiledGuideEmbed, type GuideEmbedBlock, type GuideEmbedDiagnostic, type GuideEmbedDiagnosticCode, type GuideEmbedKind,
   type GuideEmbedLibraryEntry, type GuideEmbedWorkspace,
 } from './guide-embeds.ts';
+export {mathMarked, type GuideMathToken} from './guide-math.ts';
 export {resolveLibrarySlug, slugifyName, type LibrarySlugResult} from './library-slug.ts';
 export {createViewRewriter, rewriteEntryForView, rewriteGuideEmbedsForView, rewritePrimitivesForView, rewriteSequenceForView, type RewriteFailure, type ViewRewriter} from './view-rewrite.ts';
 export {tokenizeForHighlight, type HighlightKind, type HighlightToken} from './highlight.ts';
