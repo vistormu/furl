@@ -1053,18 +1053,15 @@ button.danger {
 .guide-doc .katex-display > .katex { white-space: nowrap; }
 
 /* ---- collapsible windows (puzzles, collection) ---- */
-.puzzle-category > h2, .collection > h2, .collection-category > h2 {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-right: 4px;
-}
-.window-title { min-width: 0; overflow-wrap: anywhere; }
-.window-toggle {
+/* the h2 keeps the banner colour; the flat toggle sits over its right end, so a banner is 28px and long titles still wrap */
+.box-head { position: relative; }
+.box-head > h2 { min-height: 28px; height: auto; padding: 3px 32px 3px 10px; overflow-wrap: anywhere; }
+.box-toggle {
+  position: absolute;
+  top: 3px;
+  right: 4px;
   display: grid;
   place-items: center;
-  flex: none;
   width: 22px;
   height: 22px;
   padding: 0;
@@ -1073,9 +1070,9 @@ button.danger {
   background: transparent;
   color: var(--banner-text);
 }
-.window-toggle:hover { opacity: .8; }
-.window-toggle:active:not(:disabled) { background: transparent; box-shadow: none; }
-.window-toggle:focus-visible { outline-color: var(--banner-text); outline-offset: -2px; }
-.window-toggle svg { width: 20px; height: 20px; }
-.window-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.box-toggle:hover { opacity: .8; }
+.box-toggle:active:not(:disabled) { background: transparent; box-shadow: none; }
+.box-toggle:focus-visible { outline-color: var(--banner-text); outline-offset: -2px; }
+.box-toggle svg { width: 20px; height: 20px; }
+.box-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
 .box-body[hidden] { display: none; }

@@ -249,8 +249,7 @@ export function mountPuzzles(ctx: PageContext): Page {
     const heading = document.createElement('h2');
     const grid = document.createElement('div');
     grid.className = 'grid box-body';
-    makeCollapsible(heading, grid, windowKey('puzzles', 'category', category), category);
-    group.append(heading, grid);
+    group.append(makeCollapsible(heading, grid, windowKey('puzzles', 'category', category), category), grid);
     ctx.root.append(group);
     for (const puzzle of puzzles) {
       const link = document.createElement('a');
@@ -311,9 +310,7 @@ export function mountCollection(ctx: PageContext): Page {
     for (const w of list) grid.append(tile(w));
     body.append(grid);
     if (withActions) body.append(newPuzzle());
-    const heading = el('h2');
-    makeCollapsible(heading, body, key, title);
-    section.append(heading, body);
+    section.append(makeCollapsible(el('h2'), body, key, title), body);
     return section;
   };
 

@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, test} from 'bun:test';
-import {COLLAPSED_KEY, isCollapsed, resetCollapsedMemory, setCollapsed, windowKey} from '../../src/ui/collapsed-windows.ts';
+import {COLLAPSED_KEY, makeCollapsible, isCollapsed, resetCollapsedMemory, setCollapsed, windowKey} from '../../src/ui/collapsed-windows.ts';
 
 const store = new Map<string, string>();
 const fake = {
@@ -50,5 +50,28 @@ describe('collapsed windows', () => {
     g.localStorage = {getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); }};
     setCollapsed('collection:single', true);
     expect(isCollapsed('collection:single')).toBe(true);
+  });
+
+  test('stale readable storage never overrides memory after a rejected write', () => {
+    store.set(COLLAPSED_KEY, '[]');
+    g.localStorage = {getItem: (k: string) => store.get(k) ?? null, setItem: () => { throw new Error('quota'); }};
+    setCollapsed('collection:single', true);
+    expect(isCollapsed('collection:single')).toBe(true);
+    setCollapsed('collection:single', false);
+    expect(isCollapsed('collection:single')).toBe(false);
+  });
+
+  test('colliding category names get distinct body ids', () => {
+    const ids = ['a+b', 'a b'].map(name => {
+      const body = {} as HTMLElement;
+      const make = () => ({setAttribute() {}, append() {}, addEventListener() {}, set innerHTML(_: string) {}, set textContent(_: string) {}} as unknown as HTMLElement);
+      const created: Record<string, HTMLElement> = {};
+      const doc = globalThis as {document?: unknown};
+      const saved = doc.document;
+      doc.document = {createElement: (tag: string) => (created[tag] = make())};
+      try { makeCollapsible(make(), body, windowKey('collection', 'category', name), name); } finally { doc.document = saved; }
+      return body.id;
+    });
+    expect(ids[0]).not.toBe(ids[1]);
   });
 });
