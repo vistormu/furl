@@ -1,5 +1,6 @@
 import {actionIcon} from "./action-icon.ts";
 import {bindSequenceActions, mountSpeedDropdown, paintTurnStrip, sequenceActionsHtml} from "./sequence-controls.ts";
+import {bindSequenceCopy, sequenceStripsHtml} from "./sequence-copy.ts";
 import {patchWorkspace, registerAgentView} from "../agent/bridge.ts";
 import * as D from "../domain/index.ts";
 import {blockedMoveMessage} from "../domain/puzzles.ts";
@@ -191,8 +192,8 @@ async function mountWorkspaceParts(
             <div class="completion" role="listbox" aria-label="Sequence completion" hidden><div class="completion-list"></div></div>
           </div>
           ${sequenceActionsHtml(puzzle, workspace.defaultView)}
-          <div class="turns" aria-label="Expanded turns" data-testid="expanded-turns"></div>
-          <div class="simplified turns" aria-label="Transformed turns" data-testid="simplified-turns" hidden></div>
+          ${sequenceStripsHtml(`<div class="turns" aria-label="Expanded turns" data-testid="expanded-turns"></div>
+          <div class="simplified turns" aria-label="Transformed turns" data-testid="simplified-turns" hidden></div>`)}
         </div>
         <div class="library" hidden>
           <div class="list-well table-well" role="table" aria-label="Sequence library"></div>
@@ -234,6 +235,7 @@ async function mountWorkspaceParts(
     popup = el(".completion"),
     popupList = el(".completion-list");
   const speed = mountSpeedDropdown(el<HTMLButtonElement>(".speed-btn"));
+  const sequenceCopy = bindSequenceCopy(el(".seq-strips"), () => (inverse || mirror !== null || simplify !== null ? moveLabels : rawLabels).join(" "));
   disposers.push(speed.dispose);
   const current = (): Tab | undefined => tabs.find((t) => t.entry.id === active);
 
@@ -534,6 +536,7 @@ async function mountWorkspaceParts(
     paintTurnStrip(el(".turns"), rawLabels, state.cursor, scrubTurn, {dim: hasTransform || !state.valid});
     el(".simplified").hidden = !hasTransform;
     if (hasTransform) paintTurnStrip(el(".simplified"), moveLabels, state.cursor, scrubTurn, {dim: !state.valid});
+    sequenceCopy.paint(state.valid && (hasTransform ? moveLabels : rawLabels).length > 0);
     for (const a of ["reset", "previous", "play", "next", "end", "analytics"])
       el<HTMLButtonElement>(`[data-action="${a}"]`).disabled = !state.valid;
     sequenceActions.paint({inverse, mirror, simplify, valid: state.valid});
@@ -1157,7 +1160,7 @@ async function mountWorkspaceParts(
       stopAndPaint();
     },
   }, workspace.defaultView);
-  disposers.push(sequenceActions.dispose);
+  disposers.push(sequenceActions.dispose, sequenceCopy.dispose);
 
   speed.onchange = () => {
     const playing = state.playing;
