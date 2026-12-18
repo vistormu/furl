@@ -102,7 +102,6 @@ function mountHomeChangelog(root: HTMLElement, releases: Release[]): () => void 
       main.replaceChildren(...(open ? [view] : overview));
       const target = open ? y : overviewY;
       window.scrollTo(0, target);
-      requestAnimationFrame(() => window.scrollTo(0, target));
     }
     toggle.textContent = open ? 'back' : 'see more';
     toggle.setAttribute('href', open ? route : route + changelogHash);

@@ -184,17 +184,30 @@ async function visitors(page: Page, url: string) {
   await page.setViewportSize({width: 390, height: 600});
   const scrollY = () => page.evaluate(() => Math.round(window.scrollY));
   const near = (got: number, want: number) => Math.abs(got - want) <= 2;
-  // let the scroll restore run its frames out: a script scroll is not user input and would be pulled back
+  // Allow the initial page to finish rendering before setting a test position.
   const settled = () => page.evaluate(() => new Promise<void>(done => { let n = 0; const tick = () => (++n > 30 ? done() : requestAnimationFrame(tick)); tick(); }));
   const press = (name: string) => nav(page).getByRole('link', {name, exact: true}).evaluate((e: HTMLElement) => e.click());
   await settled();
   await page.evaluate(() => window.scrollTo(0, 100));
   const homeY = await scrollY();
   assert.ok(near(homeY, 100), 'home scrolled to 100');
+  await page.evaluate(() => window.scrollTo(0, 250));
+  const chrome = await page.locator('.sticky-chrome').boundingBox();
+  const navBox = await nav(page).boundingBox();
+  const crumbBox = await page.locator('.breadcrumb').boundingBox();
+  assert.ok(chrome && navBox && crumbBox && Math.abs(chrome.y) < 1 && Math.abs(navBox.y) < 1 && Math.abs(crumbBox.y - navBox.y - navBox.height) < 1, 'navigation and breadcrumb stick together at the top');
+  assert.ok((await page.locator('.banner').boundingBox())!.y < 0, 'banner scrolls away');
+  await page.evaluate(() => window.scrollTo(0, 100));
+  await page.evaluate(() => {
+    const view = document.querySelector('#view')!;
+    (window as any).__emptiedView = false;
+    new MutationObserver(() => { if (!view.children.length) (window as any).__emptiedView = true; }).observe(view, {childList: true});
+  });
   await press('puzzles');
   await page.waitForURL(/\/puzzles$/);
   await ready(page);
   assert.equal(await scrollY(), 0, 'a route not seen before starts at the top');
+  assert.equal(await page.evaluate(() => (window as any).__emptiedView), false, 'the previous view stays populated until the swap');
   await settled();
   await page.evaluate(() => window.scrollTo(0, 250));
   const puzzlesY = await scrollY();

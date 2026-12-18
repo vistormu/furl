@@ -1,6 +1,6 @@
 # switching tabs requires scrolling back to the top
 
-status: open
+status: done
 category: improve
 
 the top navbar works like an app toolbar, so scrolling down on long pages makes switching to another tab annoying because you have to scroll all the way back up first.

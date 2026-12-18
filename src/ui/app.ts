@@ -100,12 +100,12 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
         </div>
       </header>
       <div class="stickers" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
-      <nav class="nav-bar" aria-label="Main navigation">
+      <div class="sticky-chrome"><nav class="nav-bar" aria-label="Main navigation">
         ${TABS.map(t => `<a href="${t.href}" class="nav-item" data-link data-tab="${t.id}"><span class="nav-icon" aria-hidden="true">${NAV_ICONS[t.id]}</span><span>${t.label}</span></a>`).join('')}
         <a href="/settings" class="nav-item nav-settings" data-link data-tab="settings" aria-label="settings" title="settings"><span class="nav-icon" aria-hidden="true">${NAV_ICONS.settings}</span></a>
         <a href="${GITHUB_URL}" class="nav-item nav-github" aria-label="GitHub" title="GitHub" target="_blank" rel="noopener noreferrer"><span class="nav-icon" aria-hidden="true">${NAV_ICONS.github}</span></a>
       </nav>
-      <div class="breadcrumb" aria-label="Breadcrumb"></div>
+      <div class="breadcrumb" aria-label="Breadcrumb"></div></div>
       <main id="view"></main>
       <footer class="page-footer">
         <div class="badges" aria-hidden="true">
@@ -119,9 +119,9 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     <div class="undo-slot notice-slot"></div>
   </div>`;
 
-  const main = root.querySelector<HTMLElement>('#view')!;
+  let main = root.querySelector<HTMLElement>('#view')!;
   const nav = root.querySelector('nav')!;
-  const crumbBar = root.querySelector<HTMLElement>('.breadcrumb')!;
+  let crumbBar = root.querySelector<HTMLElement>('.breadcrumb')!;
   const banner = createBanner(root.querySelector<HTMLElement>('.notice-slot')!);
   let dispose: (() => void) | undefined;
   let renderId = 0;
@@ -138,25 +138,29 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     }
   };
 
-  const setCrumbs = (trail: readonly Crumb[], right?: Crumb) => {
-    crumbBar.classList.toggle('trail-long', trail.length >= 4);
-    const link = (c: Crumb) => `<a class="breadcrumb-link" href="${esc(c.href!)}" data-link>${esc(c.text)}</a>`;
-    crumbBar.innerHTML =
-      `<span class="crumb-lead">you are here:</span>` +
-      trail.map((c, i) => {
-        const last = i === trail.length - 1;
-        const node = c.href ? link(c) : `<span class="${last ? 'breadcrumb-current' : 'breadcrumb-plain'}">${esc(c.text)}</span>`;
-        return (i ? '<span class="crumb-sep">»</span>' : '') + `<span class="crumb${i === 0 ? ' crumb-root' : ''}">${node}</span>`;
-      }).join('') +
-      (right ? `<span class="crumb-right">${link(right)}</span>` : '');
-  };
-  const setCurrent = (text: string) => {
-    const current = crumbBar.querySelector('.breadcrumb-current');
-    if (current) current.textContent = text;
+  const makeCrumbs = (crumbBar: HTMLElement) => {
+    const setCrumbs = (trail: readonly Crumb[], right?: Crumb) => {
+      crumbBar.classList.toggle('trail-long', trail.length >= 4);
+      const link = (c: Crumb) => `<a class="breadcrumb-link" href="${esc(c.href!)}" data-link>${esc(c.text)}</a>`;
+      crumbBar.innerHTML =
+        `<span class="crumb-lead">you are here:</span>` +
+        trail.map((c, i) => {
+          const last = i === trail.length - 1;
+          const node = c.href ? link(c) : `<span class="${last ? 'breadcrumb-current' : 'breadcrumb-plain'}">${esc(c.text)}</span>`;
+          return (i ? '<span class="crumb-sep">»</span>' : '') + `<span class="crumb${i === 0 ? ' crumb-root' : ''}">${node}</span>`;
+        }).join('') +
+        (right ? `<span class="crumb-right">${link(right)}</span>` : '');
+    };
+    const setCurrent = (text: string) => {
+      const current = crumbBar.querySelector('.breadcrumb-current');
+      if (current) current.textContent = text;
+    };
+
+    return {setCrumbs, setCurrent};
   };
 
-  const ctx: PageContext = {
-    root: main, storage, banner, undo: banner, setCrumbs, setCurrent,
+  const makeContext = (view: HTMLElement, crumbs: HTMLElement): PageContext => ({
+    root: view, storage, banner, undo: banner, ...makeCrumbs(crumbs),
     navigate: path => go(path),
     replaceRoute(path) {
       history.replaceState(history.state, '', path);
@@ -164,14 +168,17 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
       remember();
     },
     refresh: () => void render(),
-  };
+  });
 
   async function render(): Promise<void> {
     const id = ++renderId;
-    dispose?.();
-    dispose = undefined;
-    banner.clearNotices();
-    main.replaceChildren();
+    const next = document.createElement('main');
+    // Connected staging lets renderers measure their wells and guides finish mounting.
+    Object.assign(next.style, {position: 'fixed', visibility: 'hidden', pointerEvents: 'none', top: '0', left: '0', width: `${main.getBoundingClientRect().width}px`});
+    root.append(next);
+    const nextCrumbs = crumbBar.cloneNode(false) as HTMLElement;
+    const ctx = makeContext(next, nextCrumbs);
+    const {setCrumbs, setCurrent} = ctx;
     root.dataset.ready = 'false';
     let route = parseRoute(location.pathname);
     if (route.name === 'agents') { // old bookmarks
@@ -180,10 +187,6 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     }
     forgetMissing();
     remember();
-    for (const tab of nav.querySelectorAll<HTMLAnchorElement>('[data-tab]')) {
-      if (tab.dataset.tab === activeTab(route)) tab.setAttribute('aria-current', 'page');
-      else tab.removeAttribute('aria-current');
-    }
     let page: Page = undefined;
     const furl: Crumb = {text: 'furl', href: '/'};
     try {
@@ -238,7 +241,7 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
           page = mountSettings(ctx, {mode: 'settings', workspace});
         } else {
           setCrumbs([...trail, {text: 'composer'}], {text: 'settings', href: `/workspace/${workspace.id}/settings`});
-          page = await mountWorkspace(main, storage, workspace, {setCrumb: setCurrent}, banner);
+          page = await mountWorkspace(next, storage, workspace, {setCrumb: setCurrent}, banner);
         }
         break;
       }
@@ -253,8 +256,20 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
       page = mountNotFound(ctx);
     }
     const stop = typeof page === 'function' ? page : page ? () => page.dispose() : undefined;
-    if (id !== renderId) { stop?.(); return; } // a newer navigation superseded this one while it mounted
+    if (id !== renderId) { stop?.(); next.remove(); return; } // a newer navigation superseded this one while it mounted
+    dispose?.();
+    banner.clearNotices();
+    next.removeAttribute('style');
+    next.id = 'view';
+    main.replaceWith(next);
+    main = next;
+    crumbBar.replaceWith(nextCrumbs);
+    crumbBar = nextCrumbs;
     dispose = stop;
+    for (const tab of nav.querySelectorAll<HTMLAnchorElement>('[data-tab]')) {
+      if (tab.dataset.tab === activeTab(route)) tab.setAttribute('aria-current', 'page');
+      else tab.removeAttribute('aria-current');
+    }
     if (route.name !== 'guide' || !main.querySelector('.guide-page')) document.title = route.name === 'home' ? 'furl' : `furl: ${route.name === 'appSettings' ? 'settings' : route.name}`;
     root.dataset.ready = 'true';
     startSettle(); // only the render that won gets to put the scroll back
@@ -272,9 +287,8 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
   let currentKey = entryKey();
   let tracking = true; // off while a route is being swapped, so the shrinking page never overwrites a saved position
   window.addEventListener('scroll', () => { if (tracking) positions.set(currentKey, {x: window.scrollX, y: window.scrollY}); }, {passive: true});
-  // A navigation owns one settle session from its first moment: it carries the target scroll, watches for user input
-  // (even while the route is still mounting) and, once the winning render has mounted, keeps putting the window and the
-  // inner panes back until they arrive or the page has had time to lay out.
+  // A navigation carries its scroll target while mounting, unless the reader takes over.
+  // The winning render restores the window and visible panes in the same task as the swap.
   type Session = {x: number; y: number; route: string; moved: boolean; mounted: boolean; done: boolean; stop(): void};
   let session: Session | undefined;
   const INPUT = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
@@ -301,21 +315,11 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     if (!s || s.mounted || s.done) return;
     s.mounted = true;
     activePanes = panesToRestore(s.route, main);
-    let frames = 0;
-    const apply = () => {
-      if (!s.moved && (window.scrollX !== s.x || window.scrollY !== s.y)) window.scrollTo(s.x, s.y);
-      for (const p of activePanes) if (Math.abs(p.pane.scrollTop - p.top) > 1) p.pane.scrollTop = p.top;
-    };
-    const step = () => {
-      if (s.done) return;
-      apply();
-      if (++frames < 20) { requestAnimationFrame(step); return; }
-      s.stop();
-      tracking = true;
-      positions.set(currentKey, {x: window.scrollX, y: window.scrollY});
-    };
-    apply();
-    requestAnimationFrame(step);
+    if (!s.moved) window.scrollTo(s.x, s.y);
+    for (const p of activePanes) p.pane.scrollTop = p.top;
+    s.stop();
+    tracking = true;
+    positions.set(currentKey, {x: window.scrollX, y: window.scrollY});
   }
   // saves the page being left; while it is still settling, its target stands in for the temporarily clamped window
   const leave = () => {
