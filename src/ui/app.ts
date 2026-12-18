@@ -13,7 +13,7 @@ import {mountSettings} from './settings.ts';
 import {bindPalette, mountPaletteBox} from './palette.ts';
 import {createBanner, type NoticeBanner} from './undo.ts';
 import {mountWorkspace} from './workspace.ts';
-import {panesToRestore, recallWindow, rememberPanes, rememberWindow} from './scroll.ts';
+import {panesToRestore, recallWindow, rememberPanes, rememberWindow, retryScroll} from './scroll.ts';
 
 
 export type Crumb = {text: string; href?: string};
@@ -172,8 +172,10 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
 
   async function render(): Promise<void> {
     const id = ++renderId;
+    banner.clearNotices();
     const next = document.createElement('main');
     // Connected staging lets renderers measure their wells and guides finish mounting.
+    // Mount code must stay root-scoped while staging coexists with #view.
     Object.assign(next.style, {position: 'fixed', visibility: 'hidden', pointerEvents: 'none', top: '0', left: '0', width: `${main.getBoundingClientRect().width}px`});
     root.append(next);
     const nextCrumbs = crumbBar.cloneNode(false) as HTMLElement;
@@ -258,7 +260,6 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     const stop = typeof page === 'function' ? page : page ? () => page.dispose() : undefined;
     if (id !== renderId) { stop?.(); next.remove(); return; } // a newer navigation superseded this one while it mounted
     dispose?.();
-    banner.clearNotices();
     next.removeAttribute('style');
     next.id = 'view';
     main.replaceWith(next);
@@ -315,11 +316,18 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     if (!s || s.mounted || s.done) return;
     s.mounted = true;
     activePanes = panesToRestore(s.route, main);
-    if (!s.moved) window.scrollTo(s.x, s.y);
-    for (const p of activePanes) p.pane.scrollTop = p.top;
-    s.stop();
-    tracking = true;
-    positions.set(currentKey, {x: window.scrollX, y: window.scrollY});
+    retryScroll(() => {
+      if (s.done || s.moved) return true;
+      if (Math.abs(window.scrollX - s.x) > 1 || Math.abs(window.scrollY - s.y) > 1) window.scrollTo(s.x, s.y);
+      for (const p of activePanes) if (Math.abs(p.pane.scrollTop - p.top) > 1) p.pane.scrollTop = p.top;
+      return Math.abs(window.scrollX - s.x) <= 1 && Math.abs(window.scrollY - s.y) <= 1 &&
+        activePanes.every(p => Math.abs(p.pane.scrollTop - p.top) <= 1);
+    }, () => {
+      if (s.done) return;
+      s.stop();
+      tracking = true;
+      positions.set(currentKey, {x: window.scrollX, y: window.scrollY});
+    });
   }
   // saves the page being left; while it is still settling, its target stands in for the temporarily clamped window
   const leave = () => {

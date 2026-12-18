@@ -36,7 +36,7 @@ export type LiveView = {
 const views = new Map<string, () => LiveView>();
 export function registerAgentView(id: string, read: () => LiveView) {
   views.set(id, read); activeBridge?.presence();
-  return () => { views.delete(id); activeBridge?.presence(); };
+  return () => { if (views.get(id) === read) { views.delete(id); activeBridge?.presence(); } };
 }
 const bindings = (e?: Entry) => (e?.bindings ?? []).map(b => b.kind === 'local' ? b : {kind:'library' as const, alias:b.name, entry_id:b.targetId});
 /** Map wire names explicitly: wire-only keys must never enter the stored record. */

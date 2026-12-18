@@ -310,6 +310,8 @@ button:disabled {
   box-shadow: 0 2px 0 rgba(10, 16, 48, 0.25);
 }
 
+html { scroll-padding-top: 66px; }
+
 /* Navy gradient nav bar */
 .nav-bar {
   height: 33px;

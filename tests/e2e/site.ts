@@ -196,6 +196,7 @@ async function visitors(page: Page, url: string) {
   const navBox = await nav(page).boundingBox();
   const crumbBox = await page.locator('.breadcrumb').boundingBox();
   assert.ok(chrome && navBox && crumbBox && Math.abs(chrome.y) < 1 && Math.abs(navBox.y) < 1 && Math.abs(crumbBox.y - navBox.y - navBox.height) < 1, 'navigation and breadcrumb stick together at the top');
+  assert.ok(await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)) >= chrome!.height, 'scroll targets clear the sticky header');
   assert.ok((await page.locator('.banner').boundingBox())!.y < 0, 'banner scrolls away');
   await page.evaluate(() => window.scrollTo(0, 100));
   await page.evaluate(() => {
