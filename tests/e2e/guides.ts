@@ -186,8 +186,16 @@ export default async function guides(page: Page, url: string, errors: string[], 
   const resultStep = result.getByLabel('Playback step');
   assert.equal(await resultStep.textContent(), '07/07');
   assert.equal(await analyticsToggle(result).getAttribute('aria-pressed'), 'true');
-  // the Sune is already minimal, so the default drop-rotations keeps its seven turns; clear it to scrub the raw strip
+  // the Sune is already minimal, so the default drop-rotations keeps its seven turns; scrub the simplified strip first
   assert.equal(await result.locator('.simplify-btn .dropdown-value').textContent(), 'simplify: drop rotations');
+  const simplifiedTurns = result.getByLabel('Simplified turns');
+  await simplifiedTurns.getByRole('button', {name: /^Turn 3:/}).click();
+  assert.equal(await resultStep.textContent(), '03/07');
+  assert.match((await simplifiedTurns.locator('.active').getAttribute('aria-label'))!, /^Turn 3:/);
+  assert.equal(await analyticsToggle(result).getAttribute('aria-pressed'), 'true');
+  await simplifiedTurns.getByRole('button', {name: /^Turn 7:/}).click();
+  assert.equal(await resultStep.textContent(), '07/07');
+  // then clear it to scrub the raw strip
   await chooseSimplify(result, 'off');
   assert.equal(await resultStep.textContent(), '07/07');
   const resultTurns = result.getByLabel('Expanded turns');
