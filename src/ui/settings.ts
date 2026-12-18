@@ -586,7 +586,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
 
   const stopPalette = D.onPaletteChanged(() => {
     paintFaceButtons();
-    if (activeFace) closePicker(true);
+    if (activeFace) closePicker();
   });
   return () => {
     stopPalette();
