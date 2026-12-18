@@ -13,6 +13,7 @@ import {mountSettings} from './settings.ts';
 import {bindPalette, mountPaletteBox} from './palette.ts';
 import {createBanner, type NoticeBanner} from './undo.ts';
 import {mountWorkspace} from './workspace.ts';
+import {recallWindow, rememberPanes, rememberWindow, restorePanes} from './scroll.ts';
 
 
 export type Crumb = {text: string; href?: string};
@@ -124,6 +125,7 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
   const banner = createBanner(root.querySelector<HTMLElement>('.notice-slot')!);
   let dispose: (() => void) | undefined;
   let renderId = 0;
+  let currentPath = location.pathname + location.search; // route of the page on screen; location already moves on during popstate
   const remembered = new Map<string, {route: Route; path: string}>();
   const remember = () => {
     const route = parseRoute(location.pathname);
@@ -158,6 +160,7 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     navigate: path => go(path),
     replaceRoute(path) {
       history.replaceState(history.state, '', path);
+      currentPath = location.pathname + location.search;
       remember();
     },
     refresh: () => void render(),
@@ -268,21 +271,49 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
   let currentKey = entryKey();
   let tracking = true; // off while a route is being swapped, so the shrinking page never overwrites a saved position
   window.addEventListener('scroll', () => { if (tracking) positions.set(currentKey, {x: window.scrollX, y: window.scrollY}); }, {passive: true});
-  const settle = (x: number, y: number) => {
+  // put the scroll back and keep it there while embeds and thumbnails lay out, until the user scrolls themselves
+  let cancelSettle: (() => void) | undefined;
+  const settle = (x: number, y: number, route: string) => {
+    cancelSettle?.();
+    restorePanes(route, main);
     window.scrollTo(x, y);
-    requestAnimationFrame(() => { window.scrollTo(x, y); tracking = true; positions.set(currentKey, {x: window.scrollX, y: window.scrollY}); });
+    let frames = 0, stopped = false;
+    const finish = () => {
+      if (stopped) return;
+      stopped = true;
+      for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown']) window.removeEventListener(type, finish);
+      if (cancelSettle === finish) cancelSettle = undefined;
+      tracking = true;
+      positions.set(currentKey, {x: window.scrollX, y: window.scrollY});
+    };
+    cancelSettle = finish;
+    for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown']) window.addEventListener(type, finish, {passive: true});
+    const step = () => {
+      if (stopped) return;
+      if (window.scrollX !== x || window.scrollY !== y) { window.scrollTo(x, y); restorePanes(route, main); }
+      if (++frames < 20) requestAnimationFrame(step); else finish();
+    };
+    requestAnimationFrame(step);
+  };
+  const leave = () => {
+    cancelSettle?.();
+    rememberWindow(currentPath);
+    rememberPanes(currentPath, main);
   };
 
-  function go(path: string, {keepScroll = false} = {}) {
+  function go(path: string) {
     const url = new URL(path, location.origin);
     if (parseRoute(url.pathname).name === 'agents') path = '/settings' + url.search + url.hash; // canonical before the same-URL check
     if (path === location.pathname + location.search) return;
-    const {scrollX, scrollY} = window;
-    positions.set(currentKey, {x: scrollX, y: scrollY});
+    positions.set(currentKey, {x: window.scrollX, y: window.scrollY});
+    leave();
     tracking = false;
     currentKey = crypto.randomUUID();
     history.pushState({furlKey: currentKey}, '', path);
-    void render().then(() => settle(keepScroll ? scrollX : 0, keepScroll ? scrollY : 0));
+    currentPath = location.pathname + location.search;
+    const route = currentPath;
+    const saved = recallWindow(route); // a route seen before comes back where it was left, a fresh one starts at the top
+    void render().then(() => settle(saved?.x ?? 0, saved?.y ?? 0, route));
   }
 
   root.addEventListener('click', event => {
@@ -293,13 +324,16 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     const url = new URL(a.href);
     const tab = nav.contains(a) ? a.dataset.tab : undefined;
     const previous = tab && tab !== activeTab(parseRoute(location.pathname)) ? remembered.get(tab) : undefined;
-    go(previous?.path ?? url.pathname + url.search, {keepScroll: true});
+    go(previous?.path ?? url.pathname + url.search);
   });
   window.addEventListener('popstate', () => {
+    leave();
     tracking = false;
     currentKey = entryKey();
-    const saved = positions.get(currentKey);
-    void render().then(() => settle(saved?.x ?? 0, saved?.y ?? 0));
+    currentPath = location.pathname + location.search;
+    const route = currentPath;
+    const saved = positions.get(currentKey) ?? recallWindow(route);
+    void render().then(() => settle(saved?.x ?? 0, saved?.y ?? 0, route));
   });
   bindWorkspaces(storage);
   bindGuides(storage);

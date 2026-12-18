@@ -127,7 +127,7 @@ export type GuideEditor = {
   readonly element: HTMLElement;
   /** the `upload image` button and its hidden file input, for the caller's action row */
   readonly controls: HTMLElement;
-  value(): string; setValue(body: string): void; focused(): boolean; dispose(): void;
+  value(): string; setValue(body: string): void; scroll(): number; setScroll(top: number): void; focused(): boolean; dispose(): void;
 };
 
 const imageFiles = (list: FileList | null | undefined) => [...list ?? []];
@@ -320,6 +320,8 @@ export function mountGuideEditor(options: GuideEditorOptions): GuideEditor {
       track();
       paint();
     },
+    scroll: () => area.scrollTop,
+    setScroll(top) { area.scrollTop = top; pre.scrollTop = area.scrollTop; diag.style.top = `${4 - area.scrollTop}px`; },
     focused: () => document.activeElement === area,
     dispose: () => { disposed = true; wrap.remove(); controls.remove(); },
   };

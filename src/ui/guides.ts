@@ -12,6 +12,7 @@ import {
 import type {Crumb, Page, PageContext} from './app.ts';
 import {guideDefaultTab, guideTitleProblem, mountGuideEditor, placeImageLines, type GuideEditor, type GuideUploadPlace} from './guide-editor.ts';
 import {mountGuideEmbeds} from './guide-embeds.ts';
+import {recallPane, recallWindow, rememberPane, rememberWindow} from './scroll.ts';
 
 const DRAFT_MS = 250, SYNC_MS = 800;
 const appendImageLines = (text: string, snippets: readonly string[]) => placeImageLines(text, text.length, snippets).text;
@@ -279,7 +280,25 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
     panel.replaceChildren(editor.element, actions);
   };
 
+  const paneKey = `guide:${id}:edit`;
+  // each tab keeps its own window scroll and the editor its own scrollTop, put back after the panel is rebuilt
+  const restoreScroll = (key: string, withEditor: boolean) => {
+    const at = recallWindow(key), top = recallPane(paneKey);
+    window.scrollTo(at?.x ?? 0, at?.y ?? 0);
+    if (withEditor && editor) editor.setScroll(top);
+    // layout can still settle (embeds, images): retry once, but never over a scroll the user made meanwhile
+    const landed = {x: window.scrollX, y: window.scrollY};
+    requestAnimationFrame(() => {
+      if (disposed || window.scrollX !== landed.x || window.scrollY !== landed.y) return;
+      window.scrollTo(at?.x ?? 0, at?.y ?? 0);
+      if (withEditor && editor) editor.setScroll(top);
+    });
+  };
   const show = (next: 'read' | 'edit', focus = false) => {
+    const previous = tab;
+    const leaving = location.pathname + location.search;
+    if (editor) rememberPane(paneKey, editor.scroll());
+    if (panel.isConnected && next !== tab) rememberWindow(leaving);
     if (tab === 'edit' && next === 'read') flush();
     tab = next;
     disposeAssets?.();
@@ -300,6 +319,7 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
       // entering `read` picks up library edits made meanwhile
       void refreshLibrary().then(changed => { if (changed && !disposed && tab === 'read') renderRead(); }).catch(() => {});
     } else renderEdit();
+    if (panel.isConnected && next !== previous) restoreScroll(location.pathname + location.search, tab === 'edit');
     if (focus) tabs.find(t => t.dataset.tab === tab)?.focus();
   };
 
@@ -365,6 +385,7 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
       clearInterval(poll);
       offGuides();
       offWorkspaces();
+      if (editor) rememberPane(paneKey, editor.scroll());
       editor?.dispose();
       disposeEmbeds?.();
       disposeAssets?.();

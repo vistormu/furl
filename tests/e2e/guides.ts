@@ -574,6 +574,48 @@ export default async function guides(page: Page, url: string, errors: string[], 
   await imagesLoaded(4);
   assert.equal(await page.evaluate(() => Reflect.get(window, 'svgRan')), undefined);
 
+  // regression 0070: every route and pane remembers its own scroll across tab switches
+  await guidesLink.click();
+  await app.button('new guide').click();
+  const lines = Array.from({length: 120}, (_, i) => `line ${i} of the long scroll guide`);
+  await editor.fill(['# Scroll guide', '', ...lines.flatMap(line => [line, ''])].join('\n'));
+  const area = () => editor.evaluate(node => node.scrollTop);
+  const winY = () => page.evaluate(() => Math.round(window.scrollY));
+  const near = (got: number, want: number) => Math.abs(got - want) <= 2;
+  assert.ok(await editor.evaluate(node => node.scrollHeight > node.clientHeight + 400), 'the editor scrolls inside itself');
+  await editor.evaluate(node => { node.scrollTop = 300; });
+  const editTop = await area();
+  assert.ok(editTop > 100, 'the editor scrolled');
+  await app.tab('read').click();
+  await app.tab('edit').click();
+  await until('editor scrollTop survives read -> edit', area, top => near(top, editTop));
+  await nav.getByRole('link', {name: 'puzzles', exact: true}).click();
+  await page.waitForURL(u => u.pathname === '/puzzles');
+  assert.equal(await winY(), 0, 'a fresh route starts at the top');
+  await guidesLink.click();
+  await editor.waitFor();
+  await until('editor scrollTop survives leaving and returning', area, top => near(top, editTop));
+  await app.tab('read').click();
+  await page.locator('.guide-doc').waitFor();
+  await page.evaluate(() => window.scrollTo(0, 500));
+  const readY = await winY();
+  assert.ok(readY > 200, 'the read view scrolled');
+  await nav.getByRole('link', {name: 'collection', exact: true}).evaluate((link: HTMLElement) => link.click()); // a real click would first scroll the page to the link
+  await page.waitForURL(u => u.pathname === '/collection');
+  await until('collection starts at the top', winY, y => y === 0);
+  await guidesLink.click();
+  await page.locator('.guide-doc').waitFor();
+  await until('read scroll survives leaving and returning', winY, y => near(y, readY));
+  // script clicks: a real click would first scroll the page up to the tab
+  const press = (name: 'read' | 'edit') => app.tab(name).evaluate((tab: HTMLElement) => tab.click());
+  await press('edit');
+  await until('edit starts at its own window scroll', winY, y => y < readY);
+  await press('read');
+  await until('read scroll survives edit -> read', winY, y => near(y, readY));
+  await app.tab('edit').click();
+  await app.button('delete guide').click();
+  await page.waitForURL(/\/guides$/);
+
   assert.deepEqual(await page.evaluate(() => Reflect.get(window, 'unexpectedWebGLLosses')), []);
   assert.deepEqual(consoleErrors, []);
   assert.deepEqual(errors, []);

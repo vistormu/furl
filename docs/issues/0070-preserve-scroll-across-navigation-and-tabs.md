@@ -1,6 +1,6 @@
 # scroll position resets when switching tabs or navigating back
 
-status: open
+status: done
 category: fix
 
 navigating from a guide (in `read` or `edit`) to another tab and returning resets the guide's scroll position, making it frustrating to check sequences back and forth. the same scroll reset affects scrollable views across the app.

@@ -187,7 +187,10 @@ async function visitors(page: Page, url: string) {
   await nav(page).getByRole('link', {name: 'puzzles', exact: true}).evaluate((e: HTMLElement) => e.click());
   await page.waitForURL(/\/puzzles$/);
   await ready(page);
-  assert.ok(await page.evaluate(() => window.scrollY) > 0, 'navbar preserves nonzero scroll');
+  assert.equal(await page.evaluate(() => window.scrollY), 0, 'a route not seen before starts at the top');
+  await nav(page).getByRole('link', {name: 'home', exact: true}).evaluate((e: HTMLElement) => e.click());
+  await ready(page);
+  await until('home comes back where it was left', () => page.evaluate(() => window.scrollY), y => y > 0);
   await page.setViewportSize(viewport);
   const browser = page.context().browser() as Browser;
   const count = async (p: Page) => ((await (await p.request.get(new URL('api/visitors', url).href)).json()) as {count: number}).count;
