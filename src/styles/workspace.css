@@ -1454,4 +1454,6 @@ textarea {
 
 .library-row > .row-name { display: flex; align-items: center; gap: 4px; }
 .row-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.duplicate-badge { flex: none; padding: 0 3px; border: 1px solid #222; background: #fff; color: #222; font: 700 10px/14px Arimo, Arial, sans-serif; text-decoration: none; }
+.row-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; }
+.duplicate-icon { flex: none; display: block; width: 16px; height: 16px; }
+.library-row.is-selected .duplicate-icon path:first-child { fill: #ffe45c; stroke: #fff; }
