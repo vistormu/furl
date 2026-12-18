@@ -1,6 +1,6 @@
 # latex has no syntax highlighting in the markdown editor
 
-status: open
+status: done
 category: improve
 
 inline (`$...$`) and display (`$$...$$`) LaTeX math expressions render via KaTeX in the guide `read` tab, but have no syntax highlighting in the markdown `edit` tab.

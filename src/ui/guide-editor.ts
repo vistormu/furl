@@ -4,6 +4,9 @@ import {actionIcon} from './action-icon.ts';
 import * as D from '../domain/index.ts';
 import {guideTitleFromBody} from '../storage/guide-codec.ts';
 import {sameDismissedToken} from './helpers.ts';
+import {Marked, type Token, type Tokens} from 'marked';
+import {mathMarked} from '../domain/guide-math.ts';
+import {scratchpadMarked} from '../domain/guide-embeds.ts';
 
 const esc = (text: string) => text.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!);
 const span = (cls: string, text: string) => `<span class="${cls}">${esc(text)}</span>`;
@@ -46,6 +49,51 @@ export function highlightFurl(text: string, catalog?: D.PrimitiveCatalog): strin
 const images = (text: string) => text.split(/(!\[(?:\\.|[^\]\\])*\]\([^()\s]*\))/).map((part, i) => i % 2 ? span('md-image', part) : esc(part)).join('');
 const inline = (line: string) => line.split(/(`[^`]+`)/).map((part, i) => i % 2 ? span('md-code', part) : images(part)).join('');
 
+const mathLexer = new Marked({gfm: true}).use(scratchpadMarked()).use(mathMarked());
+
+/** Locate math with the same lexer as the guide reader, retaining source offsets. */
+function mathRanges(text: string): Array<{start: number; end: number}> {
+  const ranges: Array<{start: number; end: number}> = [];
+  const visit = (tokens: readonly Token[], source: string, base: number) => {
+    let cursor = 0;
+    for (const token of tokens) {
+      const offset = source.indexOf(token.raw, cursor);
+      if (offset < 0) continue;
+      cursor = offset + token.raw.length;
+      if (token.type === 'mathInline' || token.type === 'mathBlock') {
+        const start = token.raw.indexOf('$');
+        const end = token.type === 'mathBlock' ? token.raw.lastIndexOf('$$') + 2 : token.raw.length;
+        ranges.push({start: base + offset + start, end: base + offset + end});
+        continue;
+      }
+      const nested = token as Token & {tokens?: Token[]; items?: Tokens.ListItem[]};
+      if (nested.items) visit(nested.items, token.raw, base + offset);
+      else if (nested.tokens) visit(nested.tokens, token.raw, base + offset);
+    }
+  };
+  visit(mathLexer.lexer(text), text, 0);
+  return ranges.sort((a, b) => a.start - b.start);
+}
+
+/** Add math spans inside existing spans without changing their text or crossing HTML tags. */
+function highlightMath(html: string, text: string): string {
+  const ranges = mathRanges(text);
+  let at = 0, index = 0, active = false, out = '';
+  for (const part of html.match(/<[^>]*>|&(?:amp|lt|gt|quot);|[\s\S]/g) ?? []) {
+    if (part.startsWith('<')) {
+      if (active) { out += '</span>'; active = false; }
+      out += part;
+      continue;
+    }
+    while (index < ranges.length && at >= ranges[index]!.end) index++;
+    const isMath = index < ranges.length && at >= ranges[index]!.start;
+    if (isMath !== active) { out += isMath ? '<span class="md-math">' : '</span>'; active = isMath; }
+    out += part;
+    at++;
+  }
+  return out + (active ? '</span>' : '');
+}
+
 /** What `accept` offers in the upload picker. */
 export const GUIDE_IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml';
 
@@ -82,7 +130,7 @@ export function highlightGuideMarkdown(text: string, catalog?: D.PrimitiveCatalo
     else out.push(inline(line));
   }
   flush();
-  return out.join('\n');
+  return highlightMath(out.join('\n'), text);
 }
 
 /** Where an offset lands after `prev` became `next` (one contiguous edit): before the edit it stays, after it it moves by
@@ -129,6 +177,12 @@ export type GuideEditor = {
   readonly controls: HTMLElement;
   value(): string; setValue(body: string): void; scroll(): number; setScroll(top: number): void; focused(): boolean; dispose(): void;
 };
+
+/** Position a measured visual token inside the editor, accounting for popup dimensions. */
+export function guideCompletionPosition(token: {top: number; bottom: number; left: number}, size: {width: number; height: number}, popup: {width: number; height: number}) {
+  const top = token.bottom + popup.height > size.height ? token.top - popup.height : token.bottom;
+  return {top: Math.max(0, Math.min(top, size.height - popup.height)), left: Math.max(0, Math.min(token.left, Math.max(8, size.width - popup.width)))};
+}
 
 const imageFiles = (list: FileList | null | undefined) => [...list ?? []];
 
@@ -214,13 +268,24 @@ export function mountGuideEditor(options: GuideEditorOptions): GuideEditor {
       list.append(button);
     }
     if (!list.childElementCount) return;
-    const lines = before.split('\n');
-    const column = lines.at(-1)!.length - match[0].length;
-    const style = getComputedStyle(area);
-    const top = 10 + lines.length * parseFloat(style.lineHeight) - area.scrollTop;
-    popup.style.top = `${Math.min(Math.max(0, top), area.clientHeight - 28)}px`;
-    popup.style.left = `${Math.min(12 + column * parseFloat(style.fontSize) * 0.6, Math.max(8, area.clientWidth - 260))}px`;
+    // Measure the token in the already wrapped backdrop without changing its contents.
+    const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+    let node: Node | null, remaining = start;
+    while ((node = walker.nextNode())) {
+      const length = node.textContent!.length;
+      if (remaining < length) break;
+      remaining -= length;
+    }
+    if (!node) return;
+    const range = document.createRange();
+    range.setStart(node, remaining);
+    range.setEnd(node, remaining + 1);
+    const token = range.getBoundingClientRect(), bounds = wrap.getBoundingClientRect();
     popup.hidden = false;
+    const position = guideCompletionPosition({top: token.top - bounds.top, bottom: token.bottom - bounds.top, left: token.left - bounds.left},
+      {width: area.clientWidth, height: area.clientHeight}, {width: popup.offsetWidth, height: popup.offsetHeight});
+    popup.style.top = `${position.top}px`;
+    popup.style.left = `${position.left}px`;
   };
   area.addEventListener('input', () => { changed(); complete(); });
   area.addEventListener('keydown', e => {
