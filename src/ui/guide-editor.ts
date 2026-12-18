@@ -54,24 +54,80 @@ const mathLexer = new Marked({gfm: true}).use(scratchpadMarked()).use(mathMarked
 /** Locate math with the same lexer as the guide reader, retaining source offsets. */
 function mathRanges(text: string): Array<{start: number; end: number}> {
   const ranges: Array<{start: number; end: number}> = [];
-  const visit = (tokens: readonly Token[], source: string, base: number) => {
+  // Marked removes blockquote and list prefixes before lexing their children. Map each
+  // resulting line back to its original characters, excluding the container prefixes.
+  const containerMap = (raw: string, content: string, map: readonly number[]) => {
+    const mapped: number[] = [];
+    const rawLines = raw.split('\n'), lines = content.split('\n');
+    let rawAt = 0, lineAt = 0;
+    for (const line of lines) {
+      while (lineAt < rawLines.length) {
+        const original = rawLines[lineAt++]!;
+        const column = line ? original.lastIndexOf(line) : original.length;
+        if (column >= 0) {
+          for (let i = 0; i < line.length; i++) mapped.push(map[rawAt + column + i]!);
+          rawAt += original.length;
+          if (mapped.length < content.length) mapped.push(map[rawAt]!);
+          rawAt++;
+          break;
+        }
+        rawAt += original.length + 1;
+      }
+    }
+    return mapped;
+  };
+  const visit = (tokens: readonly Token[], source: string, map: readonly number[]) => {
     let cursor = 0;
     for (const token of tokens) {
       const offset = source.indexOf(token.raw, cursor);
-      if (offset < 0) continue;
+      // Never search beyond an unmatched token: a later identical token may be in code.
+      if (offset < 0) break;
       cursor = offset + token.raw.length;
+      const tokenMap = map.slice(offset, cursor);
       if (token.type === 'mathInline' || token.type === 'mathBlock') {
         const start = token.raw.indexOf('$');
         const end = token.type === 'mathBlock' ? token.raw.lastIndexOf('$$') + 2 : token.raw.length;
-        ranges.push({start: base + offset + start, end: base + offset + end});
+        for (let i = start; i < end; i++) {
+          const point = tokenMap[i];
+          if (point === undefined) continue;
+          const previous = ranges.at(-1);
+          if (previous?.end === point) previous.end++;
+          else ranges.push({start: point, end: point + 1});
+        }
         continue;
       }
-      const nested = token as Token & {tokens?: Token[]; items?: Tokens.ListItem[]};
-      if (nested.items) visit(nested.items, token.raw, base + offset);
-      else if (nested.tokens) visit(nested.tokens, token.raw, base + offset);
+      const nested = token as Token & {tokens?: Token[]; items?: Tokens.ListItem[]; text?: string; header?: Tokens.TableCell[]; rows?: Tokens.TableCell[][]};
+      if (nested.header && nested.rows) {
+        const lines = token.raw.split('\n');
+        let lineOffset = 0;
+        for (const [lineIndex, line] of lines.entries()) {
+          const cells = lineIndex === 0 ? nested.header : lineIndex >= 2 ? nested.rows[lineIndex - 2] : undefined;
+          let column = 0;
+          for (const cell of cells ?? []) {
+            const at = line.indexOf(cell.text, column);
+            if (at < 0) break;
+            visit(cell.tokens, cell.text, tokenMap.slice(lineOffset + at, lineOffset + at + cell.text.length));
+            column = at + cell.text.length;
+          }
+          lineOffset += line.length + 1;
+        }
+      } else if (nested.items) visit(nested.items, token.raw, tokenMap);
+      else if (nested.tokens) {
+        const container = (token.type === 'blockquote' || token.type === 'list_item') && nested.text !== undefined;
+        const childSource = container ? nested.text! : token.raw;
+        visit(nested.tokens, childSource, container ? containerMap(token.raw, childSource, tokenMap) : tokenMap);
+      }
     }
   };
-  visit(mathLexer.lexer(text), text, 0);
+  // Marked normalizes CRLF before tokenization; retain the corresponding source offsets.
+  let normalized = '';
+  const map: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '\r' && text[i + 1] === '\n') continue;
+    normalized += text[i];
+    map.push(i);
+  }
+  visit(mathLexer.lexer(normalized), normalized, map);
   return ranges.sort((a, b) => a.start - b.start);
 }
 
@@ -184,6 +240,23 @@ export function guideCompletionPosition(token: {top: number; bottom: number; lef
   return {top: Math.max(0, Math.min(top, size.height - popup.height)), left: Math.max(0, Math.min(token.left, Math.max(8, size.width - popup.width)))};
 }
 
+/** Measure the character at a source offset across the backdrop's text nodes. */
+export function guideTokenRect(pre: HTMLElement, offset: number): DOMRect | null {
+  const document = pre.ownerDocument;
+  const walker = document.createTreeWalker(pre, 4); // NodeFilter.SHOW_TEXT
+  let node: Node | null, remaining = offset;
+  while ((node = walker.nextNode())) {
+    const length = node.textContent!.length;
+    if (remaining < length) break;
+    remaining -= length;
+  }
+  if (!node || remaining < 0) return null;
+  const range = document.createRange();
+  range.setStart(node, remaining);
+  range.setEnd(node, remaining + 1);
+  return range.getBoundingClientRect();
+}
+
 const imageFiles = (list: FileList | null | undefined) => [...list ?? []];
 
 export function mountGuideEditor(options: GuideEditorOptions): GuideEditor {
@@ -269,18 +342,9 @@ export function mountGuideEditor(options: GuideEditorOptions): GuideEditor {
     }
     if (!list.childElementCount) return;
     // Measure the token in the already wrapped backdrop without changing its contents.
-    const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
-    let node: Node | null, remaining = start;
-    while ((node = walker.nextNode())) {
-      const length = node.textContent!.length;
-      if (remaining < length) break;
-      remaining -= length;
-    }
-    if (!node) return;
-    const range = document.createRange();
-    range.setStart(node, remaining);
-    range.setEnd(node, remaining + 1);
-    const token = range.getBoundingClientRect(), bounds = wrap.getBoundingClientRect();
+    const token = guideTokenRect(pre, start);
+    if (!token) return;
+    const bounds = wrap.getBoundingClientRect();
     popup.hidden = false;
     const position = guideCompletionPosition({top: token.top - bounds.top, bottom: token.bottom - bounds.top, left: token.left - bounds.left},
       {width: area.clientWidth, height: area.clientHeight}, {width: popup.offsetWidth, height: popup.offsetHeight});
