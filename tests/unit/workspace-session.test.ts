@@ -39,3 +39,23 @@ test('a camera is reused only under the same default view and with sane numbers'
   expect(usableCamera({snapshot: [0, 0, 0, 0, 1, 0, 1], view: 'UFR'}, 'UFR')).toBeNull();
   expect(usableCamera({snapshot: [Number.NaN, 2, 3, 0, 1, 0, 1], view: 'UFR'}, 'UFR')).toBeNull();
 });
+
+test('camera poses with parallel, zero or non-finite vectors are refused', async () => {
+  const {validCameraPose} = await import('../../src/renderer/camera-pose.ts');
+  expect(validCameraPose([1, 2, 3, 0, 1, 0, 1])).toBe(true);
+  expect(validCameraPose([0, 5, 0, 0, 1, 0, 1])).toBe(false);
+  expect(validCameraPose([1, 1, 1, 0, 0, 0, 1])).toBe(false);
+  expect(validCameraPose([1, 1, Infinity, 0, 1, 0, 1])).toBe(false);
+});
+
+test('only the live saver of a workspace is flushed', async () => {
+  const {flushLiveSession, setLiveSaver, clearLiveSaver} = await import('../../src/ui/workspace-session.ts');
+  const calls: string[] = [];
+  const a = () => calls.push('a'), b = () => calls.push('b');
+  setLiveSaver('w', a); setLiveSaver('w', b);
+  clearLiveSaver('w', a);
+  flushLiveSession('w');
+  clearLiveSaver('w', b);
+  flushLiveSession('w');
+  expect(calls).toEqual(['b']);
+});

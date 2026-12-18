@@ -1,5 +1,6 @@
 // workspace session memory: transient view state per workspace, kept while the page lives and gone on reload
 import {PLAYBACK_SPEEDS} from '../domain/playback.ts';
+import {validCameraPose} from '../renderer/camera-pose.ts';
 
 export type TabPosition = {cursor: number; inverse: boolean; mirror: string | null; simplify: string | null};
 export type WorkspaceSession = {
@@ -13,6 +14,11 @@ export type WorkspaceSession = {
 };
 
 const sessions = new Map<string, WorkspaceSession>();
+/** savers of mounted, visible workspaces: a replacement mount flushes the live one before it reads its session */
+const live = new Map<string, () => void>();
+export const setLiveSaver = (id: string, save: () => void) => { live.set(id, save); };
+export const clearLiveSaver = (id: string, save: () => void) => { if (live.get(id) === save) live.delete(id); };
+export const flushLiveSession = (id: string) => { live.get(id)?.(); };
 
 export const recallSession = (id: string): WorkspaceSession | undefined => sessions.get(id);
 export const rememberSession = (id: string, session: WorkspaceSession) => { sessions.set(id, session); };
@@ -26,8 +32,7 @@ export const validSpeedIndex = (index: number) =>
 
 /** a pose is usable when it holds finite position and up vectors and the default view has not changed */
 export const usableCamera = (camera: WorkspaceSession['camera'], view: string): number[] | null =>
-  camera && camera.view === view && camera.snapshot.length >= 6 && camera.snapshot.slice(0, 6).every(Number.isFinite)
-    && Math.hypot(...camera.snapshot.slice(0, 3)) > 0 && Math.hypot(...camera.snapshot.slice(3, 6)) > 0
+  camera && camera.view === view && validCameraPose(camera.snapshot)
     ? camera.snapshot : null;
 
 /** positions of sequence tabs that are still open; positions of deleted tabs are dropped */

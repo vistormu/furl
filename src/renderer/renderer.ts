@@ -1,4 +1,5 @@
 // Three.js 26-piece cube: rigid layer-turn animation, independent camera orbit, piece picking and the analytics overlay.
+import {validCameraPose} from './camera-pose.ts';
 import * as THREE from 'three';
 import {applyMove, PIECES_3X3, SOLVED_3X3, type CubeState3x3, type Move, type PieceId} from '../domain/index.ts';
 import {CUBOID_STICKER_COLORS, type StickerColors} from '../domain/cuboid.ts';
@@ -306,7 +307,7 @@ export class CubeRenderer {
   getCameraSnapshot(): number[] { return [...this.camera.position.toArray(), ...this.camera.up.toArray(), this.camera.zoom]; }
   /** Puts the camera back to a pose taken by `getCameraSnapshot` (position and up; zoom is left to `setZoom`). */
   setCameraSnapshot(snapshot: readonly number[]): void {
-    if (snapshot.length < 6 || !snapshot.slice(0, 6).every(Number.isFinite)) return;
+    if (!validCameraPose(snapshot)) return;
     this.cameraTween = null;
     this.camera.position.set(snapshot[0]!, snapshot[1]!, snapshot[2]!);
     this.camera.up.set(snapshot[3]!, snapshot[4]!, snapshot[5]!);

@@ -1297,13 +1297,22 @@ async function statefulWorkspace(page: Page, url: string, wsPath: string) {
   await app.button('invert').click();
   await until('cursor 03', () => app.counter.textContent(), v => v === '03/04');
   const path = new URL(page.url()).pathname;
-  await nav(page).getByRole('link', {name: 'home'}).click();
-  await page.waitForURL(u => new URL(u).pathname !== path);
-  await page.goBack();
-  await page.waitForURL(u => new URL(u).pathname === path);
-  await ready(page);
-  await app.counter.waitFor();
-  await until('cursor kept', () => app.counter.textContent(), v => v === '03/04');
-  assert.equal(await app.button('analytics').getAttribute('aria-pressed'), 'true');
-  assert.equal(await app.button('invert').getAttribute('aria-pressed'), 'true');
+  const leaveAndReturn = async (settle: boolean) => {
+    await nav(page).getByRole('link', {name: 'home'}).click();
+    await page.waitForURL(u => new URL(u).pathname !== path);
+    if (settle) await page.locator('.hero').waitFor();
+    await page.goBack();
+    await page.waitForURL(u => new URL(u).pathname === path);
+    await ready(page);
+    await app.counter.waitFor();
+  };
+  const expectKept = async () => {
+    await until('cursor kept', () => app.counter.textContent(), v => v === '03/04');
+    assert.equal(await app.button('analytics').getAttribute('aria-pressed'), 'true');
+    assert.equal(await app.button('invert').getAttribute('aria-pressed'), 'true');
+  };
+  await leaveAndReturn(true);
+  await expectKept();
+  await leaveAndReturn(false); // a quick return still finds the state
+  await expectKept();
 }

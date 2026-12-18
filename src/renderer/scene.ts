@@ -1,6 +1,7 @@
 // Puzzle-agnostic Three.js scene renderer: handles WebGL lifecycle, orthographic camera, orbit/snap/d-pad,
 // piece/sticker picking, 3D paper label patches, uniform focus fading, rigid animation and SVG analytics overlay.
 // Each puzzle supplies a `PuzzleVisualSpec` (or uses `createCuboidVisualSpec` for cuboid puzzles).
+import {validCameraPose} from './camera-pose.ts';
 import * as THREE from 'three';
 import type {Move, PuzzleAnalysis, PuzzleRendererOptions, PuzzleState, StickerColors} from '../domain/index.ts';
 import type {GenericPieceInfo} from '../domain/cuboid.ts';
@@ -299,7 +300,7 @@ export class PuzzleSceneRenderer {
   getCameraSnapshot(): number[] { return [...this.camera.position.toArray(), ...this.camera.up.toArray(), this.camera.zoom]; }
   /** Puts the camera back to a pose taken by `getCameraSnapshot` (position and up; zoom is left to `setZoom`). */
   setCameraSnapshot(snapshot: readonly number[]): void {
-    if (snapshot.length < 6 || !snapshot.slice(0, 6).every(Number.isFinite)) return;
+    if (!validCameraPose(snapshot)) return;
     this.cameraTween = null;
     this.camera.position.set(snapshot[0]!, snapshot[1]!, snapshot[2]!);
     this.camera.up.set(snapshot[3]!, snapshot[4]!, snapshot[5]!);

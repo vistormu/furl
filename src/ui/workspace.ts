@@ -4,7 +4,8 @@ import {bindSequenceCopy, sequenceStripsHtml} from "./sequence-copy.ts";
 import {patchWorkspace, registerAgentView} from "../agent/bridge.ts";
 import * as D from "../domain/index.ts";
 import {blockedMoveMessage} from "../domain/puzzles.ts";
-import {clampCursor, prunePositions, recallSession, rememberSession, usableCamera, validSpeedIndex} from "./workspace-session.ts";
+import type {TabPosition} from "./workspace-session.ts";
+import {clampCursor, clearLiveSaver, flushLiveSession, prunePositions, recallSession, setLiveSaver, rememberSession, usableCamera, validSpeedIndex} from "./workspace-session.ts";
 
 /** Cassette transport icons: one 16x16 box, solid fills, so every glyph shares the same weight and optical size. */
 const icon = (shapes: string) =>
@@ -127,6 +128,19 @@ async function mountWorkspaceParts(
   } catch {
     /* recovery may be unavailable */
   }
+  // edits and deletions that synced while the workspace was closed are already in the baseline: bring saved tabs up to date
+  {
+    const records = new Map(local.records.map((r) => [r.id, r]));
+    tabs = tabs.flatMap((t) => {
+      const rec = records.get(t.entry.id);
+      if (rec?.deleted) return [];
+      const incoming = library.find((e) => e.id === t.entry.id);
+      const pending = local.outbox.some((o) => o.operation.kind === "put" && o.operation.entry.id === t.entry.id);
+      if (incoming && rec && rec.deviceId !== local.deviceId && !pending)
+        return [{ entry: structuredClone(incoming), text: entryText(incoming) }];
+      return [t];
+    });
+  }
   // a draft belongs to the workspace that has it open; a draft no workspace has open is recovered here
   const draftOwned = (id: string) =>
     loadWorkspaces().some((w) =>
@@ -159,8 +173,17 @@ async function mountWorkspaceParts(
     simplify: D.SimplifyMode | null = null,
     error: D.SequenceError | undefined;
   // each open sequence keeps its playback position, inverse toggle and mirror plane while the user switches tabs
+  flushLiveSession(workspace.id);
   const session = recallSession(workspace.id);
   const positions = prunePositions(session?.positions ?? new Map(), tabs.map((t) => t.entry.id));
+  // the pose a tab of this mount is saved under, so a default view changed while mounted never tags an older camera
+  let cameraView = workspace.defaultView;
+  const position = (): TabPosition => ({
+    // an invalid sequence keeps the cursor saved for it until a valid compile can apply it
+    cursor: state.valid ? state.cursor : (positions.get(shownId)?.cursor ?? 0),
+    inverse, mirror, simplify,
+  });
+  const pruneOpen = () => { for (const id of [...positions.keys()]) if (!tabs.some((t) => t.entry.id === id)) positions.delete(id); };
   let displayedRevision = crypto.randomUUID();
   let displayedPosition = JSON.stringify(puzzle.solvedState());
   // post-setup state: step 0 of playback (the solved state when the sequence has no `---` setup)
@@ -308,7 +331,7 @@ async function mountWorkspaceParts(
   root.querySelectorAll<HTMLElement>("[data-step]").forEach(
     (b) => (b.onclick = () => renderer.stepCamera(b.dataset.step as CameraStep)),
   );
-  el("[data-reset-view]").onclick = () => renderer.setCameraView(D.getView(puzzle, workspace.defaultView).direction, true);
+  el("[data-reset-view]").onclick = () => (cameraView = workspace.defaultView, renderer.setCameraView(D.getView(puzzle, workspace.defaultView).direction, true));
 
   let disposed = false;
   function fail(e: unknown) {
@@ -756,7 +779,8 @@ async function mountWorkspaceParts(
     el(".composer").hidden = libraryOpen;
     el(".library").hidden = !libraryOpen;
     editor.value = tab?.text ?? "";
-    if (shownId) positions.set(shownId, { cursor: state.cursor, inverse, mirror, simplify });
+    if (shownId && tabs.some((t) => t.entry.id === shownId)) positions.set(shownId, position());
+    pruneOpen();
     const saved = tab ? positions.get(tab.entry.id) : undefined;
     shownId = tab?.entry.id ?? "";
     inverse = saved?.inverse ?? false;
@@ -770,7 +794,7 @@ async function mountWorkspaceParts(
     if (state.valid) {
       if (state.simplified !== (simplify !== null)) state = D.setSimplified(state, simplify !== null, moves.length);
       // the sequence may have changed while away: the cursor stays inside what is left of it
-      if (saved?.cursor) state = D.scrub(state, clampCursor(saved.cursor, moves.length));
+      state = D.scrub(state, clampCursor(saved?.cursor ?? 0, moves.length));
       paint();
     }
     recover();
@@ -951,6 +975,7 @@ async function mountWorkspaceParts(
     library = nextLibrary;
     if (changed || workspaceChanged || removed.size) {
       tabs = tabs.filter(t => !removed.has(t.entry.id) || visible.has(t.entry.id));
+      pruneOpen();
       if (!tabs.some((t) => t.entry.id === active))
         active = tabs[0]?.entry.id ?? "";
       if (!tabs.length) {
@@ -1249,13 +1274,20 @@ async function mountWorkspaceParts(
   if (session?.analytics) state = D.switchTab(state, "analytics");
   load();
   void refresh().catch(fail);
-  return () => {
-    // leaving the workspace keeps its transient view state for the next visit
-    if (shownId) positions.set(shownId, { cursor: state.cursor, inverse, mirror, simplify });
+  // only a committed (visible) mount publishes its state; a superseded staged mount never does
+  let committed = false;
+  const saveSession = () => {
+    if (disposed) return;
+    if (shownId && tabs.some((t) => t.entry.id === shownId)) positions.set(shownId, position());
+    pruneOpen();
     rememberSession(workspace.id, {
       positions, analytics: state.tab === "analytics", speedIndex: state.speedIndex, selected,
-      camera: { snapshot: renderer.getCameraSnapshot(), view: workspace.defaultView },
+      camera: { snapshot: renderer.getCameraSnapshot(), view: cameraView },
     });
+  };
+  const dispose = () => {
+    if (committed) saveSession();
+    clearLiveSaver(workspace.id, saveSession);
     disposed = true;
     clearInterval(poll);
     animation++;
@@ -1263,5 +1295,5 @@ async function mountWorkspaceParts(
     flatView?.dispose();
     renderer.dispose();
     root.replaceChildren();
-  };
+  };  return Object.assign(dispose, { commit() { committed = true; setLiveSaver(workspace.id, saveSession); } });
 }
