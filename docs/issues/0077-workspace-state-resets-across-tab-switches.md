@@ -1,6 +1,6 @@
 # workspace toggles and sequence position reset when switching tabs
 
-status: open
+status: done
 category: improve
 
 leaving a workspace for another tab and returning resets workspace toggles and the current sequence position.

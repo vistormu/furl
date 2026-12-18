@@ -304,6 +304,15 @@ export class CubeRenderer {
 
   /** Position, up vector and zoom, copied at the instant of observation. */
   getCameraSnapshot(): number[] { return [...this.camera.position.toArray(), ...this.camera.up.toArray(), this.camera.zoom]; }
+  /** Puts the camera back to a pose taken by `getCameraSnapshot` (position and up; zoom is left to `setZoom`). */
+  setCameraSnapshot(snapshot: readonly number[]): void {
+    if (snapshot.length < 6 || !snapshot.slice(0, 6).every(Number.isFinite)) return;
+    this.cameraTween = null;
+    this.camera.position.set(snapshot[0]!, snapshot[1]!, snapshot[2]!);
+    this.camera.up.set(snapshot[3]!, snapshot[4]!, snapshot[5]!);
+    this.camera.lookAt(0, 0, 0);
+    this.invalidate();
+  }
   getCameraPosition(): THREE.Vector3 { return this.camera.position.clone(); }
   setCameraPosition(position: THREE.Vector3): void {
     this.camera.position.copy(position);
