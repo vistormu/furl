@@ -1,6 +1,6 @@
 # sequence autocomplete dropdown jumps to top of markdown editor
 
-status: open
+status: done
 category: fix
 
 when typing `$` inside a furl embed block in the guide markdown editor (`edit` tab) after scrolled or wrapped paragraphs, the sequence autocomplete dropdown appears at the top of the editor instead of anchored near the caret.

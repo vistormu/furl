@@ -976,6 +976,7 @@ button.danger {
 .md-fence-plain { color: var(--color-shade); font-weight: 700; }
 .md-separator { color: var(--color-shade); font-weight: 700; }
 .md-code { color: #1e56c5; font-weight: 700; }
+.md-math { color: #8b3f84; }
 .guide-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .guide-actions .guide-upload { margin-right: auto; }
 .guide-editor .md-image { color: #1e56c5; }
