@@ -43,6 +43,32 @@ export default async function acceptance(page: Page, url: string, errors: string
     assert.equal(await app.expanded.getByRole('button').count(), 0);
   });
 
+  await section('duplicate library names update after sync', async () => {
+    const name = uniqueName('collision');
+    const first = entryOf(name, 'R');
+    const second = entryOf(name, 'U');
+    const unnamed = {...entryOf('', 'F'), name: null};
+    const otherUnnamed = {...entryOf('', 'L'), name: null};
+    await seed(server, [first, second, unnamed, otherUnnamed]);
+    await app.openLibrary();
+    const rows = page.locator('.library-row');
+    await until('duplicate badges appear', () => rows.locator('.duplicate-badge').count(), n => n === 2, 15000);
+    assert.equal(await rows.filter({hasText: 'New sequence'}).locator('.duplicate-badge').count(), 0);
+    if (process.env.FURL_COLLISION_SCREENSHOTS) {
+      await rows.filter({has: page.locator('.duplicate-badge')}).first().click();
+      await app.openLibrary();
+      await page.setViewportSize({width: 1280, height: 900});
+      await page.screenshot({path: 'test-results/v075-library-collisions/desktop.png'});
+      await page.setViewportSize({width: 390, height: 844});
+      await page.screenshot({path: 'test-results/v075-library-collisions/mobile.png'});
+      await page.setViewportSize({width: 1280, height: 900});
+    }
+    const renamed = {...second, name: name + '-renamed'};
+    await putEntry(server, renamed);
+    await until('duplicate badges clear', () => rows.locator('.duplicate-badge').count(), n => n === 0, 15000);
+    await app.tab('New sequence').first().evaluate(press);
+  });
+
   await section('editor diagnostics and completion dismissal', async () => {
     const popup = page.locator('.completion');
     await app.type('$missing');

@@ -1398,7 +1398,7 @@ textarea {
 
   .library-head,
   .library-row {
-    grid-template-columns: 88px minmax(0, 1fr) auto auto;
+    grid-template-columns: 130px minmax(0, 1fr) auto auto;
   }
 
   .page-footer {
@@ -1451,3 +1451,7 @@ textarea {
   .nav-bar { display: flex; height: 33px; }
   .nav-item { height: 33px; padding: 0 5px; gap: 3px; font-size: 11px; }
 }
+
+.library-row > .row-name { display: flex; align-items: center; gap: 4px; }
+.row-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.duplicate-badge { flex: none; padding: 0 3px; border: 1px solid #222; background: #fff; color: #222; font: 700 10px/14px Arimo, Arial, sans-serif; text-decoration: none; }

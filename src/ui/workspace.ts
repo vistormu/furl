@@ -826,7 +826,14 @@ async function mountWorkspaceParts(
       });
     }
 
+    const nameCounts = new Map<string, number>();
+    for (const entry of library) {
+      const name = entry.name?.trim();
+      if (name) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+    }
+
     for (const e of rows) {
+      const duplicate = !!e.name?.trim() && (nameCounts.get(e.name.trim()) ?? 0) > 1;
       const row = document.createElement("div");
       row.className = "library-row table-row";
       row.dataset.entryId = e.id;
@@ -843,7 +850,7 @@ async function mountWorkspaceParts(
       const statusText = pending
         ? `${pending.status}${pending.receipt?.status === "rejected" ? `: ${pending.receipt.reason}` : ""}${pending.error ? `: ${pending.error}` : ""}`
         : "";
-      row.innerHTML = `<span role="cell" class="row-name">${esc(e.name ?? "New sequence")}</span><span role="cell" class="notation">${esc(entryText(e))}</span><span class="row-meta"><span class="row-status">${esc(statusText)}</span><span class="row-error" role="cell">${result.ok ? "" : `■ ${esc(result.errors[0]!.message)}`}</span></span>`;
+      row.innerHTML = `<span role="cell" class="row-name"><span class="row-name-text">${esc(e.name ?? "New sequence")}</span>${duplicate ? '<span class="duplicate-badge" title="Another library sequence has the same name">duplicate</span>' : ""}</span><span role="cell" class="notation">${esc(entryText(e))}</span><span class="row-meta"><span class="row-status">${esc(statusText)}</span><span class="row-error" role="cell">${result.ok ? "" : `■ ${esc(result.errors[0]!.message)}`}</span></span>`;
       const open = () => {
         selectRow(e.id);
         if (!tabs.some((t) => t.entry.id === e.id))
