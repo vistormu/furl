@@ -44,3 +44,13 @@ export function panesToRestore(route: string, root: ParentNode): {pane: HTMLElem
 /** a single named pane (for in-page toggles such as guide read/edit) */
 export const rememberPane = (key: string, top: number) => { if (top > 0) panes.set(key, top); else panes.delete(key); };
 export const recallPane = (key: string) => panes.get(key) ?? 0;
+
+/** Restore immediately and retry only while layout still clamps a target, for at most five frames. */
+export function retryScroll(attempt: () => boolean, finish: () => void, schedule: (fn: FrameRequestCallback) => unknown = requestAnimationFrame) {
+  let retries = 0;
+  const step = () => {
+    if (attempt() || retries++ >= 5) { finish(); return; }
+    schedule(step);
+  };
+  step();
+}

@@ -1,7 +1,7 @@
 import {StorageClient, bindWorkspaces} from '../../src/storage';
 import {storageFixture} from './storage-fixture';
 import {test,expect} from 'bun:test';
-import {agentDeviceId,BrowserObserver, type LiveView} from '../../src/agent/bridge.ts';
+import {agentDeviceId,BrowserObserver,registerAgentView, type LiveView} from '../../src/agent/bridge.ts';
 import {decodeReply,reservedWriteOps} from '../../src/agent/wire.ts';
 import * as D from '../../src/domain/index.ts';
 import type {LocalState,Workspace} from '../../src/storage/index.ts';
@@ -18,6 +18,14 @@ function fixture(){
  return {live,workspaces,observer,call};
 }
 test('discovery includes open views, unopened workspaces and later additions',async()=>{const f=fixture();let r=await f.call('list_targets');expect(r.result.workspaces).toHaveLength(3);expect(r.result.views.map((v:any)=>v.workspace_id)).toEqual(['a','b']);f.workspaces.push(w('later'));expect((await f.call('list_targets')).result.workspaces).toHaveLength(4);});
+test('disposing a replaced registration keeps the newer view', () => {
+ const f=fixture(); const observer=new BrowserObserver({read:async()=>structuredClone(local)},'tab');
+ const old=()=>f.live, current=()=>({...f.live,expression:'R'});
+ const disposeOld=registerAgentView('registration-test',old), disposeCurrent=registerAgentView('registration-test',current);
+ try { disposeOld(); expect(observer.open.get('registration-test')).toBe(current); }
+ finally { disposeCurrent(); }
+ expect(observer.open.has('registration-test')).toBe(false);
+});
 test('live snapshot preserves invalid draft, selected sticker and in-flight turn',async()=>{const f=fixture();const r=await f.call('inspect_cube',{workspace_id:'a'});expect(r.result.editor.expression).toBe('(');expect(r.result.editor.valid).toBe(false);expect(r.result.editor.diagnostics[0]).toMatchObject({owner:'a',start:0,end:1});expect(r.result.selection.sticker).toBe('CORNERS:0/U');expect(r.result.playback.step).toBe(0);expect(r.result.playback.pending_turn.index).toBe(0);expect(r.result.tab_id).toBe('tab-a');expect((await f.call('inspect_cube',{workspace_id:'b'})).result.editor.expression).toBe('R');});
 test('storage snapshot has no view and explicit view requests fail',async()=>{const f=fixture();const r=await f.call('inspect_cube',{workspace_id:'closed'});expect(r.result.tab_id).toBeNull();expect(r.result.position.solved).toBe(true);expect(r.result.unavailable_sections).toEqual(['selection','view','playback']);expect((await f.call('inspect_cube',{workspace_id:'closed',sections:['selection']})).error.reason).toBe('no_open_view');});
 test('sticker inspection reports workspace overrides and tracks palette changes in the revision', async () => {

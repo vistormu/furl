@@ -1,6 +1,6 @@
 # scroll restoration flashes the page on navigation
 
-status: open
+status: done
 category: fix
 
 after the scroll preservation work in [0070](0070-preserve-scroll-across-navigation-and-tabs.md), navigating between routes or tabs looks like it rerenders the page and feels noticeably flashy when scroll position is restored.
