@@ -90,4 +90,12 @@ approved frames on `app` (`https://www.figma.com/design/4LiMuy5krWmmXFkplwKqfh/f
 
 ## navigation and view labels
 
-link navigation and the homepage changelog toggle preserve scroll position where page height allows; programmatic navigation starts at the top. default view choices use corner or face notation (`UFR`, `UBR`, `F`).
+.nav-bar and .breadcrumb stick to the top of the viewport while .banner scrolls away so tab switching stays reachable from anywhere on long pages. route navigation prepares the next view before swapping #view and restores per-route scroll position without clearing the page first or looping scroll frames, avoiding flashes on tab switches. link navigation and the homepage changelog toggle preserve scroll position where page height allows; programmatic navigation starts at the top.
+
+transient workspace UI state (per-tab playback cursor, `invert`, `mirror`, `simplify`, `analytics`, `speed`, `selected` sticker, and camera orientation) persists in memory per workspace across tab switches during the session and resets on full reload.
+
+in sequence viewers (workspace turn strip and guide embeds), clicking the sequence text or its compact copy icon copies the currently displayed sequence (respecting active `invert`, `mirror`, and `simplify`) to the clipboard with brief feedback.
+
+library entries may share names; rows whose non-empty trimmed name collides with another entry in the same workspace show a clear inline duplicate indicator.
+
+default view choices use corner or face notation (`UFR`, `UBR`, `F`).
