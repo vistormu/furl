@@ -14,6 +14,12 @@ const esc = (text: string) => text.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': 
 const MAX_PRIMITIVES = 40;
 const EXTRA_STICKER_PRESETS = ['#9b55d3', '#e5489b'];
 
+/** Classic preserves puzzle-specific face colors; other palettes replace all six. */
+export function stickerColorPresets(puzzle: D.PuzzleDefinition, palette: D.Palette): string[] {
+  return [...D.STICKER_FACES.map(face => palette.id === 'classic'
+    ? D.hexColor(puzzle.defaultStickerColors[face]!) : palette.faces[face]), ...EXTRA_STICKER_PRESETS];
+}
+
 /** Setup (a draft that `create workspace »` saves) and workspace settings (every change saves) share one layout. */
 export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   const settings = options.mode === 'settings';
@@ -562,7 +568,7 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
     activeTrigger = button;
     activeFace = face;
     q('#picker-title').textContent = face ? `${face} sticker color` : 'background color';
-    const palette = face ? [...D.STICKER_FACES.map(defaultColor), ...EXTRA_STICKER_PRESETS] : PRESET_BACKGROUNDS;
+    const palette = face ? stickerColorPresets(puzzle, D.activePalette()) : PRESET_BACKGROUNDS;
     presets.innerHTML = palette.map(c => `<button type="button" class="preset" style="background:${c}" data-color="${c}" aria-label="preset ${c}"></button>`).join('');
     hsv = hexToHsv(face ? faceColor(face) : draft.background);
     paintPicker();
@@ -578,7 +584,10 @@ export function mountSettings(ctx: PageContext, options: SettingsMode): Page {
   document.addEventListener('keydown', onKey);
   window.addEventListener('resize', positionPicker);
 
-  const stopPalette = D.onPaletteChanged(paintFaceButtons);
+  const stopPalette = D.onPaletteChanged(() => {
+    paintFaceButtons();
+    if (activeFace) closePicker(true);
+  });
   return () => {
     stopPalette();
     viewSelect.dispose(); moveSelect.dispose();

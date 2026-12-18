@@ -1,6 +1,6 @@
 # sticker color picker presets do not match active app palette
 
-status: open
+status: done
 category: improve
 
 in workspace setup and settings, opening the color picker for a cube face sticker always offers the puzzle's classic `defaultStickerColors` as the six face presets, even when a different global cube palette (`furl`, `pastel`, `high contrast`, `japanese`, `retro`) is active in `/settings`.
