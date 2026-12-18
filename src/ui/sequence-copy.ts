@@ -77,7 +77,6 @@ export function bindSequenceCopy(root: HTMLElement, text: () => string) {
     paint(canCopy: boolean) {
       enabled = canCopy;
       button.disabled = !canCopy;
-      root.classList.toggle("can-copy", canCopy);
     },
     dispose() {
       disposed = true;

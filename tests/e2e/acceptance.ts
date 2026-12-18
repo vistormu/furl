@@ -54,7 +54,8 @@ export default async function acceptance(page: Page, url: string, errors: string
     const rows = page.locator('.library-row');
     await until('duplicate icons appear', () => rows.locator('.duplicate-icon').count(), n => n === 2, 15000);
     assert.equal(await rows.filter({hasText: 'New sequence'}).locator('.duplicate-icon').count(), 0);
-    assert.equal(await rows.first().locator('.row-name').getByText('duplicate').count(), 0);
+    const collidingNames = await rows.filter({has: page.locator('.duplicate-icon')}).locator('.row-name').allTextContents();
+    assert.deepEqual(collidingNames, [name, name], 'colliding names carry no duplicate text');
     const dupRow = rows.filter({has: page.locator('.duplicate-icon')}).first();
     assert.equal(await dupRow.locator('.row-actions .duplicate-icon + .row-remove').count(), 1);
     assert.equal(await dupRow.getByRole('img', {name: 'Duplicate sequence name'}).count(), 1);
