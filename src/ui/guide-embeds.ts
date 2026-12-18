@@ -416,6 +416,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
     const strip = box.querySelector<HTMLElement>('.turns')!;
     const reduced = box.querySelector<HTMLElement>('.simplified')!;
     const copy = bindSequenceCopy(box.querySelector<HTMLElement>('.seq-strips')!, () => sequence.labels.join(' '));
+    cleanup.push(copy.dispose);
     const base: Compiled = {setup: compiled.setup, moves: compiled.moves, labels: compiled.labels};
     const sequence = initialEmbedSequence(puzzle!, workspace, kind, base);
     let mounted: Viewer | undefined;

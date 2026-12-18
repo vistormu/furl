@@ -24,9 +24,18 @@ export async function writeClipboard(text: string): Promise<boolean> {
   field.setAttribute("readonly", "");
   field.style.cssText = "position:fixed;top:0;left:0;opacity:0;pointer-events:none";
   document.body.append(field);
+  const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const textField = previous instanceof HTMLInputElement || previous instanceof HTMLTextAreaElement ? previous : null;
+  const range = textField ? [textField.selectionStart, textField.selectionEnd, textField.selectionDirection] as const : null;
   field.select();
   try { return document.execCommand("copy"); } catch { return false; }
-  finally { field.remove(); }
+  finally {
+    field.remove();
+    if (previous?.isConnected) {
+      previous.focus({preventScroll: true});
+      if (textField && range && range[0] !== null && range[1] !== null) textField.setSelectionRange(range[0], range[1], range[2] ?? undefined);
+    }
+  }
 }
 
 /**
@@ -38,6 +47,8 @@ export function bindSequenceCopy(root: HTMLElement, text: () => string) {
   const status = root.querySelector<HTMLElement>(".seq-copy-status")!;
   let enabled = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
+  let generation = 0;
   const settle = () => {
     button.classList.remove("copied");
     button.innerHTML = COPY_ICONS.copy;
@@ -48,7 +59,9 @@ export function bindSequenceCopy(root: HTMLElement, text: () => string) {
   const copy = async () => {
     const value = text();
     if (!enabled || !value) return;
+    const request = ++generation;
     const ok = await writeClipboard(value);
+    if (disposed || request !== generation) return;
     clearTimeout(timer);
     const label = ok ? "Copied" : "Copy failed";
     button.classList.toggle("copied", ok);
@@ -58,17 +71,22 @@ export function bindSequenceCopy(root: HTMLElement, text: () => string) {
     status.textContent = ok ? "copied" : "copy failed";
     timer = setTimeout(settle, COPY_FEEDBACK_MS);
   };
-  root.addEventListener("click", event => {
+  const onClick = (event: Event) => {
     const target = event.target as Element;
     const control = target.closest("button");
     if (control === button || (!control && target.closest(".turns"))) void copy();
-  });
+  };
+  root.addEventListener("click", onClick);
   return {
     paint(canCopy: boolean) {
       enabled = canCopy;
       button.disabled = !canCopy;
       root.classList.toggle("can-copy", canCopy);
     },
-    dispose() { clearTimeout(timer); },
+    dispose() {
+      disposed = true;
+      clearTimeout(timer);
+      root.removeEventListener("click", onClick);
+    },
   };
 }

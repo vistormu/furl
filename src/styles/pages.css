@@ -1081,17 +1081,17 @@ button.danger {
 /* sequence viewer copy: a flat icon on the strip; clicking blank strip area copies too */
 .seq-strips { position: relative; display: flex; flex-direction: column; gap: 10px; }
 .guide-embed .seq-strips { gap: 6px; }
-.seq-strips .turns { padding-right: 30px; }
+.seq-strips .turns { padding-right: 34px; }
 .seq-strips.can-copy .turns { cursor: copy; }
 .seq-strips.can-copy .turns button { cursor: pointer; }
 .seq-copy {
   position: absolute;
-  top: 2px;
+  top: 0;
   right: 2px;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   min-width: 0;
   padding: 0;
   border: 0;
@@ -1105,4 +1105,4 @@ button.danger {
 .seq-copy:disabled { opacity: .45; }
 .seq-copy-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* with a transform on, the simplified strip is the displayed sequence: the icon sits on it */
-.seq-strips:has(.simplified:not([hidden])) .seq-copy { top: auto; bottom: 2px; }
+.seq-strips:has(.simplified:not([hidden])) .seq-copy { top: auto; bottom: 0; }

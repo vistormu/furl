@@ -170,11 +170,12 @@ export default async function guides(page: Page, url: string, errors: string[], 
   assert.equal(await step.textContent(), '04/07');
   assert.match((await playerTurns.locator('.active').getAttribute('aria-label'))!, /^Turn 4:/);
   // copy: the strip icon copies the displayed sequence; turn buttons still scrub instead of copying
-  await page.evaluate(() => {
+  const stubClipboard = () => page.evaluate(() => {
     const copied: string[] = [];
     Reflect.set(window, 'copied', copied);
     Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async (text: string) => { copied.push(text); }}});
   });
+  await stubClipboard();
   const copiedText = () => page.evaluate(() => (Reflect.get(window, 'copied') as string[]).at(-1));
   await player.getByRole('button', {name: 'Copy sequence'}).click();
   assert.equal(await copiedText(), sune);
@@ -333,6 +334,8 @@ export default async function guides(page: Page, url: string, errors: string[], 
     await menu.getByRole('option', {name: 'left–right'}).click();
     assert.equal(await mirror.getAttribute('aria-expanded'), 'false');
     assert.equal(await turnsText(embed), "L' U2' L U L' U L");
+    await embed.getByRole('button', {name: /^Copy sequence|^Copied/}).click();
+    assert.equal(await copiedText(), "L' U2' L U L' U L", 'copy takes the mirrored sequence');
     if (embed === player) {
       assert.equal(await cube.getAttribute('data-cube'), start);
       await end.click();
@@ -440,6 +443,9 @@ export default async function guides(page: Page, url: string, errors: string[], 
   await app.tab('read').click();
   assert.equal(await result.getByLabel('Simplified turns').textContent(), 'U', 'the result strip is simplified before expanding');
   assert.ok(await result.getByLabel('Expanded turns').evaluate(node => node.classList.contains('muted')));
+  await stubClipboard();
+  await result.getByRole('button', {name: 'Copy sequence'}).click();
+  assert.equal(await copiedText(), 'U', 'copy takes the simplified sequence');
   assert.equal(await turnsText(player), "R R' U");
   assert.equal(await player.getByLabel('Simplified turns').isHidden(), true);
   await result.getByRole('button', {name: 'Show viewer', exact: true}).click();
@@ -483,6 +489,10 @@ export default async function guides(page: Page, url: string, errors: string[], 
   await until('scratchpad returns to solved', () => scratchCube.getAttribute('data-cube'), state => state === solved);
   await scratch.getByLabel('Expanded turns').getByRole('button', {name: /^Turn 2:/}).click();
   assert.equal(await scratchStep.textContent(), '02/07');
+  await stubClipboard();
+  await scratch.getByRole('button', {name: 'Copy sequence'}).click();
+  assert.equal(await copiedText(), await turnsText(scratch), 'copy takes the scratchpad sequence');
+  assert.notEqual(await copiedText(), '');
   await input.fill('R (');
   const scratchDiagnostic = scratch.locator('.scratchpad-input .diagnostic');
   assert.equal(await scratchDiagnostic.textContent(), '■ missing close');
@@ -673,6 +683,18 @@ export default async function guides(page: Page, url: string, errors: string[], 
   await app.tab('edit').click();
   await app.button('delete guide').click();
   await page.waitForURL(/\/guides$/);
+
+  // workspace turn strip: raw, then simplified (the displayed strip), copy the displayed sequence
+  await app.open();
+  await stubClipboard();
+  await app.newSequence();
+  await app.type("R R' U");
+  await page.getByRole('button', {name: 'Copy sequence'}).click();
+  assert.equal(await copiedText(), "R R' U");
+  await chooseSimplify(page, 'drop rotations');
+  await app.simplified.waitFor();
+  await page.getByRole('button', {name: 'Copy sequence'}).click();
+  assert.equal(await copiedText(), 'U', 'workspace copy takes the simplified sequence');
 
   assert.deepEqual(await page.evaluate(() => Reflect.get(window, 'unexpectedWebGLLosses')), []);
   assert.deepEqual(consoleErrors, []);
