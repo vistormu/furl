@@ -94,8 +94,8 @@ approved frames on `app` (`https://www.figma.com/design/4LiMuy5krWmmXFkplwKqfh/f
 
 transient workspace UI state (per-tab playback cursor, `invert`, `mirror`, `simplify`, `analytics`, `speed`, `selected` sticker, and camera orientation) persists in memory per workspace across tab switches during the session and resets on full reload.
 
-in sequence viewers (workspace turn strip and guide embeds), clicking the sequence text or its compact copy icon copies the currently displayed sequence (respecting active `invert`, `mirror`, and `simplify`) to the clipboard with brief feedback.
+in sequence viewers (workspace turn strip and guide embeds), the compact flat copy icon copies the currently displayed sequence (respecting active `invert`, `mirror`, and `simplify`) to the clipboard with brief feedback.
 
-library entries may share names; rows whose non-empty trimmed name collides with another entry in the same workspace show a clear inline duplicate indicator.
+library entries may share names; rows whose non-empty trimmed name collides with another entry in the same workspace show a yellow warning icon with an accessible label next to the row's `×` delete button.
 
 default view choices use corner or face notation (`UFR`, `UBR`, `F`).
