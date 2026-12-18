@@ -259,6 +259,7 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     }
     const stop = typeof page === 'function' ? page : page ? () => page.dispose() : undefined;
     if (id !== renderId) { stop?.(); next.remove(); return; } // a newer navigation superseded this one while it mounted
+    (stop as {commit?: () => void} | undefined)?.commit?.(); // this view is the visible one now: its state is the one to keep
     dispose?.();
     next.removeAttribute('style');
     next.id = 'view';

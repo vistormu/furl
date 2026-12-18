@@ -60,6 +60,7 @@ export type PuzzleRenderer = {
   setState(state: PuzzleState): void;
   getState(): PuzzleState;
   getCameraSnapshot(): number[];
+  setCameraSnapshot?(snapshot: readonly number[]): void;
   animateTurn(from: PuzzleState, move: Move, durationMs?: number): Promise<boolean>;
   setAnalytics(overlay: {readonly analysis: PuzzleAnalysis} | null): void;
   setPlaying(playing: boolean): void;

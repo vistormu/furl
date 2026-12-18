@@ -1020,6 +1020,7 @@ export default async function site(page: Page, url: string, errors: string[], se
   await syncedStickerLabels(page, url, wsPath, server);
   await canonicalControls(page, url, wsPath);
   await palettePresets(page, url, wsPath, server);
+  await statefulWorkspace(page, url, wsPath);
   assert.deepEqual(errors, []);
 }
 
@@ -1280,4 +1281,38 @@ async function defaultViewRewrite(page: Page, url: string, server: Server) {
   await ready(page);
   await app.openLibrary();
   assert.equal(await app.row(name).locator('.notation').textContent(), rewritten);
+}
+
+/** 0077: toggles and the playback position of a workspace survive a visit to another tab. */
+async function statefulWorkspace(page: Page, url: string, wsPath: string) {
+  const app = new App(page, url);
+  await go(page, url, wsPath.slice(1));
+  await app.openLibrary().catch(() => {});
+  await app.newSequence();
+  await app.type("R U R' U'");
+  await app.waitExpansion("R U R' U'");
+  await app.button('Go to end').click();
+  await app.button('Previous turn').click();
+  await app.button('analytics').click();
+  await app.button('invert').click();
+  await until('cursor 03', () => app.counter.textContent(), v => v === '03/04');
+  const path = new URL(page.url()).pathname;
+  const leaveAndReturn = async (settle: boolean) => {
+    await nav(page).getByRole('link', {name: 'home'}).click();
+    await page.waitForURL(u => new URL(u).pathname !== path);
+    if (settle) await page.locator('.hero').waitFor();
+    await page.goBack();
+    await page.waitForURL(u => new URL(u).pathname === path);
+    await ready(page);
+    await app.counter.waitFor();
+  };
+  const expectKept = async () => {
+    await until('cursor kept', () => app.counter.textContent(), v => v === '03/04');
+    assert.equal(await app.button('analytics').getAttribute('aria-pressed'), 'true');
+    assert.equal(await app.button('invert').getAttribute('aria-pressed'), 'true');
+  };
+  await leaveAndReturn(true);
+  await expectKept();
+  await leaveAndReturn(false); // a quick return still finds the state
+  await expectKept();
 }
