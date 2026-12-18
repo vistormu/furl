@@ -281,21 +281,42 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
   };
 
   const paneKey = `guide:${id}:edit`;
-  // each tab keeps its own window scroll and the editor its own scrollTop, put back after the panel is rebuilt
+  // each tab keeps its own window scroll and the editor its own scrollTop, put back after the panel is rebuilt;
+  // the run belongs to one tab and one editor instance and ends on a tab switch, dispose or the reader's own input
+  let cancelRestore: (() => void) | undefined;
   const restoreScroll = (key: string, withEditor: boolean) => {
+    cancelRestore?.();
     const at = recallWindow(key), top = recallPane(paneKey);
-    window.scrollTo(at?.x ?? 0, at?.y ?? 0);
-    if (withEditor && editor) editor.setScroll(top);
-    // layout can still settle (embeds, images): retry once, but never over a scroll the user made meanwhile
-    const landed = {x: window.scrollX, y: window.scrollY};
-    requestAnimationFrame(() => {
-      if (disposed || window.scrollX !== landed.x || window.scrollY !== landed.y) return;
-      window.scrollTo(at?.x ?? 0, at?.y ?? 0);
-      if (withEditor && editor) editor.setScroll(top);
-    });
+    const mine = editor;
+    let windowLive = true, paneLive = withEditor && !!mine, frames = 0, done = false;
+    const INPUT = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
+    const onInput = (e: Event) => {
+      if (mine && mine.element.contains(e.target as Node | null)) paneLive = false; else windowLive = false;
+    };
+    const stop = () => {
+      if (done) return;
+      done = true;
+      for (const type of INPUT) window.removeEventListener(type, onInput, true);
+      if (cancelRestore === stop) cancelRestore = undefined;
+    };
+    cancelRestore = stop;
+    for (const type of INPUT) window.addEventListener(type, onInput, {passive: true, capture: true});
+    const apply = () => {
+      if (windowLive && (window.scrollX !== (at?.x ?? 0) || window.scrollY !== (at?.y ?? 0))) window.scrollTo(at?.x ?? 0, at?.y ?? 0);
+      if (paneLive && mine && editor === mine && Math.abs(mine.scroll() - top) > 1) mine.setScroll(top);
+    };
+    const step = () => {
+      if (done) return;
+      if (disposed || (withEditor && editor !== mine)) { stop(); return; }
+      apply();
+      if (++frames < 20) requestAnimationFrame(step); else stop();
+    };
+    apply();
+    requestAnimationFrame(step);
   };
   const show = (next: 'read' | 'edit', focus = false) => {
     const previous = tab;
+    cancelRestore?.();
     const leaving = location.pathname + location.search;
     if (editor) rememberPane(paneKey, editor.scroll());
     if (panel.isConnected && next !== tab) rememberWindow(leaving);
@@ -320,7 +341,7 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
       void refreshLibrary().then(changed => { if (changed && !disposed && tab === 'read') renderRead(); }).catch(() => {});
     } else renderEdit();
     if (panel.isConnected && next !== previous) restoreScroll(location.pathname + location.search, tab === 'edit');
-    if (focus) tabs.find(t => t.dataset.tab === tab)?.focus();
+    if (focus) tabs.find(t => t.dataset.tab === tab)?.focus({preventScroll: true});
   };
 
   function remove() {
@@ -385,6 +406,7 @@ export async function mountGuide(ctx: PageContext, id: string): Promise<Page> {
       clearInterval(poll);
       offGuides();
       offWorkspaces();
+      cancelRestore?.();
       if (editor) rememberPane(paneKey, editor.scroll());
       editor?.dispose();
       disposeEmbeds?.();

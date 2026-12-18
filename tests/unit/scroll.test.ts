@@ -1,8 +1,10 @@
 import {expect, test} from 'bun:test';
-import {PANE_SELECTOR, recallPane, recallWindow, rememberPane, rememberPanes, rememberWindow, restorePanes} from '../../src/ui/scroll.ts';
+import {PANES, panesToRestore, recallPane, recallWindow, rememberPane, rememberPanes, rememberWindow} from '../../src/ui/scroll.ts';
 
-const root = (...panes: {className: string; scrollTop: number}[]) =>
-  ({querySelectorAll: (selector: string) => { expect(selector).toBe(PANE_SELECTOR); return {forEach: (fn: (pane: unknown, i: number) => void) => panes.forEach(fn)}; }}) as unknown as ParentNode;
+type Fake = {scrollTop: number; hidden?: boolean; closest: (s: string) => unknown};
+const fake = (scrollTop: number, hidden = false): Fake => ({scrollTop, hidden, closest: () => hidden ? {} : null});
+const root = (byRole: Record<string, Fake[]>) =>
+  ({querySelectorAll: (selector: string) => byRole[PANES.find(p => p.selector === selector)!.role] ?? []}) as unknown as ParentNode;
 
 test('window scroll is remembered per route key', () => {
   rememberWindow('/guides/a', {x: 0, y: 420});
@@ -12,15 +14,17 @@ test('window scroll is remembered per route key', () => {
   expect(recallWindow('/guides/never')).toBeUndefined();
 });
 
-test('pane scroll is saved per route and restored by position', () => {
-  const left = [{className: 'prim-list', scrollTop: 90}, {className: 'list-well', scrollTop: 0}];
-  rememberPanes('/settings', root(...left));
-  const back = [{className: 'prim-list', scrollTop: 0}, {className: 'list-well', scrollTop: 5}];
-  restorePanes('/settings', root(...back));
-  expect(back.map(p => p.scrollTop)).toEqual([90, 5]); // an unscrolled pane keeps its fresh value
-  const other = [{className: 'prim-list', scrollTop: 0}];
-  restorePanes('/elsewhere', root(...other));
-  expect(other[0]!.scrollTop).toBe(0);
+test('panes are saved by role and restored only when visible', () => {
+  rememberPanes('/w', root({prims: [fake(90)], composer: [fake(40)], library: [fake(7)]}));
+  const back = root({prims: [fake(0)], composer: [fake(0)], library: [fake(0, true)]});
+  expect(panesToRestore('/w', back).map(p => p.top).sort()).toEqual([40, 90]);
+  expect(panesToRestore('/elsewhere', back)).toEqual([]);
+});
+
+test('a hidden pane never erases its saved offset', () => {
+  rememberPanes('/h', root({library: [fake(55)]}));
+  rememberPanes('/h', root({library: [fake(0, true)]})); // library closed while leaving
+  expect(panesToRestore('/h', root({library: [fake(0)]})).map(p => p.top)).toEqual([55]);
 });
 
 test('named panes forget a pane scrolled back to the top', () => {

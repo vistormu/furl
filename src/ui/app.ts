@@ -13,7 +13,7 @@ import {mountSettings} from './settings.ts';
 import {bindPalette, mountPaletteBox} from './palette.ts';
 import {createBanner, type NoticeBanner} from './undo.ts';
 import {mountWorkspace} from './workspace.ts';
-import {recallWindow, rememberPanes, rememberWindow, restorePanes} from './scroll.ts';
+import {panesToRestore, recallWindow, rememberPanes, rememberWindow} from './scroll.ts';
 
 
 export type Crumb = {text: string; href?: string};
@@ -166,7 +166,7 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     refresh: () => void render(),
   };
 
-  async function render() {
+  async function render(): Promise<void> {
     const id = ++renderId;
     dispose?.();
     dispose = undefined;
@@ -257,6 +257,7 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     dispose = stop;
     if (route.name !== 'guide' || !main.querySelector('.guide-page')) document.title = route.name === 'home' ? 'furl' : `furl: ${route.name === 'appSettings' ? 'settings' : route.name}`;
     root.dataset.ready = 'true';
+    startSettle(); // only the render that won gets to put the scroll back
   }
 
   // `scrollRestoration` is manual, so each history entry keeps its own scroll position: recorded while it is shown, put back on popstate
@@ -271,49 +272,72 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
   let currentKey = entryKey();
   let tracking = true; // off while a route is being swapped, so the shrinking page never overwrites a saved position
   window.addEventListener('scroll', () => { if (tracking) positions.set(currentKey, {x: window.scrollX, y: window.scrollY}); }, {passive: true});
-  // put the scroll back and keep it there while embeds and thumbnails lay out, until the user scrolls themselves
-  let cancelSettle: (() => void) | undefined;
-  const settle = (x: number, y: number, route: string) => {
-    cancelSettle?.();
-    restorePanes(route, main);
-    window.scrollTo(x, y);
-    let frames = 0, stopped = false;
-    const finish = () => {
-      if (stopped) return;
-      stopped = true;
-      for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown']) window.removeEventListener(type, finish);
-      if (cancelSettle === finish) cancelSettle = undefined;
+  // A navigation owns one settle session from its first moment: it carries the target scroll, watches for user input
+  // (even while the route is still mounting) and, once the winning render has mounted, keeps putting the window and the
+  // inner panes back until they arrive or the page has had time to lay out.
+  type Session = {x: number; y: number; route: string; moved: boolean; mounted: boolean; done: boolean; stop(): void};
+  let session: Session | undefined;
+  const INPUT = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
+  let activePanes: {pane: HTMLElement; top: number}[] = [];
+  const beginSession = (x: number, y: number, route: string): Session => {
+    session?.stop();
+    const onInput = (event: Event) => {
+      const hit = activePanes.find(p => p.pane.contains(event.target as Node | null));
+      if (hit) activePanes = activePanes.filter(p => p !== hit); // the reader took over that pane
+      else s.moved = true;
+    };
+    for (const type of INPUT) window.addEventListener(type, onInput, {passive: true, capture: true});
+    const s: Session = {x, y, route, moved: false, mounted: false, done: false, stop() {
+      if (s.done) return;
+      s.done = true;
+      for (const type of INPUT) window.removeEventListener(type, onInput, {capture: true} as EventListenerOptions);
+      if (session === s) { session = undefined; activePanes = []; }
+    }};
+    session = s;
+    return s;
+  };
+  function startSettle() {
+    const s = session;
+    if (!s || s.mounted || s.done) return;
+    s.mounted = true;
+    activePanes = panesToRestore(s.route, main);
+    let frames = 0;
+    const apply = () => {
+      if (!s.moved && (window.scrollX !== s.x || window.scrollY !== s.y)) window.scrollTo(s.x, s.y);
+      for (const p of activePanes) if (Math.abs(p.pane.scrollTop - p.top) > 1) p.pane.scrollTop = p.top;
+    };
+    const step = () => {
+      if (s.done) return;
+      apply();
+      if (++frames < 20) { requestAnimationFrame(step); return; }
+      s.stop();
       tracking = true;
       positions.set(currentKey, {x: window.scrollX, y: window.scrollY});
     };
-    cancelSettle = finish;
-    for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown']) window.addEventListener(type, finish, {passive: true});
-    const step = () => {
-      if (stopped) return;
-      if (window.scrollX !== x || window.scrollY !== y) { window.scrollTo(x, y); restorePanes(route, main); }
-      if (++frames < 20) requestAnimationFrame(step); else finish();
-    };
+    apply();
     requestAnimationFrame(step);
-  };
+  }
+  // saves the page being left; while it is still settling, its target stands in for the temporarily clamped window
   const leave = () => {
-    cancelSettle?.();
-    rememberWindow(currentPath);
-    rememberPanes(currentPath, main);
+    const settling = session && !session.done ? session : undefined;
+    const pos = settling && !settling.moved ? {x: settling.x, y: settling.y} : {x: window.scrollX, y: window.scrollY};
+    positions.set(currentKey, pos);
+    rememberWindow(currentPath, pos);
+    if (!settling || settling.moved) rememberPanes(currentPath, main);
   };
 
   function go(path: string) {
     const url = new URL(path, location.origin);
     if (parseRoute(url.pathname).name === 'agents') path = '/settings' + url.search + url.hash; // canonical before the same-URL check
     if (path === location.pathname + location.search) return;
-    positions.set(currentKey, {x: window.scrollX, y: window.scrollY});
     leave();
     tracking = false;
     currentKey = crypto.randomUUID();
     history.pushState({furlKey: currentKey}, '', path);
     currentPath = location.pathname + location.search;
-    const route = currentPath;
-    const saved = recallWindow(route); // a route seen before comes back where it was left, a fresh one starts at the top
-    void render().then(() => settle(saved?.x ?? 0, saved?.y ?? 0, route));
+    const saved = recallWindow(currentPath); // a route seen before comes back where it was left, a fresh one starts at the top
+    beginSession(saved?.x ?? 0, saved?.y ?? 0, currentPath);
+    void render();
   }
 
   root.addEventListener('click', event => {
@@ -327,13 +351,13 @@ export async function mountApp(root: HTMLElement, storage: StorageClient) {
     go(previous?.path ?? url.pathname + url.search);
   });
   window.addEventListener('popstate', () => {
-    leave();
+    leave(); // snapshot the entry being left before its key changes
     tracking = false;
     currentKey = entryKey();
     currentPath = location.pathname + location.search;
-    const route = currentPath;
-    const saved = positions.get(currentKey) ?? recallWindow(route);
-    void render().then(() => settle(saved?.x ?? 0, saved?.y ?? 0, route));
+    const saved = positions.get(currentKey) ?? recallWindow(currentPath);
+    beginSession(saved?.x ?? 0, saved?.y ?? 0, currentPath);
+    void render();
   });
   bindWorkspaces(storage);
   bindGuides(storage);
