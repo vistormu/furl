@@ -37,6 +37,9 @@ import type { NoticeBanner } from "./undo.ts";
 
 type Tab = { entry: Entry; text: string };
 
+const DUPLICATE_ICON =
+  '<svg class="duplicate-icon" role="img" aria-label="Duplicate sequence name" viewBox="0 0 16 16" width="16" height="16"><title>Duplicate sequence name</title><path d="M8 1.5 15 14H1z" fill="#ffd21f" stroke="#222" stroke-width="1.3" stroke-linejoin="round"/><path d="M8 6v4" stroke="#222" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="12" r=".9" fill="#222"/></svg>';
+
 const fresh = (puzzleKey: string): Tab => ({
   entry: {
     version: 1,
@@ -850,7 +853,7 @@ async function mountWorkspaceParts(
       const statusText = pending
         ? `${pending.status}${pending.receipt?.status === "rejected" ? `: ${pending.receipt.reason}` : ""}${pending.error ? `: ${pending.error}` : ""}`
         : "";
-      row.innerHTML = `<span role="cell" class="row-name"><span class="row-name-text">${esc(e.name ?? "New sequence")}</span>${duplicate ? '<span class="duplicate-badge" title="Another library sequence has the same name">duplicate</span>' : ""}</span><span role="cell" class="notation">${esc(entryText(e))}</span><span class="row-meta"><span class="row-status">${esc(statusText)}</span><span class="row-error" role="cell">${result.ok ? "" : `■ ${esc(result.errors[0]!.message)}`}</span></span>`;
+      row.innerHTML = `<span role="cell" class="row-name"><span class="row-name-text">${esc(e.name ?? "New sequence")}</span></span><span role="cell" class="notation">${esc(entryText(e))}</span><span class="row-meta"><span class="row-status">${esc(statusText)}</span><span class="row-error" role="cell">${result.ok ? "" : `■ ${esc(result.errors[0]!.message)}`}</span></span>`;
       const open = () => {
         selectRow(e.id);
         if (!tabs.some((t) => t.entry.id === e.id))
@@ -902,7 +905,11 @@ async function mountWorkspaceParts(
           banner.error(dependents.length ? `cannot delete "${e.name ?? 'sequence'}": used by ${dependents.map(x=>x.name).join(', ')}` : String(err));
         });
       };
-      row.append(del);
+      const actions = document.createElement("span");
+      actions.className = "row-actions";
+      if (duplicate) actions.insertAdjacentHTML("beforeend", DUPLICATE_ICON);
+      actions.append(del);
+      row.append(actions);
       if (pending) {
         const retry = document.createElement("button");
         retry.type = "button";

@@ -39,8 +39,8 @@ export async function writeClipboard(text: string): Promise<boolean> {
 }
 
 /**
- * Copies the displayed sequence from the copy button or any non-turn area of the strips; clicks on turn
- * buttons stay with scrubbing. `text()` returns the displayed (inverted, mirrored, simplified) sequence.
+ * Copies the displayed sequence from the copy button only; the strips themselves stay inert and turn buttons
+ * keep scrubbing. `text()` returns the displayed (inverted, mirrored, simplified) sequence.
  */
 export function bindSequenceCopy(root: HTMLElement, text: () => string) {
   const button = root.querySelector<HTMLButtonElement>(".seq-copy")!;
@@ -71,22 +71,17 @@ export function bindSequenceCopy(root: HTMLElement, text: () => string) {
     status.textContent = ok ? "copied" : "copy failed";
     timer = setTimeout(settle, COPY_FEEDBACK_MS);
   };
-  const onClick = (event: Event) => {
-    const target = event.target as Element;
-    const control = target.closest("button");
-    if (control === button || (!control && target.closest(".turns"))) void copy();
-  };
-  root.addEventListener("click", onClick);
+  const onClick = () => { void copy(); };
+  button.addEventListener("click", onClick);
   return {
     paint(canCopy: boolean) {
       enabled = canCopy;
       button.disabled = !canCopy;
-      root.classList.toggle("can-copy", canCopy);
     },
     dispose() {
       disposed = true;
       clearTimeout(timer);
-      root.removeEventListener("click", onClick);
+      button.removeEventListener("click", onClick);
     },
   };
 }

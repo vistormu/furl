@@ -184,6 +184,8 @@ export default async function guides(page: Page, url: string, errors: string[], 
   assert.equal(await step.textContent(), '02/07');
   assert.equal(await page.evaluate(() => (Reflect.get(window, 'copied') as string[]).length), 1);
   await playerTurns.click({position: {x: 2, y: 2}});
+  assert.equal(await page.evaluate(() => (Reflect.get(window, 'copied') as string[]).length), 1, 'blank strip does not copy');
+  await player.getByRole('button', {name: 'Copy sequence'}).click();
   assert.equal(await page.evaluate(() => (Reflect.get(window, 'copied') as string[]).length), 2);
   await playerTurns.getByRole('button', {name: /^Turn 4:/}).click();
   // the unified viewer: player opens at 0 with analytics off; toggling analytics keeps the step

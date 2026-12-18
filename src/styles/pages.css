@@ -1078,12 +1078,10 @@ button.danger {
 .box-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
 .box-body[hidden] { display: none; }
 
-/* sequence viewer copy: a flat icon on the strip; clicking blank strip area copies too */
+/* sequence viewer copy: a flat icon on the strip; only the icon copies */
 .seq-strips { position: relative; display: flex; flex-direction: column; gap: 10px; }
 .guide-embed .seq-strips { gap: 6px; }
 .seq-strips .turns { padding-right: 34px; }
-.seq-strips.can-copy .turns { cursor: copy; }
-.seq-strips.can-copy .turns button { cursor: pointer; }
 .seq-copy {
   position: absolute;
   top: 0;

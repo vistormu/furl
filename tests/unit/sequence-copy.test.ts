@@ -1,7 +1,7 @@
 import {expect, test} from 'bun:test';
 import {chromium} from 'playwright';
 
-test('sequence copy: icon and blank strip copy, turn buttons scrub, fallback and disabled states', async () => {
+test('sequence copy: only the icon copies, turn buttons scrub, fallback and disabled states', async () => {
   const build = await Bun.build({entrypoints: ['src/ui/sequence-copy.ts'], target: 'browser'});
   const browser = await chromium.launch({headless: true});
   try {
@@ -28,8 +28,10 @@ test('sequence copy: icon and blank strip copy, turn buttons scrub, fallback and
     await page.getByRole('button', {name: /^Turn 2:/}).click();
     expect(await page.evaluate(() => (window as any).scrubs)).toEqual([2]);
     expect(await page.evaluate(() => (window as any).writes.length)).toBe(1);
-    // blank strip area copies
+    // blank strip area does not copy
     await page.locator('.turns').click({position: {x: 2, y: 2}});
+    expect(await page.evaluate(() => (window as any).writes.length)).toBe(1);
+    await icon.click();
     expect(await page.evaluate(() => (window as any).writes.length)).toBe(2);
     // legacy fallback when the async clipboard is missing
     await page.evaluate(() => {
