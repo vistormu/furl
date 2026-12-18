@@ -169,6 +169,22 @@ export default async function guides(page: Page, url: string, errors: string[], 
   await playerTurns.getByRole('button', {name: /^Turn 4:/}).click();
   assert.equal(await step.textContent(), '04/07');
   assert.match((await playerTurns.locator('.active').getAttribute('aria-label'))!, /^Turn 4:/);
+  // copy: the strip icon copies the displayed sequence; turn buttons still scrub instead of copying
+  await page.evaluate(() => {
+    const copied: string[] = [];
+    Reflect.set(window, 'copied', copied);
+    Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async (text: string) => { copied.push(text); }}});
+  });
+  const copiedText = () => page.evaluate(() => (Reflect.get(window, 'copied') as string[]).at(-1));
+  await player.getByRole('button', {name: 'Copy sequence'}).click();
+  assert.equal(await copiedText(), sune);
+  assert.equal(await player.getByRole('button', {name: 'Copied'}).count(), 1);
+  await playerTurns.getByRole('button', {name: /^Turn 2:/}).click();
+  assert.equal(await step.textContent(), '02/07');
+  assert.equal(await page.evaluate(() => (Reflect.get(window, 'copied') as string[]).length), 1);
+  await playerTurns.click({position: {x: 2, y: 2}});
+  assert.equal(await page.evaluate(() => (Reflect.get(window, 'copied') as string[]).length), 2);
+  await playerTurns.getByRole('button', {name: /^Turn 4:/}).click();
   // the unified viewer: player opens at 0 with analytics off; toggling analytics keeps the step
   const analyticsToggle = (embed: Locator) => embed.getByRole('button', {name: 'analytics', exact: true});
   assert.equal(await analyticsToggle(player).getAttribute('aria-pressed'), 'false');
@@ -299,6 +315,8 @@ export default async function guides(page: Page, url: string, errors: string[], 
     const invert = embed.getByRole('button', {name: 'invert', exact: true});
     await invert.click();
     assert.equal(await turnsText(embed), "R U2' R' U' R U' R'");
+    await embed.getByRole('button', {name: /^Copy sequence|^Copied/}).click();
+    assert.equal(await copiedText(), "R U2' R' U' R U' R'");
     if (embed === player) {
       assert.equal(await step.textContent(), '00/07');
       assert.equal(await cube.getAttribute('data-cube'), start);

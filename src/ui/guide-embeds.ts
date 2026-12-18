@@ -10,6 +10,7 @@ import {dpadHtml} from './dpad.ts';
 import {highlightFurl} from './guide-editor.ts';
 import {diagnosticTitle, escapeHtml as esc} from './helpers.ts';
 import {bindSequenceActions, mountSpeedDropdown, paintTurnStrip, sequenceActionsHtml} from './sequence-controls.ts';
+import {bindSequenceCopy, sequenceStripsHtml} from './sequence-copy.ts';
 import {createSnapshotter, overlayImage, type Snapshot} from './thumbs.ts';
 
 /** total WebGL contexts a guide may hold: the shared offscreen snapshot renderer plus the live wells */
@@ -408,12 +409,13 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
           aria-describedby="guide-scratchpad-diagnostic-${i}"></textarea>
         <span class="diagnostic" id="guide-scratchpad-diagnostic-${i}" role="status"></span>
       </div>` : ''}<div id="guide-viewer-${i}" class="embed-viewer" hidden></div>
-      <div class="turns" aria-label="Expanded turns"></div>
-      <div class="turns simplified" aria-label="Simplified turns" hidden></div></div>`;
+      ${sequenceStripsHtml(`<div class="turns" aria-label="Expanded turns"></div>
+      <div class="turns simplified" aria-label="Simplified turns" hidden></div>`)}</div>`;
     const viewer = box.querySelector<HTMLElement>('.embed-viewer')!;
     const toggle = box.querySelector<HTMLButtonElement>('.embed-toggle')!;
     const strip = box.querySelector<HTMLElement>('.turns')!;
     const reduced = box.querySelector<HTMLElement>('.simplified')!;
+    const copy = bindSequenceCopy(box.querySelector<HTMLElement>('.seq-strips')!, () => sequence.labels.join(' '));
     const base: Compiled = {setup: compiled.setup, moves: compiled.moves, labels: compiled.labels};
     const sequence = initialEmbedSequence(puzzle!, workspace, kind, base);
     let mounted: Viewer | undefined;
@@ -429,6 +431,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
         {empty: "(empty)", dim: simplifying || !sequence.valid});
       if (simplifying) paintTurnStrip(reduced, sequence.labels, cursor, seek, {empty: "(empty)", dim: !sequence.valid});
       else reduced.replaceChildren();
+      copy.paint(sequence.valid && sequence.labels.length > 0);
     };
     const paintToggle = (expanded: boolean) => {
       toggle.setAttribute('aria-expanded', String(expanded));

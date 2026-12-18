@@ -1077,3 +1077,32 @@ button.danger {
 .box-toggle svg { width: 20px; height: 20px; }
 .box-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
 .box-body[hidden] { display: none; }
+
+/* sequence viewer copy: a flat icon on the strip; clicking blank strip area copies too */
+.seq-strips { position: relative; display: flex; flex-direction: column; gap: 10px; }
+.guide-embed .seq-strips { gap: 6px; }
+.seq-strips .turns { padding-right: 30px; }
+.seq-strips.can-copy .turns { cursor: copy; }
+.seq-strips.can-copy .turns button { cursor: pointer; }
+.seq-copy {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  color: var(--color-ink);
+}
+.seq-copy:hover:not(:disabled) { color: var(--color-navy); }
+.seq-copy:active:not(:disabled) { background: transparent; box-shadow: none; }
+.seq-copy.copied { color: var(--color-navy); }
+.seq-copy:disabled { opacity: .45; }
+.seq-copy-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* with a transform on, the simplified strip is the displayed sequence: the icon sits on it */
+.seq-strips:has(.simplified:not([hidden])) .seq-copy { top: auto; bottom: 2px; }
