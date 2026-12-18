@@ -83,6 +83,21 @@ type Viewer = {goTo(cursor: number): void; reset(): void; invalidate(): void; di
 const NO_TRANSFORM: Transform = {inverse: false, mirror: null, simplify: null};
 
 /**
+ * The sequence an embed starts with. `result` embeds open simplified with `drop-rotations`; `player` and `scratchpad`
+ * start raw. The compiled base was already validated after setup, so the simplified form needs no extra check.
+ */
+export function initialEmbedSequence(
+  puzzle: D.PuzzleDefinition, workspace: Pick<EmbedContext['workspace'], 'primitives' | 'defaultView'>,
+  kind: D.GuideEmbedKind, base: Compiled,
+): EmbedSequence {
+  const start = puzzle.applyMoves(puzzle.solvedState(), base.setup);
+  if (kind !== 'result') return {base, valid: true, start, transform: NO_TRANSFORM, moves: base.moves, labels: base.labels};
+  const moves = puzzle.simplifyMoves(base.moves, 'drop-rotations', start);
+  const labels = moves.map(move => D.formatPhysicalMove(puzzle, workspace.primitives, workspace.defaultView, move));
+  return {base, valid: true, start, transform: {...NO_TRANSFORM, simplify: 'drop-rotations'}, moves, labels};
+}
+
+/**
  * Mounts one embed box into each placeholder (`placeholders[i]` shows `embeds[i]`). Returns the disposer, which releases
  * every live context and the shared offscreen renderer.
  */
@@ -400,10 +415,7 @@ export function mountGuideEmbeds(placeholders: readonly HTMLElement[], embeds: r
     const strip = box.querySelector<HTMLElement>('.turns')!;
     const reduced = box.querySelector<HTMLElement>('.simplified')!;
     const base: Compiled = {setup: compiled.setup, moves: compiled.moves, labels: compiled.labels};
-    const sequence: EmbedSequence = {
-      base, valid: true, start: puzzle!.applyMoves(puzzle!.solvedState(), base.setup),
-      transform: NO_TRANSFORM, moves: base.moves, labels: base.labels,
-    };
+    const sequence = initialEmbedSequence(puzzle!, workspace, kind, base);
     let mounted: Viewer | undefined;
     const scrub = (cursor: number) => {
       expand();

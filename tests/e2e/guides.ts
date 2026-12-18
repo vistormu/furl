@@ -136,7 +136,7 @@ export default async function guides(page: Page, url: string, errors: string[], 
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
     assert.equal(await toggle.getAttribute('title'), 'Show viewer');
     assert.equal(await toggle.textContent(), '');
-    assert.equal(await turnsText(embed), sune);
+    assert.equal((await embed.getByLabel('Expanded turns').locator('button').allTextContents()).join(' '), sune);
     assert.equal(await embed.locator('.guide-well, canvas, .well-still').count(), 0);
   }
   await player.getByRole('button', {name: 'Show viewer', exact: true}).click();
@@ -186,6 +186,10 @@ export default async function guides(page: Page, url: string, errors: string[], 
   const resultStep = result.getByLabel('Playback step');
   assert.equal(await resultStep.textContent(), '07/07');
   assert.equal(await analyticsToggle(result).getAttribute('aria-pressed'), 'true');
+  // the Sune is already minimal, so the default drop-rotations keeps its seven turns; clear it to scrub the raw strip
+  assert.equal(await result.locator('.simplify-btn .dropdown-value').textContent(), 'simplify: drop rotations');
+  await chooseSimplify(result, 'off');
+  assert.equal(await resultStep.textContent(), '07/07');
   const resultTurns = result.getByLabel('Expanded turns');
   await resultTurns.getByRole('button', {name: /^Turn 3:/}).click();
   assert.equal(await resultStep.textContent(), '03/07');
@@ -403,6 +407,29 @@ export default async function guides(page: Page, url: string, errors: string[], 
     }
   }
   await page.setViewportSize(viewport);
+
+  // 0073: a result embed starts simplified (drop rotations); a player embed starts raw
+  await app.tab('edit').click();
+  await editor.fill("# Default guide\n\n```player\nR R' U\n```\n\n```result\nR R' U\n```");
+  await app.tab('read').click();
+  assert.equal(await result.getByLabel('Simplified turns').textContent(), 'U', 'the result strip is simplified before expanding');
+  assert.ok(await result.getByLabel('Expanded turns').evaluate(node => node.classList.contains('muted')));
+  assert.equal(await turnsText(player), "R R' U");
+  assert.equal(await player.getByLabel('Simplified turns').isHidden(), true);
+  await result.getByRole('button', {name: 'Show viewer', exact: true}).click();
+  await player.getByRole('button', {name: 'Show viewer', exact: true}).click();
+  await scrollToLiveWell(result.locator('.guide-well'));
+  assert.equal(await result.getByLabel('Playback step').textContent(), '01/01');
+  assert.equal(await analyticsToggle(result).getAttribute('aria-pressed'), 'true');
+  assert.equal(await result.locator('.simplify-btn .dropdown-value').textContent(), 'simplify: drop rotations');
+  assert.equal(await player.getByLabel('Playback step').textContent(), '00/03');
+  assert.equal(await analyticsToggle(player).getAttribute('aria-pressed'), 'false');
+  assert.equal(await player.locator('.simplify-btn .dropdown-value').textContent(), 'simplify');
+  await chooseSimplify(result, 'off');
+  assert.equal(await turnsText(result), "R R' U");
+  assert.equal(await result.getByLabel('Simplified turns').isHidden(), true);
+  await result.getByRole('button', {name: 'Hide viewer', exact: true}).click();
+  await player.getByRole('button', {name: 'Hide viewer', exact: true}).click();
 
   // ::scratchpad: the reader's x plays from x' back to solved
   await app.tab('edit').click();

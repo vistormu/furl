@@ -1,6 +1,6 @@
 # guide result view should default to simplify drop rotations
 
-status: open
+status: done
 category: improve
 
 in the guide `read` tab, `result` embed views currently start at the final step with `analytics` on and `simplify` off (`null`).
